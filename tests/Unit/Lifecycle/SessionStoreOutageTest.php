@@ -19,6 +19,7 @@ use Semitexa\Core\Session\Session;
 use Semitexa\Core\Session\SessionHandlerInterface;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Session\SessionStoreFullException;
+use Semitexa\Core\Support\CoroutineLocal;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
 
 /**
@@ -32,10 +33,27 @@ final class SessionStoreOutageTest extends TestCase
 {
     private const SID = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
+    /** As in SessionPhaseStrictSessionIdTest: the slots execute() writes outside a coroutine. */
+    private const SLOTS = ['core.csrf_session', DefaultTenantContextStore::CONTEXT_KEY];
+
     private string|false $redisHostBefore = false;
+
+    /** @var array<string, mixed> */
+    private array $slotsBefore = [];
+
+    /** SessionPhase::$storeFullLoggedAt: a full-store finalize() here would mute the next test's warning for a minute. */
+    private int $storeFullLoggedAtBefore = 0;
 
     protected function setUp(): void
     {
+        $this->slotsBefore = [];
+        foreach (self::SLOTS as $slot) {
+            if (CoroutineLocal::has($slot)) {
+                $this->slotsBefore[$slot] = CoroutineLocal::get($slot);
+            }
+        }
+        $loggedAt = (new \ReflectionProperty(SessionPhase::class, 'storeFullLoggedAt'))->getValue();
+        $this->storeFullLoggedAtBefore = is_int($loggedAt) ? $loggedAt : 0;
         $this->redisHostBefore = getenv('REDIS_HOST');
         putenv('REDIS_HOST=');
     }
@@ -43,6 +61,14 @@ final class SessionStoreOutageTest extends TestCase
     protected function tearDown(): void
     {
         $this->redisHostBefore === false ? putenv('REDIS_HOST') : putenv('REDIS_HOST=' . $this->redisHostBefore);
+        (new \ReflectionProperty(SessionPhase::class, 'storeFullLoggedAt'))->setValue(null, $this->storeFullLoggedAtBefore);
+        foreach (self::SLOTS as $slot) {
+            if (array_key_exists($slot, $this->slotsBefore)) {
+                CoroutineLocal::set($slot, $this->slotsBefore[$slot]);
+            } else {
+                CoroutineLocal::remove($slot);
+            }
+        }
     }
 
     #[Test]
