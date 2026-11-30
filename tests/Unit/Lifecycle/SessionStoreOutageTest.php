@@ -10,6 +10,7 @@ use Psr\Container\ContainerInterface;
 use Semitexa\Core\Auth\AuthContextInterface;
 use Semitexa\Core\Container\RequestScopedContainer;
 use Semitexa\Core\Cookie\CookieJarInterface;
+use Semitexa\Core\Csrf\CsrfToken;
 use Semitexa\Core\HttpResponse;
 use Semitexa\Core\Lifecycle\RequestLifecycleContext;
 use Semitexa\Core\Lifecycle\SessionPhase;
@@ -17,6 +18,7 @@ use Semitexa\Core\Request;
 use Semitexa\Core\Session\Session;
 use Semitexa\Core\Session\SessionHandlerInterface;
 use Semitexa\Core\Session\SessionInterface;
+use Semitexa\Core\Session\SessionStoreFullException;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
 
 /**
@@ -89,6 +91,46 @@ final class SessionStoreOutageTest extends TestCase
         self::assertArrayHasKey('Set-Cookie', $response->getHeaders());
     }
 
+    /**
+     * Fable's review of tk-session-quiet-response-cacheable-by-shared-proxy:
+     * a page with a form rendered during an outage carries a token no other
+     * visitor's session holds; a shared cache must not keep it.
+     */
+    #[Test]
+    public function a_form_rendered_on_a_transient_session_is_private(): void
+    {
+        [$phase, $scope] = $this->phase(new OutageSessionHandler(readable: false));
+        $context = new RequestLifecycleContext($this->request());
+        $phase->execute($context);
+        $session = $scope->get(SessionInterface::class);
+        self::assertInstanceOf(Session::class, $session);
+        self::assertFalse($session->persists());
+
+        $token = $session->getPayload(CsrfToken::class);
+        self::assertNotSame('', $token->getValue(), 'the form got a token');
+        $response = $phase->finalize($context, new HttpResponse('<form>', 200, ['Content-Type' => 'text/html']));
+
+        self::assertSame(['Content-Type' => 'text/html', 'Cache-Control' => 'private'], $response->getHeaders());
+    }
+
+    /** A full store refuses the save; the page was still answered from the visitor's session. */
+    #[Test]
+    public function a_page_whose_session_could_not_be_saved_is_still_private(): void
+    {
+        $store = new OutageSessionHandler(readable: true, full: true);
+        [$phase, $scope] = $this->phase($store);
+        $context = new RequestLifecycleContext($this->request());
+        $phase->execute($context);
+        $session = $scope->get(SessionInterface::class);
+        self::assertInstanceOf(Session::class, $session);
+        $session->set('cart', 3);
+
+        $response = $phase->finalize($context, new HttpResponse('3 items', 200, ['Content-Type' => 'text/html']));
+
+        self::assertSame(1, $store->refusedWrites, 'the save was tried and refused');
+        self::assertSame(['Content-Type' => 'text/html', 'Cache-Control' => 'private'], $response->getHeaders());
+    }
+
     /** @return array{SessionPhase, RequestScopedContainer} */
     private function phase(SessionHandlerInterface $store): array
     {
@@ -121,7 +163,9 @@ final class OutageSessionHandler implements SessionHandlerInterface
     /** @var list<string> */
     public array $writes = [];
 
-    public function __construct(private readonly bool $readable)
+    public int $refusedWrites = 0;
+
+    public function __construct(private readonly bool $readable, private readonly bool $full = false)
     {
     }
 
@@ -138,6 +182,10 @@ final class OutageSessionHandler implements SessionHandlerInterface
 
     public function write(string $sessionId, array $data, int $lifetimeSeconds = 3600): void
     {
+        if ($this->full) {
+            $this->refusedWrites++;
+            throw new SessionStoreFullException('the session table is full');
+        }
         $this->writes[] = $sessionId;
     }
 

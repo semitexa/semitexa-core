@@ -13,7 +13,16 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   matching `XSRF-TOKEN` cookies no longer re-send them unless the cookie is
   past half its lifetime or the CSRF token changed, so a response saved before
   a sign-in retired its id and delivered after the sign-in's response cannot
-  restore the retired cookie in the browser.
+  restore the retired cookie in the browser. Because the cookie's expiry now
+  moves only once per half-lifetime, a visitor who goes idle is signed out
+  after between half and all of `SESSION_LIFETIME`, not after all of it.
+
+- A response that used a session, or came with a stored one, now carries
+  `Cache-Control: private` unless the handler set its own, even when the
+  session could not be saved or the store was down. Most such responses no
+  longer send `Set-Cookie`, and `Set-Cookie` was what kept shared caches
+  (nginx `proxy_cache` by default) from storing a signed-in page or a form
+  with its CSRF token. A response that used no session stays cacheable.
 
 - On a full Swoole session table, making room no longer evicts a sign-in's or
   a sign-out's retirement marker. It used to go first, since a marker expires
