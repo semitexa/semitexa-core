@@ -218,6 +218,20 @@ final class SessionPhase
             $response = $this->sessionNotStoredResponse($request);
         }
 
+        // A response that belongs to a visitor's session is theirs alone: what
+        // it shows was read for them, and a page with a form carries their
+        // CSRF token. Each one used to carry Set-Cookie, which kept shared
+        // caches (nginx proxy_cache by default) from storing it; since cookies
+        // are re-sent only once per half-lifetime most carry none, so it is
+        // said in the header meant for it. Whether the session was stored does
+        // not decide it: a save that failed, or a transient session during a
+        // store outage, still answered from it (or with a form whose token
+        // nobody else holds). A handler's own Cache-Control is kept, and a
+        // response no session was used for, or brought, stays cacheable.
+        if (($session->isWorthStoring() || $retiredId) && !self::hasHeader($response, 'Cache-Control')) {
+            $response = $response->withHeaders(['Cache-Control' => 'private']);
+        }
+
         $lines = $cookieJar->getSetCookieLines();
         if ($lines !== []) {
             /** @var array<int|string, string> $lines */
@@ -225,6 +239,17 @@ final class SessionPhase
         }
 
         return $response;
+    }
+
+    private static function hasHeader(HttpResponse $response, string $name): bool
+    {
+        foreach (array_keys($response->getHeaders()) as $header) {
+            if (strcasecmp($header, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

@@ -93,7 +93,8 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         $response = $phase->finalize($late, new HttpResponse('{"new":0}', 200, ['Content-Type' => 'application/json']));
 
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame(['Content-Type' => 'application/json'], $response->getHeaders(), 'the answer as the handler made it');
+        // verify:accept-test-change answered for a session, so marked private for shared caches (tk-session-quiet-response-cacheable-by-shared-proxy); still no Set-Cookie
+        self::assertSame(['Content-Type' => 'application/json', 'Cache-Control' => 'private'], $response->getHeaders(), 'the answer as the handler made it');
         self::assertArrayNotHasKey('Set-Cookie', $response->getHeaders(), 'nothing that could replace the cookie the sign-in set');
         self::assertSame($newRow, $table->get($newId), 'the new session is as the sign-in left it');
         self::assertSame(2, $table->count(), 'the new session and the marker: the late request stored nothing');
@@ -136,7 +137,8 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         $use($this->session($scope));
         $response = $phase->finalize($late, new HttpResponse('ok', 200, ['Content-Type' => 'text/plain']));
 
-        self::assertSame(['Content-Type' => 'text/plain'], $response->getHeaders());
+        // verify:accept-test-change answered for a session, so marked private for shared caches (tk-session-quiet-response-cacheable-by-shared-proxy); still no Set-Cookie
+        self::assertSame(['Content-Type' => 'text/plain', 'Cache-Control' => 'private'], $response->getHeaders());
         self::assertArrayNotHasKey('Set-Cookie', $response->getHeaders());
         self::assertSame(2, $table->count(), 'no row for a session no cookie leads to');
         self::assertTrue($table->exists($newId));
@@ -279,7 +281,8 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         $pollSession->set('polled', true);
         $response = $pollPhase->finalize($poll, new HttpResponse('{"new":0}', 200, ['Content-Type' => 'application/json']));
 
-        self::assertSame(['Content-Type' => 'application/json'], $response->getHeaders(), 'no Set-Cookie: the old id is not sent again');
+        // verify:accept-test-change answered for a session, so marked private for shared caches (tk-session-quiet-response-cacheable-by-shared-proxy); still no Set-Cookie
+        self::assertSame(['Content-Type' => 'application/json', 'Cache-Control' => 'private'], $response->getHeaders(), 'no Set-Cookie: the old id is not sent again');
         self::assertIsArray($marker);
         self::assertSame('{"__retired__":1}', $marker['data']);
         self::assertSame($marker, $table->get(self::BEFORE_SIGN_IN), 'the marker is as the sign-in left it, expiry included');
@@ -311,7 +314,8 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
 
         $response = $pollPhase->finalize($poll, new HttpResponse('ok', 200, ['Content-Type' => 'text/plain']));
 
-        self::assertSame(['Content-Type' => 'text/plain'], $response->getHeaders());
+        // verify:accept-test-change answered for a session, so marked private for shared caches (tk-session-quiet-response-cacheable-by-shared-proxy); still no Set-Cookie
+        self::assertSame(['Content-Type' => 'text/plain', 'Cache-Control' => 'private'], $response->getHeaders());
         self::assertSame('{"__retired__":1}', $table->get(self::BEFORE_SIGN_IN, 'data'));
         self::assertLessThanOrEqual(time() + Session::RETIRED_ID_GRACE_SECONDS, $table->get(self::BEFORE_SIGN_IN, 'expires_at'));
         self::assertSame(2, $table->count(), 'the marker and the guest session of the sign-out: the signed-in one is nowhere');
@@ -426,7 +430,8 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
             }
         }
 
-        self::assertSame(['Content-Type' => 'application/json'], $pollResponse->getHeaders());
+        // verify:accept-test-change the poll was answered for the old session, so it is now marked private for shared caches (tk-session-quiet-response-cacheable-by-shared-proxy); still no Set-Cookie
+        self::assertSame(['Content-Type' => 'application/json', 'Cache-Control' => 'private'], $pollResponse->getHeaders());
         self::assertSame([], $this->cookies($pollResponse));
         self::assertSame($newId, $jar['semitexa_session']);
         self::assertSame($newToken, $jar['XSRF-TOKEN']);
@@ -535,6 +540,51 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         $second = new RequestLifecycleContext($this->request(self::BEFORE_SIGN_IN, ['XSRF-TOKEN' => 'tok']));
         $secondPhase->execute($second);
         self::assertSame([], $this->cookies($secondPhase->finalize($second, new HttpResponse('ok'))));
+    }
+
+    /**
+     * Fable's review of core#276: Set-Cookie on every response was what kept a
+     * shared cache from storing a signed-in page; a response in the quiet
+     * window carries none, so it says private itself.
+     */
+    #[Test]
+    public function a_signed_in_response_with_no_cookie_to_send_is_private(): void
+    {
+        $table = $this->table();
+        [$newId, $newToken] = $this->signIn($table);
+
+        [$quietPhase] = $this->phase($table);
+        $quiet = new RequestLifecycleContext($this->request($newId, ['XSRF-TOKEN' => $newToken]));
+        $quietPhase->execute($quiet);
+        $response = $quietPhase->finalize($quiet, new HttpResponse('<p>Hello, user 7</p>', 200, ['Content-Type' => 'text/html']));
+
+        self::assertSame([], $this->cookies($response), 'the quiet window: no cookie is sent');
+        self::assertSame(['Content-Type' => 'text/html', 'Cache-Control' => 'private'], $response->getHeaders());
+    }
+
+    #[Test]
+    public function a_handlers_own_cache_control_is_kept_whatever_its_case(): void
+    {
+        $table = $this->table();
+        [$newId, $newToken] = $this->signIn($table);
+
+        [$phase] = $this->phase($table);
+        $context = new RequestLifecycleContext($this->request($newId, ['XSRF-TOKEN' => $newToken]));
+        $phase->execute($context);
+        $response = $phase->finalize($context, new HttpResponse('ok', 200, ['cache-control' => 'no-store']));
+
+        self::assertSame(['cache-control' => 'no-store'], $response->getHeaders());
+    }
+
+    #[Test]
+    public function a_response_no_session_was_used_for_stays_cacheable(): void
+    {
+        [$phase] = $this->phase($this->table());
+        $context = new RequestLifecycleContext($this->request());
+        $phase->execute($context);
+        $response = $phase->finalize($context, new HttpResponse('public page', 200, ['Content-Type' => 'text/html']));
+
+        self::assertSame(['Content-Type' => 'text/html'], $response->getHeaders());
     }
 
     private function store(\Swoole\Table $table, string $data): void
