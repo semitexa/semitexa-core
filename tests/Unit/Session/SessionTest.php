@@ -294,8 +294,10 @@ final class SessionTest extends TestCase
      * session records the new expiry, the browser keeps the old cookie. The
      * next refresh must come while that old cookie still lives. On a
      * half-lifetime step it came due the moment the old cookie expired, and an
-     * active visitor was signed out. Holds for a refresh lost within the first
-     * three quarters of the old cookie's life; one lost later is not covered.
+     * active visitor was signed out. Holds for a refresh lost with more than a
+     * quarter of the old cookie's lifetime, plus a second, left (second 2698
+     * or earlier at 3600) and no raise of the lifetime since that cookie was
+     * issued; one lost later is not covered.
      */
     #[Test]
     #[\PHPUnit\Framework\Attributes\DataProvider('lostRefreshTimes')]
