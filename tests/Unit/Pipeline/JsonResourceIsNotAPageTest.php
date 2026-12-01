@@ -42,10 +42,30 @@ final class JsonResourceIsNotAPageTest extends TestCase
         self::assertSame(['message' => 'Hello from the Website module'], json_decode((string) $rendered->getContent(), true));
     }
 
-    private function statusResource(): object
+    /**
+     * Review of semitexa-core#281: the case above tells old from new only where
+     * ssr's PageDocumentProjector is installed. This one does not need it: the
+     * page-document path rendered with keepExistingBody off, so the body a JSON
+     * resource set itself was thrown away for its render context.
+     */
+    #[Test]
+    public function a_json_resource_keeps_the_body_it_set_itself_under_application_json(): void
     {
-        return new class {
-            private string $content = '';
+        $resource = $this->statusResource('{"own":"body"}');
+
+        $rendered = (new ResponseRenderer())->render($resource, null, $this->get('application/json'), $this->route());
+
+        self::assertTrue(method_exists($rendered, 'getContent'));
+        self::assertSame('{"own":"body"}', $rendered->getContent());
+    }
+
+    private function statusResource(string $content = ''): object
+    {
+        return new class ($content) {
+            public function __construct(private string $content)
+            {
+            }
+
             /** @var array<string, mixed> */
             private array $context = ['message' => 'Hello from the Website module'];
 
