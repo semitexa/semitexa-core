@@ -264,7 +264,7 @@ final class SessionTest extends TestCase
         $first = Session::open($id, $handler, 'semitexa_session', 3600);
         self::assertTrue($first->refreshCookieIfDue($id, 'tok', 1000));
         $first->save();
-        self::assertSame(1000, $handler->read($id)['__cookie_at__'] ?? null);
+        self::assertSame(4600, $handler->read($id)['__cookie_until__'] ?? null, 'the expiry sent: 1000 + 3600');
 
         $rightAfter = Session::open($id, $handler, 'semitexa_session', 3600);
         self::assertFalse($rightAfter->refreshCookieIfDue($id, 'tok', 1001));
@@ -275,10 +275,86 @@ final class SessionTest extends TestCase
         $pastHalf = Session::open($id, $handler, 'semitexa_session', 3600);
         self::assertTrue($pastHalf->refreshCookieIfDue($id, 'tok', 2801));
         $pastHalf->save();
-        self::assertSame(2801, $handler->read($id)['__cookie_at__']);
+        self::assertSame(6401, $handler->read($id)['__cookie_until__']);
 
         $afterRefresh = Session::open($id, $handler, 'semitexa_session', 3600);
         self::assertFalse($afterRefresh->refreshCookieIfDue($id, 'tok', 2802));
+    }
+
+    /**
+     * SESSION_LIFETIME raised from 3600 to 86400: the cookie the browser holds
+     * still expires at issue + 3600. Read as an issue time against the new
+     * lifetime, it was not refreshed before issue + 43200, long after it was
+     * gone, and the active user was signed out (Fable, core#276 finding 2).
+     */
+    #[Test]
+    public function a_raised_lifetime_refreshes_the_cookie_by_the_expiry_it_was_sent_with(): void
+    {
+        $id = '77777777777777777777777777777777';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['__csrf__' => ['value' => 'tok'], '__flash__' => []];
+
+        $sent = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertTrue($sent->refreshCookieIfDue($id, 'tok', 1000));
+        $sent->save();
+
+        $raised = Session::open($id, $handler, 'semitexa_session', 86400);
+        self::assertTrue($raised->refreshCookieIfDue($id, 'tok', 1001), 'the cookie expires at 4600, far less than half of 86400 away');
+        $raised->save();
+        self::assertSame(1001 + 86400, $handler->read($id)['__cookie_until__']);
+
+        $quiet = Session::open($id, $handler, 'semitexa_session', 86400);
+        self::assertFalse($quiet->refreshCookieIfDue($id, 'tok', 1002));
+    }
+
+    /** The other edge of the quiet window: a cookie just sent has exactly the lifetime left, one with more is re-sent. */
+    #[Test]
+    public function a_cookie_with_exactly_the_lifetime_left_is_quiet_and_one_with_more_is_re_sent(): void
+    {
+        $id = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['__csrf__' => ['value' => 'tok'], '__flash__' => [], '__cookie_until__' => 1000 + 3600];
+
+        $justSent = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertFalse($justSent->refreshCookieIfDue($id, 'tok', 1000), 'left == lifetime');
+
+        $handler->store[$id]['__cookie_until__'] = 1000 + 3601;
+        $longer = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertTrue($longer->refreshCookieIfDue($id, 'tok', 1000), 'left == lifetime + 1');
+    }
+
+    /** SESSION_LIFETIME lowered: the cookie outlives the session, so it is sent again with the shorter expiry. */
+    #[Test]
+    public function a_lowered_lifetime_refreshes_a_cookie_that_would_outlive_it(): void
+    {
+        $id = '88888888888888888888888888888888';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['__csrf__' => ['value' => 'tok'], '__flash__' => []];
+
+        $sent = Session::open($id, $handler, 'semitexa_session', 86400);
+        self::assertTrue($sent->refreshCookieIfDue($id, 'tok', 1000));
+        $sent->save();
+
+        $lowered = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertTrue($lowered->refreshCookieIfDue($id, 'tok', 1001));
+        $lowered->save();
+        self::assertSame(1001 + 3600, $handler->read($id)['__cookie_until__']);
+    }
+
+    /** A session stamped before this release holds the issue time, which says nothing about the expiry: one refresh. */
+    #[Test]
+    public function an_issue_time_stamped_before_this_release_is_refreshed_once(): void
+    {
+        $id = '99999999999999999999999999999999';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['__csrf__' => ['value' => 'tok'], '__flash__' => [], '__cookie_at__' => 1000];
+
+        $old = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertTrue($old->refreshCookieIfDue($id, 'tok', 1001));
+        $old->save();
+        $row = $handler->read($id);
+        self::assertSame(4601, $row['__cookie_until__'] ?? null);
+        self::assertArrayNotHasKey('__cookie_at__', $row, 'the old stamp is not carried on');
     }
 }
 

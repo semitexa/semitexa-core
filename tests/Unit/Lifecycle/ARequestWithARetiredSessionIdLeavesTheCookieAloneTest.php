@@ -400,7 +400,7 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
     public function a_response_that_saved_before_a_sign_in_and_arrives_after_it_leaves_the_new_cookie_in_the_browser(): void
     {
         $table = $this->table();
-        $this->store($table, json_encode(['seen_before_sign_in' => true, '__csrf__' => ['value' => 'before'], '__cookie_at__' => time() - 5, '__flash__' => []], JSON_THROW_ON_ERROR));
+        $this->store($table, json_encode(['seen_before_sign_in' => true, '__csrf__' => ['value' => 'before'], '__cookie_until__' => time() + 3600 - 5, '__flash__' => []], JSON_THROW_ON_ERROR));
 
         [$pollPhase, $pollScope] = $this->phase($table);
         $poll = new RequestLifecycleContext($this->request(self::BEFORE_SIGN_IN, ['XSRF-TOKEN' => 'before']));
@@ -453,7 +453,7 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         self::assertIsString($row['data'] ?? null);
         $decoded = json_decode($row['data'], true);
         self::assertIsArray($decoded);
-        $decoded['__cookie_at__'] = time() - 1790;
+        $decoded['__cookie_until__'] = time() + 3600 - 1790;
         $table->set($newId, ['data' => json_encode($decoded, JSON_THROW_ON_ERROR), 'expires_at' => $row['expires_at']]);
 
         [$halfPhase] = $this->phase($table);
@@ -462,7 +462,7 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         self::assertSame([], $this->cookies($halfPhase->finalize($half, new HttpResponse('ok'))));
 
         // One second past half the lifetime, the cookie is refreshed once, then stays quiet again.
-        $decoded['__cookie_at__'] = time() - 1801;
+        $decoded['__cookie_until__'] = time() + 3600 - 1801;
         $table->set($newId, ['data' => json_encode($decoded, JSON_THROW_ON_ERROR), 'expires_at' => $row['expires_at']]);
 
         [$duePhase] = $this->phase($table);
@@ -534,7 +534,7 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
         self::assertIsString($row['data'] ?? null);
         $decoded = json_decode($row['data'], true);
         self::assertIsArray($decoded);
-        self::assertIsInt($decoded['__cookie_at__'] ?? null);
+        self::assertIsInt($decoded['__cookie_until__'] ?? null);
 
         [$secondPhase] = $this->phase($table);
         $second = new RequestLifecycleContext($this->request(self::BEFORE_SIGN_IN, ['XSRF-TOKEN' => 'tok']));
