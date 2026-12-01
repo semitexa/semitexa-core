@@ -17,6 +17,12 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   moves only once per half-lifetime, a visitor who goes idle is signed out
   after between half and all of `SESSION_LIFETIME`, not after all of it.
 
+- Raising `SESSION_LIFETIME` no longer signs active visitors out. The session
+  remembers when the cookie it sent expires, not when it was sent. A cookie
+  sent under the old, shorter lifetime is refreshed before it runs out, and one
+  that would outlive a lowered lifetime is sent again shorter. Sessions stored
+  before this release send their cookie once more on the next request.
+
 - A response that used a session, or came with a stored one, now carries
   `Cache-Control: private` unless the handler set its own, even when the
   session could not be saved or the store was down. Most such responses no

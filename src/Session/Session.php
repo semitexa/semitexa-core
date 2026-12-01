@@ -42,9 +42,18 @@ final class Session implements SessionInterface
      * ({@see isWorthStoring()}).
      */
     private bool $used = false;
-    private const COOKIE_ISSUED_AT_KEY = '__cookie_at__';
-    /** When the session cookie (and XSRF-TOKEN) for this id was last sent to the browser. */
-    private ?int $cookieIssuedAt = null;
+    private const COOKIE_EXPIRES_AT_KEY = '__cookie_until__';
+    /**
+     * Before 2026.12 the stamp was the issue time. It is read as unknown, so
+     * that cookie is sent once more: its expiry was issue time plus a
+     * lifetime that may since have changed.
+     */
+    private const LEGACY_COOKIE_ISSUED_AT_KEY = '__cookie_at__';
+    /**
+     * When the session cookie (and XSRF-TOKEN) last sent for this id expires in
+     * the browser: the time it was sent plus the lifetime it was sent with.
+     */
+    private ?int $cookieExpiresAt = null;
     /** The CSRF token the stored session held when opened, '' when it had none. */
     private string $storedCsrfToken = '';
 
@@ -107,9 +116,9 @@ final class Session implements SessionInterface
         $this->heldByStore = $this->data !== [];
         $this->flash = $this->data['__flash__'] ?? [];
         unset($this->data['__flash__']);
-        $cookieIssuedAt = $this->data[self::COOKIE_ISSUED_AT_KEY] ?? null;
-        $this->cookieIssuedAt = is_int($cookieIssuedAt) ? $cookieIssuedAt : null;
-        unset($this->data[self::COOKIE_ISSUED_AT_KEY]);
+        $cookieExpiresAt = $this->data[self::COOKIE_EXPIRES_AT_KEY] ?? null;
+        $this->cookieExpiresAt = is_int($cookieExpiresAt) ? $cookieExpiresAt : null;
+        unset($this->data[self::COOKIE_EXPIRES_AT_KEY], $this->data[self::LEGACY_COOKIE_ISSUED_AT_KEY]);
         $this->storedCsrfToken = $this->heldByStore ? $this->csrfTokenForCheck() : '';
     }
 
@@ -222,7 +231,7 @@ final class Session implements SessionInterface
         $this->retiredId ??= $this->id;
         $this->regenerated = true;
         $this->used = true;
-        $this->cookieIssuedAt = null;
+        $this->cookieExpiresAt = null;
         $this->id = self::generateId();
         // The CSRF token must not survive a privilege change: under session fixation
         // an attacker who read the token before login would otherwise still hold a
@@ -314,8 +323,8 @@ final class Session implements SessionInterface
 
         $data = $this->data;
         $data['__flash__'] = $this->flashNext;
-        if ($this->cookieIssuedAt !== null) {
-            $data[self::COOKIE_ISSUED_AT_KEY] = $this->cookieIssuedAt;
+        if ($this->cookieExpiresAt !== null) {
+            $data[self::COOKIE_EXPIRES_AT_KEY] = $this->cookieExpiresAt;
         }
 
         if (!$this->heldByStore) {
@@ -481,13 +490,17 @@ final class Session implements SessionInterface
 
     /**
      * Whether the response should send the session cookie (and XSRF-TOKEN),
-     * stamping the cookie's issue time for {@see save()} when it should.
+     * stamping the expiry it sends for {@see save()} when it should.
      *
-     * Sent when the browser does not yet hold this id, when the cookie's issue
-     * time is not yet recorded in the session (e.g. a session stored before
-     * deploy), when XSRF-TOKEN is missing or mismatched, when the session's
-     * CSRF token changed, or once the cookie in the browser is past half its
-     * lifetime. Not re-sent on ordinary requests within that half-lifetime
+     * Sent when the browser does not yet hold this id, when the cookie's expiry
+     * is not recorded in the session (a session stored before deploy, or one
+     * stamped with the old issue time), when XSRF-TOKEN is missing or
+     * mismatched, when the session's CSRF token changed, once the cookie has
+     * less than half the lifetime left, or when it has more left than the whole
+     * lifetime (SESSION_LIFETIME was lowered). The expiry is what is compared,
+     * not the issue time: after SESSION_LIFETIME was raised, an issue time
+     * read against the new lifetime put the refresh past the old cookie's
+     * expiry, and an active user was signed out. Not re-sent on ordinary requests within that half-lifetime
      * window, so their late responses emit no Set-Cookie; responses that do
      * refresh Max-Age or repair XSRF-TOKEN must emit Set-Cookie (and if a
      * sign-in runs after save(), RFC 6265 applies Set-Cookie in arrival order).
@@ -505,16 +518,18 @@ final class Session implements SessionInterface
             && $csrf === $this->storedCsrfToken
             && $presentedXsrfToken === $csrf;
 
+        $left = $this->cookieExpiresAt === null ? null : $this->cookieExpiresAt - $now;
         if (
             $sameCookie
-            && $this->cookieIssuedAt !== null
+            && $left !== null
             && $this->lifetimeSeconds > 0
-            && ($now - $this->cookieIssuedAt) <= intdiv($this->lifetimeSeconds, 2)
+            && $left >= intdiv($this->lifetimeSeconds, 2)
+            && $left <= $this->lifetimeSeconds
         ) {
             return false;
         }
 
-        $this->cookieIssuedAt = $now;
+        $this->cookieExpiresAt = $now + $this->lifetimeSeconds;
 
         return true;
     }
