@@ -9,6 +9,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Fixed
 
+- A resource declared JSON (`#[AsResource(format: ResponseFormat::Json)]`) now answers its own body to `Accept: application/json`, as it already did to `*/*`. Before, its automatic render handle made the framework wrap the documented body in a page document (`{"page":…,"content":{…}}`), the `GET /status` example in the routing docs included.
 - A record not found on an `#[ExternalApi]` route (`NotFoundException`) now answers with the API error envelope, status 404 and code `not_found`, like every other domain error on that route. Before, it skipped the envelope and the client got the site's HTML 404 page. Other routes still show the `error.404` page.
 
 ## 2026.12.01.1406 — 2026-12-01
