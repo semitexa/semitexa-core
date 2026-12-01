@@ -506,7 +506,9 @@ final class Session implements SessionInterface
      * cookie while the session already records the new expiry, and with a
      * half-lifetime step the next refresh came due when that old cookie died.
      * With a quarter step the next one is due before it dies, as long as the
-     * lost refresh went out in the first three quarters of its life.
+     * lost refresh went out while more than a quarter of the old cookie's
+     * lifetime, plus a second, was still left (with 3600: lost at second 2698
+     * or earlier; lost at 2699, the next is due at the old expiry itself).
      * Not re-sent on ordinary requests within that quarter-lifetime
      * window, so their late responses emit no Set-Cookie; responses that do
      * refresh Max-Age or repair XSRF-TOKEN must emit Set-Cookie (and if a

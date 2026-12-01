@@ -11,11 +11,11 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 - A session cookie refresh whose response is lost (a tab closed mid-request,
   a dropped connection) no longer signs an active visitor out when the old
-  cookie expires, as long as the lost refresh went out in the first three
-  quarters of that cookie's life. The cookie is now refreshed once a quarter of
-  `SESSION_LIFETIME` has passed, not half, so the refresh after a lost one is
-  due before the old cookie runs out; a refresh lost in the last quarter can
-  still be followed too late. An idle visitor is now signed out after between
+  cookie expires, as long as the lost refresh went out while more than a
+  quarter of that cookie's lifetime, plus a second, was still left. The cookie
+  is now refreshed once a quarter of `SESSION_LIFETIME` has passed, not half,
+  so the refresh after such a lost one is due before the old cookie runs out;
+  a refresh lost later can still be followed too late. An idle visitor is now signed out after between
   three quarters and all of `SESSION_LIFETIME`.
 
 ## 2026.12.01.0453 — 2026-12-01
