@@ -122,7 +122,11 @@ final class ResponseRenderer
         // The same Accept the endpoint is documented with was the one that
         // could not return its own data. The gate never asked what the route
         // declared; it asked only what the client sent.
+        // Nor is a resource that declares itself JSON (#[AsResource(format: Json)]) a
+        // page: its auto-derived handle made Accept: application/json answer a page
+        // document around the documented body (tk-json-resource-answers-page-document-to-accept-json).
         $wantsPageDocumentJson = $handle !== null
+            && $format !== ResponseFormat::Json
             && !self::declaresJsonProfile($route)
             && $this->wantsPageDocumentJson($request);
 
