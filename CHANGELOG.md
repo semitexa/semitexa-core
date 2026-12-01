@@ -5,6 +5,21 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+
+- The session cookie is now refreshed once a quarter of `SESSION_LIFETIME` has
+  passed, not half. A refresh whose response is lost (a tab closed
+  mid-request, a dropped connection) leaves the browser on the old cookie;
+  the next refresh is now due before that cookie expires, where with a half
+  step it fell due on the expiry itself. This holds when the lost refresh went
+  out with more than a quarter of the cookie's lifetime (plus a second) left
+  and `SESSION_LIFETIME` has not changed since the old cookie was issued, and it
+  helps only if the visitor makes another request before the old cookie
+  expires. An idle visitor is now signed out after between three quarters and
+  all of `SESSION_LIFETIME`.
+
 ## 2026.12.01.0453 — 2026-12-01
 
 ### Fixed

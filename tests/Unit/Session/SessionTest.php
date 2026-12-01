@@ -254,8 +254,9 @@ final class SessionTest extends TestCase
         self::assertSame(1800, $handler->lifetimes[$id]);
     }
 
+    // verify:accept-test-change the refresh point moved from half to a quarter of the lifetime (idea-session-refresh-survives-a-lost-response, Fable TAKE 01.12): the boundary test follows it, same shape, and the lost-response test below pins why
     #[Test]
-    public function refresh_cookie_if_due_honours_the_exact_half_lifetime_boundary(): void
+    public function refresh_cookie_if_due_honours_the_exact_quarter_lifetime_boundary(): void
     {
         $id = '66666666666666666666666666666666';
         $handler = new InMemorySessionHandler();
@@ -269,16 +270,61 @@ final class SessionTest extends TestCase
         $rightAfter = Session::open($id, $handler, 'semitexa_session', 3600);
         self::assertFalse($rightAfter->refreshCookieIfDue($id, 'tok', 1001));
 
-        $atHalf = Session::open($id, $handler, 'semitexa_session', 3600);
-        self::assertFalse($atHalf->refreshCookieIfDue($id, 'tok', 2800));
+        $atQuarter = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertFalse($atQuarter->refreshCookieIfDue($id, 'tok', 1900), 'three quarters left: still quiet');
 
-        $pastHalf = Session::open($id, $handler, 'semitexa_session', 3600);
-        self::assertTrue($pastHalf->refreshCookieIfDue($id, 'tok', 2801));
-        $pastHalf->save();
-        self::assertSame(6401, $handler->read($id)['__cookie_until__']);
+        $pastQuarter = Session::open($id, $handler, 'semitexa_session', 3600);
+        self::assertTrue($pastQuarter->refreshCookieIfDue($id, 'tok', 1901));
+        $pastQuarter->save();
+        self::assertSame(5501, $handler->read($id)['__cookie_until__']);
 
         $afterRefresh = Session::open($id, $handler, 'semitexa_session', 3600);
-        self::assertFalse($afterRefresh->refreshCookieIfDue($id, 'tok', 2802));
+        self::assertFalse($afterRefresh->refreshCookieIfDue($id, 'tok', 1902));
+    }
+
+    /** @return iterable<string, array{int}> seconds into the old cookie's life at which the refresh is lost */
+    public static function lostRefreshTimes(): iterable
+    {
+        yield 'early, just past the first quarter' => [901];
+        yield 'late, the last second of the third quarter' => [2698];
+    }
+
+    /**
+     * A refresh whose response never reached the browser (Fable, 01.12): the
+     * session records the new expiry, the browser keeps the old cookie. The
+     * next refresh must come while that old cookie still lives. On a
+     * half-lifetime step it came due the moment the old cookie expired, and an
+     * active visitor was signed out. Holds for a refresh lost with more than a
+     * quarter of the old cookie's lifetime, plus a second, left (second 2698
+     * or earlier at 3600) and no change of the lifetime since that cookie was
+     * issued; one lost later is not covered.
+     */
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\DataProvider('lostRefreshTimes')]
+    public function a_lost_refresh_is_followed_by_another_before_the_old_cookie_expires(int $lostAt): void
+    {
+        $lifetime = 3600;
+        $id = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['__csrf__' => ['value' => 'tok'], '__flash__' => []];
+
+        $sent = Session::open($id, $handler, 'semitexa_session', $lifetime);
+        self::assertTrue($sent->refreshCookieIfDue($id, 'tok', 1000));
+        $sent->save();
+        $oldExpiry = 1000 + $lifetime;
+
+        // The session is stamped as if the browser had taken the refresh at $lostAt; it did not.
+        $handler->store[$id]['__cookie_until__'] = 1000 + $lostAt + $lifetime;
+
+        $next = null;
+        for ($now = 1000 + $lostAt + 1; $now < $oldExpiry; $now++) {
+            if (Session::open($id, $handler, 'semitexa_session', $lifetime)->refreshCookieIfDue($id, 'tok', $now)) {
+                $next = $now;
+                break;
+            }
+        }
+        self::assertNotNull($next, "no refresh before the old cookie expired at {$oldExpiry}");
+        self::assertLessThan($oldExpiry, $next);
     }
 
     /**

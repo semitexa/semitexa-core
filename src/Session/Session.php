@@ -496,11 +496,23 @@ final class Session implements SessionInterface
      * is not recorded in the session (a session stored before deploy, or one
      * stamped with the old issue time), when XSRF-TOKEN is missing or
      * mismatched, when the session's CSRF token changed, once the cookie has
-     * less than half the lifetime left, or when it has more left than the whole
+     * less than three quarters of the lifetime left, or when it has more left than the whole
      * lifetime (SESSION_LIFETIME was lowered). The expiry is what is compared,
      * not the issue time: after SESSION_LIFETIME was raised, an issue time
      * read against the new lifetime put the refresh past the old cookie's
-     * expiry, and an active user was signed out. Not re-sent on ordinary requests within that half-lifetime
+     * expiry, and an active user was signed out. Refreshed every quarter of
+     * the lifetime, not every half: a refresh response that is lost (a tab
+     * closed mid-request, a dropped connection) leaves the browser on the old
+     * cookie while the session already records the new expiry, and with a
+     * half-lifetime step the next refresh came due when that old cookie died.
+     * With a quarter step the next one becomes due before it dies when the
+     * lost refresh went out with more than a quarter of the old cookie's
+     * lifetime, plus a second, left (with 3600: lost at second 2698 or
+     * earlier) and SESSION_LIFETIME has not changed, up or down, since the
+     * old cookie was issued. It is a due
+     * refresh, not a rescue: it helps only if the visitor makes a request
+     * before the old cookie expires (review, core#279).
+     * Not re-sent on ordinary requests within that quarter-lifetime
      * window, so their late responses emit no Set-Cookie; responses that do
      * refresh Max-Age or repair XSRF-TOKEN must emit Set-Cookie (and if a
      * sign-in runs after save(), RFC 6265 applies Set-Cookie in arrival order).
@@ -523,7 +535,7 @@ final class Session implements SessionInterface
             $sameCookie
             && $left !== null
             && $this->lifetimeSeconds > 0
-            && $left >= intdiv($this->lifetimeSeconds, 2)
+            && $left >= $this->lifetimeSeconds - intdiv($this->lifetimeSeconds, 4)
             && $left <= $this->lifetimeSeconds
         ) {
             return false;

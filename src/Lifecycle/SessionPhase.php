@@ -222,7 +222,7 @@ final class SessionPhase
         // it shows was read for them, and a page with a form carries their
         // CSRF token. Each one used to carry Set-Cookie, which kept shared
         // caches (nginx proxy_cache by default) from storing it; since cookies
-        // are re-sent only once per half-lifetime most carry none, so it is
+        // are re-sent only once per quarter-lifetime most carry none, so it is
         // said in the header meant for it. Whether the session was stored does
         // not decide it: a save that failed, or a transient session during a
         // store outage, still answered from it (or with a form whose token
