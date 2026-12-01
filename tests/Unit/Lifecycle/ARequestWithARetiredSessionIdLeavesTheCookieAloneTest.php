@@ -442,27 +442,28 @@ final class ARequestWithARetiredSessionIdLeavesTheCookieAloneTest extends TestCa
     }
 
     #[Test]
-    public function the_session_cookie_is_refreshed_only_once_past_half_its_lifetime(): void
+    // verify:accept-test-change the refresh point moved from half to a quarter of the lifetime (idea-session-refresh-survives-a-lost-response): no Set-Cookie within the first quarter, one just past it
+    public function the_session_cookie_is_refreshed_only_once_past_a_quarter_of_its_lifetime(): void
     {
         $table = $this->table();
         [$newId, $newToken] = $this->signIn($table);
 
-        // Before half the 3600 s lifetime has passed, the cookie is not re-sent.
+        // Within the first quarter of the 3600 s lifetime, the cookie is not re-sent.
         $row = $table->get($newId);
         self::assertIsArray($row);
         self::assertIsString($row['data'] ?? null);
         $decoded = json_decode($row['data'], true);
         self::assertIsArray($decoded);
-        $decoded['__cookie_until__'] = time() + 3600 - 1790;
+        $decoded['__cookie_until__'] = time() + 3600 - 890;
         $table->set($newId, ['data' => json_encode($decoded, JSON_THROW_ON_ERROR), 'expires_at' => $row['expires_at']]);
 
-        [$halfPhase] = $this->phase($table);
-        $half = new RequestLifecycleContext($this->request($newId, ['XSRF-TOKEN' => $newToken]));
-        $halfPhase->execute($half);
-        self::assertSame([], $this->cookies($halfPhase->finalize($half, new HttpResponse('ok'))));
+        [$quietPhase] = $this->phase($table);
+        $quiet = new RequestLifecycleContext($this->request($newId, ['XSRF-TOKEN' => $newToken]));
+        $quietPhase->execute($quiet);
+        self::assertSame([], $this->cookies($quietPhase->finalize($quiet, new HttpResponse('ok'))));
 
-        // One second past half the lifetime, the cookie is refreshed once, then stays quiet again.
-        $decoded['__cookie_until__'] = time() + 3600 - 1801;
+        // Just past a quarter of the lifetime, the cookie is refreshed once, then stays quiet again.
+        $decoded['__cookie_until__'] = time() + 3600 - 901;
         $table->set($newId, ['data' => json_encode($decoded, JSON_THROW_ON_ERROR), 'expires_at' => $row['expires_at']]);
 
         [$duePhase] = $this->phase($table);
