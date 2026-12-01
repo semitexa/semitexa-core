@@ -202,12 +202,6 @@ class RouteExecutor
             // 6. Adapt to HttpResponse
             return $sent = $this->decorateResponse($this->adaptResponse($resDto), $request, $metadata);
 
-        } catch (\Semitexa\Core\Exception\NotFoundException $e) {
-            // Let NotFoundException bubble up so Application::handleRouteException()
-            // can dispatch the custom error.404 route when registered.
-            $tracer?->mark('request.exception', ['class' => $e::class]);
-            $escaped = $e;
-            throw $e;
         } catch (DomainException|\Throwable $e) {
             // Named on the trace before anything is mapped: without this the trace
             // shows spans that stop and never says what stopped them, which is the
@@ -216,7 +210,11 @@ class RouteExecutor
             // Set before mapping, not only on the rethrow: a mapper or decorator
             // that throws here would otherwise end the span with no outcome at all.
             $escaped = $e;
-            if ($exceptionMapper === null || $metadata === null) {
+            // A NotFoundException bubbles up so Application::handleRouteException()
+            // can dispatch the error.404 route; not on an #[ExternalApi] route, whose
+            // client is owed the error envelope (tk-external-api-404-skips-error-envelope).
+            if ($exceptionMapper === null || $metadata === null
+                || ($e instanceof \Semitexa\Core\Exception\NotFoundException && !$metadata->hasExtension('external_api'))) {
                 throw $e;
             }
             // The status the exception BECAME, beside the class it came from.
