@@ -508,8 +508,8 @@ final class Session implements SessionInterface
      * With a quarter step the next one becomes due before it dies when the
      * lost refresh went out with more than a quarter of the old cookie's
      * lifetime, plus a second, left (with 3600: lost at second 2698 or
-     * earlier) and SESSION_LIFETIME was not raised since the old cookie was
-     * issued. It is a due
+     * earlier) and SESSION_LIFETIME has not changed, up or down, since the
+     * old cookie was issued. It is a due
      * refresh, not a rescue: it helps only if the visitor makes a request
      * before the old cookie expires (review, core#279).
      * Not re-sent on ordinary requests within that quarter-lifetime

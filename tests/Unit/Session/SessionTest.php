@@ -296,7 +296,7 @@ final class SessionTest extends TestCase
      * half-lifetime step it came due the moment the old cookie expired, and an
      * active visitor was signed out. Holds for a refresh lost with more than a
      * quarter of the old cookie's lifetime, plus a second, left (second 2698
-     * or earlier at 3600) and no raise of the lifetime since that cookie was
+     * or earlier at 3600) and no change of the lifetime since that cookie was
      * issued; one lost later is not covered.
      */
     #[Test]
