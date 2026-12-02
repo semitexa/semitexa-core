@@ -62,7 +62,7 @@ final class ImagePhpVersionDoctorCheck implements DoctorCheckInterface
         if (preg_match('/^(\d+\.\d+\.\d+)(?:[-@]|$)/', $tag, $pinned) !== 1) {
             return DoctorResult::warn(
                 "The Dockerfile builds from php:{$tag}, which names no patch release: a build reuses whatever the cache holds, and PHP security releases never arrive.",
-                'Pin a patch release as the scaffold does (php:<major>.<minor>.<patch>-cli-alpine): bin/semitexa update brings its Dockerfile (Dockerfile.new when yours was edited). Then ' . self::REBUILD,
+                'Pin a patch release as the scaffold does (php:<major>.<minor>.<patch>-cli-alpine): bin/semitexa update brings its Dockerfile (Dockerfile.new when yours was edited), then ' . lcfirst(self::REBUILD),
             );
         }
         if ($pinned[1] !== $runningPhp) {

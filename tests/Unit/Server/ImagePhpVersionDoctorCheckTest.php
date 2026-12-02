@@ -46,6 +46,8 @@ final class ImagePhpVersionDoctorCheckTest extends TestCase
         self::assertSame(DoctorStatus::Warn, $result->status);
         self::assertStringContainsString('php:8.4-cli-alpine', $result->message);
         self::assertStringContainsString('bin/semitexa update', (string) $result->hint);
+        // Read on prod 02.12: the hint said "... Then Rebuild the image".
+        self::assertStringContainsString('was edited), then rebuild the image: bin/semitexa server:restart', (string) $result->hint);
     }
 
     #[Test]
