@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+
+- A test that calls a route in the process (semitexa/testing's `CallsRoutes`) no longer gets a 500 from every route that renders a resource object ("No ResourceObjectMetadata registered"). The in-process start-up now warms the resource metadata registry, as a worker does at start; a test no longer needs `ensureWarmed()` in `setUpBeforeClass()`.
+
 ## 2026.12.02.0258 — 2026-12-02
 
 ### Fixed
