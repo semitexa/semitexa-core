@@ -28,10 +28,24 @@ final class ImagePhpVersionDoctorCheck implements DoctorCheckInterface
 
     public function run(): DoctorResult
     {
-        $dockerfile = ProjectRoot::get() . '/Dockerfile';
-        $contents = is_file($dockerfile) ? file_get_contents($dockerfile) : false;
+        return self::forFile(ProjectRoot::get() . '/Dockerfile', PHP_VERSION);
+    }
 
-        return self::verdict($contents === false ? null : $contents, PHP_VERSION);
+    /**
+     * @param (\Closure(string): (string|false))|null $read how the file is read; a test makes it fail
+     */
+    public static function forFile(string $dockerfile, string $runningPhp, ?\Closure $read = null): DoctorResult
+    {
+        if (!is_file($dockerfile)) {
+            return self::verdict(null, $runningPhp);
+        }
+        $contents = $read !== null ? $read($dockerfile) : @file_get_contents($dockerfile);
+        if ($contents === false) {
+            // A check that cannot read the file must not read as "no Dockerfile" (CodeRabbit, core#284).
+            return DoctorResult::fail("The Dockerfile at {$dockerfile} exists but cannot be read, so the running PHP was not compared with its pin.", 'Make it readable by the user the server runs as.');
+        }
+
+        return self::verdict($contents, $runningPhp);
     }
 
     public static function verdict(?string $dockerfile, string $runningPhp): DoctorResult
@@ -44,7 +58,8 @@ final class ImagePhpVersionDoctorCheck implements DoctorCheckInterface
             return DoctorResult::skip('The Dockerfile does not build from the official php image: nothing to compare.');
         }
         $tag = $m[1];
-        if (preg_match('/^(\d+\.\d+\.\d+)(?:-|$)/', $tag, $pinned) !== 1) {
+        // A digest may follow the tag (php:8.4.28@sha256:…, CodeRabbit, core#284).
+        if (preg_match('/^(\d+\.\d+\.\d+)(?:[-@]|$)/', $tag, $pinned) !== 1) {
             return DoctorResult::warn(
                 "The Dockerfile builds from php:{$tag}, which names no patch release: a build reuses whatever the cache holds, and PHP security releases never arrive.",
                 'Pin a patch release as the scaffold does (php:<major>.<minor>.<patch>-cli-alpine): bin/semitexa update brings its Dockerfile (Dockerfile.new when yours was edited). Then ' . self::REBUILD,
