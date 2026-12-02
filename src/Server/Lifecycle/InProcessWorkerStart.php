@@ -6,7 +6,11 @@ namespace Semitexa\Core\Server\Lifecycle;
 
 use Semitexa\Core\Attribute\WorkerState;
 use Semitexa\Core\Container\ContainerFactory;
+use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Environment;
+use Semitexa\Core\Resource\Metadata\ResourceMetadataCacheFile;
+use Semitexa\Core\Resource\Metadata\ResourceMetadataRegistry;
+use Semitexa\Core\Resource\Metadata\ResourceMetadataSourceFingerprint;
 
 /**
  * The worker start-up an in-process request needs, run once per process:
@@ -21,6 +25,13 @@ use Semitexa\Core\Environment;
  *
  * So the first in-process request runs the phase, as a Swoole worker runs it
  * after building its container, with no server and no worker id.
+ *
+ * It also warms the resource metadata registry, which a worker fills at
+ * WorkerStartFinalize (WarmResourceMetadataListener): without it every route
+ * that renders a #[ResourceObject] answered 500 in a test with "No
+ * ResourceObjectMetadata registered", although it worked on the server. The
+ * rest of that phase (and of WorkerStartAfterServerBindings) arms timers and
+ * tables that need a server, so it does not run here.
  */
 final class InProcessWorkerStart
 {
@@ -44,6 +55,21 @@ final class InProcessWorkerStart
             ServerLifecyclePhase::WorkerStartAfterContainer,
             new ServerLifecycleContext(server: null, workerId: null, environment: $environment, container: $container),
             true,
+        );
+
+        /** @var ResourceMetadataRegistry $resourceMetadata */
+        $resourceMetadata = $container->get(ResourceMetadataRegistry::class);
+        /** @var ClassDiscovery $discovery */
+        $discovery = $container->get(ClassDiscovery::class);
+        /** @var ResourceMetadataCacheFile $cache */
+        $cache = $container->get(ResourceMetadataCacheFile::class);
+        /** @var ResourceMetadataSourceFingerprint $fingerprint */
+        $fingerprint = $container->get(ResourceMetadataSourceFingerprint::class);
+        $resourceMetadata->ensureWarmed(
+            discovery: $discovery,
+            cache: $cache,
+            production: $environment->appEnv === 'prod',
+            fingerprint: $fingerprint,
         );
     }
 }
