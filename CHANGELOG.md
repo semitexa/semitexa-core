@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+
+- `system:doctor` has a new check, `server.image-php-version`. It warns when the running PHP is not the release your `Dockerfile` pins. `bin/semitexa update` brings the new pin but does not rebuild the image, so the hint names `bin/semitexa server:restart`. It also warns when the `Dockerfile` builds from a tag with no patch release, such as `php:8.4-cli-alpine`: a build then reuses whatever the cache holds and never picks up a PHP security release.
+
 ## 2026.12.02.0845 — 2026-12-02
 
 ### Fixed
