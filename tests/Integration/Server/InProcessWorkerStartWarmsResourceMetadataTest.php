@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Tests\Integration\Server;
 
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Container\ContainerFactory;
@@ -16,61 +18,28 @@ use Semitexa\Core\Server\Lifecycle\InProcessWorkerStart;
  * resource object, "No ResourceObjectMetadata registered", because only a
  * worker's WorkerStartFinalize warmed the registry. The in-process start-up
  * now warms it as the worker does.
+ *
+ * It runs in its own process: starting a worker in-process runs every
+ * WorkerStartAfterContainer hook, and the catalogs those hooks build stay in
+ * the process. In the full suite they broke 21 later tests in platform-ui and
+ * ssr (a test fixture named like a built-in, a component registry rebuilt
+ * without a test's own components), found by release preflight 02.12.
  */
 final class InProcessWorkerStartWarmsResourceMetadataTest extends TestCase
 {
-    private const REGISTRY_STATE = ['byClass', 'byType', 'built'];
-
-    private ?bool $startedBefore = null;
-
-    /** @var array<string, mixed> the process-wide registry as an earlier test left it */
-    private array $registryBefore = [];
-
-    protected function setUp(): void
-    {
-        $this->startedBefore = self::started();
-        self::setStarted(false);
-        foreach (self::REGISTRY_STATE as $property) {
-            $this->registryBefore[$property] = (new \ReflectionProperty(ResourceMetadataRegistry::class, $property))->getValue(self::registry());
-        }
-    }
-
-    protected function tearDown(): void
-    {
-        self::setStarted((bool) $this->startedBefore);
-        // Metadata another test registered by hand (a fixture discovery does not see) survives this one.
-        foreach ($this->registryBefore as $property => $value) {
-            (new \ReflectionProperty(ResourceMetadataRegistry::class, $property))->setValue(self::registry(), $value);
-        }
-    }
-
     #[Test]
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function the_in_process_start_warms_the_resource_metadata_registry(): void
     {
-        $registry = self::registry();
+        /** @var ResourceMetadataRegistry $registry */
+        $registry = ContainerFactory::get()->get(ResourceMetadataRegistry::class);
         $registry->reset();
+        (new \ReflectionProperty(InProcessWorkerStart::class, 'started'))->setValue(null, false);
         self::assertFalse($registry->isWarmed());
 
         InProcessWorkerStart::once();
 
         self::assertTrue($registry->isWarmed(), 'the first in-process request left the resource metadata registry cold');
-    }
-
-    private static function registry(): ResourceMetadataRegistry
-    {
-        /** @var ResourceMetadataRegistry $registry */
-        $registry = ContainerFactory::get()->get(ResourceMetadataRegistry::class);
-
-        return $registry;
-    }
-
-    private static function started(): bool
-    {
-        return (bool) (new \ReflectionProperty(InProcessWorkerStart::class, 'started'))->getValue();
-    }
-
-    private static function setStarted(bool $value): void
-    {
-        (new \ReflectionProperty(InProcessWorkerStart::class, 'started'))->setValue(null, $value);
     }
 }
