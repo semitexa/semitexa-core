@@ -50,6 +50,8 @@ final class ThisMachineTest extends TestCase
         $this->sysNet = $this->routeFile . '.net';
         $this->iface('eth0', 2, 291);
         ThisMachine::useSysNet($this->sysNet);
+        // No local router unless a case names one: never this machine's DNS.
+        ThisMachine::useResolver(static fn (string $name): array => []);
     }
 
     private function iface(string $name, int $index, int $link): void
@@ -73,6 +75,8 @@ final class ThisMachineTest extends TestCase
         ThisMachine::useRouteFile('/proc/net/route');
         ThisMachine::useContainerMarker('/.dockerenv');
         ThisMachine::useSysNet('/sys/class/net');
+        ThisMachine::useResolver(null);
+        ThisMachine::useClock(null);
         putenv($this->gateways === false ? 'DEV_LOCAL_GATEWAYS' : 'DEV_LOCAL_GATEWAYS=' . $this->gateways);
         putenv($this->surfaces === false ? 'SEMITEXA_DEV_SURFACES' : 'SEMITEXA_DEV_SURFACES=' . $this->surfaces);
         putenv($this->composeName === false ? 'COMPOSE_PROJECT_NAME' : 'COMPOSE_PROJECT_NAME=' . $this->composeName);
@@ -169,6 +173,116 @@ final class ThisMachineTest extends TestCase
         self::assertTrue($through('10.9.0.254'));
         self::assertTrue($through('[fd00:0:0:0:0:0:0:1]'), 'an IPv6 gateway is matched by value, not spelling');
         self::assertFalse($through('172.23.1.9'), 'another address on that bridge is still refused');
+    }
+
+    /**
+     * tk-dev-surfaces-refuse-the-router-hop: the shared router reaches the app
+     * by container name on the project's network, so its peer is its own
+     * address there (measured: 172.18.0.7), not the gateway. It forwards the
+     * host it saw (the router_default gateway) and the *.test name.
+     */
+    #[Test]
+    public function the_local_routers_hop_is_this_machine_and_another_container_is_not(): void
+    {
+        $asked = [];
+        ThisMachine::useResolver(static function (string $name) use (&$asked): array {
+            $asked[] = $name;
+
+            return ['172.18.0.7'];
+        });
+        $via = static fn (string $peer, array $headers): bool => ThisMachine::sent(new Request('GET', '/__observatory', $headers, [], [], ['remote_addr' => $peer, 'server_protocol' => 'HTTP/1.1'], []));
+        $router = ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '172.23.0.1', 'X-Forwarded-Host' => 'dev.semitexa.test', 'X-Forwarded-Proto' => 'http'];
+
+        self::assertTrue($via('172.18.0.7', $router), 'the router, forwarding the host');
+        self::assertSame(['semitexa-router-proxy'], $asked, 'by its container name');
+        self::assertTrue($via('::ffff:172.18.0.7', $router), 'on a dual-stack listener too');
+        self::assertFalse($via('172.18.0.5', $router), 'another container on the network keeps its own address');
+        self::assertFalse($via('172.18.0.7', ['X-Forwarded-For' => '192.168.1.20'] + $router), 'a visitor from the LAN, forwarded');
+        self::assertFalse($via('172.18.0.7', ['X-Forwarded-For' => ''] + $router), 'a hop that forwards no one');
+        self::assertFalse($via('172.18.0.7', ['X-Forwarded-For' => '172.23.0.1, 172.23.0.1'] + $router), 'the Caddy router names one hop');
+        self::assertFalse($via('172.18.0.7', ['X-Real-Ip' => '172.23.0.1'] + $router), "an older scaffold's nginx router, on every interface");
+        self::assertFalse($via('172.18.0.7', ['Host' => 'localhost'] + $router), "the gateway's bar: a proxy upstream's name");
+        self::assertFalse($via('172.18.0.7', ['Host' => 'shop.example.com'] + $router), 'a public name');
+        self::assertFalse($via('172.18.0.7', ['Via' => '1.1 cdn'] + $router), 'through another proxy');
+        self::assertFalse($via('172.18.0.7', ['X-Forwarded-Host' => 'shop.example.com'] + $router), 'a proxy naming a public host');
+
+        putenv('SEMITEXA_DEV_SURFACES=off');
+        self::assertFalse($via('172.18.0.7', $router), 'off closes it too');
+    }
+
+    #[Test]
+    public function the_router_is_trusted_only_inside_a_bridged_container(): void
+    {
+        ThisMachine::useResolver(static fn (string $name): array => ['172.18.0.7']);
+        $router = new Request('GET', '/__observatory', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '172.23.0.1'], [], [], ['remote_addr' => '172.18.0.7', 'server_protocol' => 'HTTP/1.1'], []);
+        self::assertTrue(ThisMachine::sent($router));
+
+        // On a host, an address a name resolves to is another machine like any other.
+        ThisMachine::useContainerMarker($this->routeFile . '.absent');
+        self::assertFalse(ThisMachine::sent($router));
+    }
+
+    /**
+     * Fable's review: with the router off the network, Docker's DNS asks the
+     * host's resolver, and a hostile Wi-Fi answers the name under its search
+     * domain with a LAN address that then reaches a port published on 0.0.0.0.
+     */
+    #[Test]
+    public function a_name_answered_off_this_containers_bridge_is_not_the_router(): void
+    {
+        $peer = static fn (string $address): bool => ThisMachine::sent(new Request('GET', '/__observatory', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '127.0.0.1'], [], [], ['remote_addr' => $address, 'server_protocol' => 'HTTP/1.1'], []));
+        foreach (['192.168.1.66', '172.19.0.7', '10.0.0.5'] as $lan) {
+            ThisMachine::useResolver(static fn (string $name): array => [$lan]);
+            self::assertFalse($peer($lan), $lan . ' is not on 172.18.0.0/16');
+        }
+
+        // A bridge route on another interface is not this container's own bridge.
+        file_put_contents($this->routeFile, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
+            . "eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\n"
+            . "eth1\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\n");
+        ThisMachine::useRouteFile($this->routeFile);
+        ThisMachine::useResolver(static fn (string $name): array => ['172.18.0.7']);
+        self::assertFalse($peer('172.18.0.7'));
+    }
+
+    #[Test]
+    public function the_routers_address_is_kept_ten_seconds_found_or_not(): void
+    {
+        $now = 1000.0;
+        $calls = 0;
+        $answer = [];
+        ThisMachine::useClock(static function () use (&$now): float {
+            return $now;
+        });
+        ThisMachine::useResolver(static function (string $name) use (&$calls, &$answer): array {
+            $calls++;
+
+            return $answer;
+        });
+        $router = static fn (): bool => ThisMachine::sent(new Request('GET', '/', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '172.23.0.1'], [], [], ['remote_addr' => '172.18.0.7', 'server_protocol' => 'HTTP/1.1'], []));
+
+        self::assertFalse($router(), 'not found');
+        $answer = ['172.18.0.7'];
+        $now += 9.9;
+        self::assertFalse($router(), 'the miss is kept');
+        self::assertSame(1, $calls);
+        $now += 0.2;
+        self::assertTrue($router(), 'asked again after 10 s');
+        self::assertSame(2, $calls);
+        $answer = [];
+        $now += 9.9;
+        self::assertTrue($router(), 'the answer is kept');
+        self::assertSame(2, $calls);
+    }
+
+    #[Test]
+    public function outside_the_server_the_router_hop_is_refused_without_waiting(): void
+    {
+        // Restored DNS, no coroutine (a test, a CLI render): PHP's lookup blocked 5 s on an unknown name.
+        ThisMachine::useResolver(null);
+        $started = microtime(true);
+        self::assertFalse(ThisMachine::sent(new Request('GET', '/', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '172.23.0.1'], [], [], ['remote_addr' => '172.18.0.7', 'server_protocol' => 'HTTP/1.1'], [])));
+        self::assertLessThan(0.5, microtime(true) - $started);
     }
 
     #[Test]
