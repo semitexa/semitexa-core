@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+
+- In dev mode the developer tools open again at a project's `.test` name through the shared local router (`http://<name>.test/__observatory`). The router reaches the app by its container name, so the app saw the router's own address instead of the Docker gateway and refused it. Inside a container, a request from the address of `semitexa-router-proxy` on the project's network now counts as this machine, under the same conditions as one from the gateway, and only when it forwards an `X-Forwarded-For` from this machine. Another container on that network is still refused. The router's name is looked up only by the running server, with a 0.5 s limit, and the result is kept for 10 s.
+
 ## 2026.12.04.1103 — 2026-12-04
 
 ### Changed

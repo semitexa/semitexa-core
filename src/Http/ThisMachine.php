@@ -58,6 +58,27 @@ use Semitexa\Core\Request;
  * address (proxy_set_header Host $host alone, HAProxy without forwardfor). The
  * visitor then sends Host: x.localhost. Only a secret tells that apart.
  *
+ * The shared local router (semitexa-router-proxy) reaches the app by its
+ * container name on the project's network, so its peer address is its own
+ * there, not the gateway (tk-dev-surfaces-refuse-the-router-hop): *.test
+ * opened no Observatory. Inside a bridged container, a peer that is the
+ * address the router's name resolves to on this network counts as this
+ * machine, with the gateway's bar and one more: it must forward an
+ * X-Forwarded-For of one hop, loopback or a gateway (the router binds
+ * 127.0.0.1 only, so what it saw is the host), and no X-Real-Ip. Another
+ * container on that network keeps its own address and is refused.
+ *
+ * The answer is trusted only on this container's own bridge (Fable's review):
+ * the subnet of the default interface, never its gateway. When the router is
+ * not on the network, Docker's DNS hands the name to the host's resolver,
+ * whose DHCP search domain a hostile Wi-Fi answers with a LAN address; a LAN
+ * peer never carries an address of the bridge. No X-Real-Ip: the nginx an
+ * older scaffold started sets it and binds every interface, and where Docker
+ * does not keep the source (the userland proxy on IPv6, rootless) it saw the
+ * gateway for a LAN client; the Caddy router sets none. The name is looked up
+ * in a Swoole coroutine with a 0.5 s limit and kept 10 s per worker (PHP's own
+ * lookup blocked 5 s on an unknown name); outside the server it is not looked up.
+ *
  * SEMITEXA_DEV_SURFACES=off makes no request this machine: for a server that
  * runs dev mode on purpose (a trial VM). A token still opens the Observatory.
  *
@@ -84,6 +105,23 @@ final class ThisMachine
 
     private static string $sysNet = '/sys/class/net';
 
+    /** The shared local router's container name (installer, docker-compose.router.yml). */
+    private const ROUTER_NAME = 'semitexa-router-proxy';
+
+    /** How long a worker keeps the router's addresses, found or not. */
+    private const ROUTER_TTL = 10.0;
+
+    /** @var list<string>|null */
+    private static ?array $routerAddresses = null;
+
+    private static float $routerResolvedAt = 0.0;
+
+    /** @var (\Closure(string): list<string>)|null */
+    private static ?\Closure $resolver = null;
+
+    /** @var (\Closure(): float)|null */
+    private static ?\Closure $clock = null;
+
     public static function sent(?Request $request): bool
     {
         if ($request === null) {
@@ -94,7 +132,13 @@ final class ThisMachine
             return false;
         }
         $peer = trim($request->getServer('remote_addr'));
-        if (!self::isLocalPeer($peer) || !self::forwardedFromHere($request)) {
+        $router = !self::isLocalPeer($peer) && self::isLocalRouter($peer);
+        if ((!self::isLocalPeer($peer) && !$router) || !self::forwardedFromHere($request)) {
+            return false;
+        }
+        // The Caddy router names one hop, the host it saw, and sets no X-Real-Ip.
+        if ($router && (preg_match('/^[^,]+$/', trim((string) $request->getHeader('X-Forwarded-For'))) !== 1
+            || trim((string) $request->getHeader('X-Real-Ip')) !== '')) {
             return false;
         }
         $host = (string) $request->getHeader('Host');
@@ -208,6 +252,70 @@ final class ThisMachine
         // in 172.16.0.0/12 like a bridge (172.20.0.1).
         return self::isLoopback($peer) || ($peer === self::gateway() && $peer !== ''
             && ((self::bridged() && self::isDockerGateway($peer)) || self::isConfiguredGateway($peer)));
+    }
+
+    /** The peer is the shared local router on this container's network. */
+    private static function isLocalRouter(string $peer): bool
+    {
+        $peer = self::unmapped($peer);
+        if (filter_var($peer, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false || !self::bridged() || !self::onOwnBridge($peer)) {
+            return false;
+        }
+
+        return in_array($peer, self::routerAddresses(), true);
+    }
+
+    /** In the default interface's directly connected IPv4 subnet, and not its gateway. */
+    private static function onOwnBridge(string $address): bool
+    {
+        $iface = self::defaultInterface();
+        $long = ip2long($address);
+        if ($iface === '' || $long === false || $address === self::gateway()) {
+            return false;
+        }
+        $lines = is_readable(self::$routeFile) ? (file(self::$routeFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []) : [];
+        foreach (array_slice($lines, 1) as $line) {
+            $fields = preg_split('/\s+/', trim($line)) ?: [];
+            if (($fields[0] ?? '') !== $iface || ($fields[1] ?? '00000000') === '00000000' || ($fields[2] ?? '') !== '00000000'
+                || preg_match('/^[0-9A-Fa-f]{8}$/', $fields[1]) !== 1 || preg_match('/^[0-9A-Fa-f]{8}$/', $fields[7] ?? '') !== 1) {
+                continue;
+            }
+            $destination = self::routeAddress($fields[1]);
+            $mask = self::routeAddress($fields[7]);
+            if ($mask !== 0 && ($long & $mask) === $destination) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** /proc/net/route's little-endian hex as an IPv4 number: 000012AC is 172.18.0.0. */
+    private static function routeAddress(string $hex): int
+    {
+        return (int) hexdec(implode('', array_reverse(str_split($hex, 2))));
+    }
+
+    /** @return list<string> */
+    private static function routerAddresses(): array
+    {
+        $now = self::$clock !== null ? (self::$clock)() : microtime(true);
+        if (self::$routerAddresses !== null && $now - self::$routerResolvedAt < self::ROUTER_TTL) {
+            return self::$routerAddresses;
+        }
+        self::$routerResolvedAt = $now;
+        if (self::$resolver !== null) {
+            return self::$routerAddresses = (self::$resolver)(self::ROUTER_NAME);
+        }
+        // Only in a coroutine, by Swoole's resolver with a limit. PHP's blocks
+        // the process, 5 s for a name nobody answers (measured in the image);
+        // outside the server (a CLI render, a test) no dev surface is served.
+        if (!class_exists(\Swoole\Coroutine::class, false) || \Swoole\Coroutine::getCid() <= 0) {
+            return self::$routerAddresses = [];
+        }
+        $address = \Swoole\Coroutine\System::gethostbyname(self::ROUTER_NAME, AF_INET, 0.5);
+
+        return self::$routerAddresses = is_string($address) && $address !== '' ? [$address] : [];
     }
 
     /** Every address a forwarding header names is loopback or a Docker bridge gateway. */
@@ -384,6 +492,27 @@ final class ThisMachine
     {
         self::$containerMarker = $path;
         self::$bridged = null;
+    }
+
+    /**
+     * @internal for tests: look the router's name up with this instead of DNS; null restores DNS.
+     *
+     * @param (\Closure(string): list<string>)|null $resolver
+     */
+    public static function useResolver(?\Closure $resolver): void
+    {
+        self::$resolver = $resolver;
+        self::$routerAddresses = null;
+    }
+
+    /**
+     * @internal for tests: tell the time for the router cache with this; null restores the clock.
+     *
+     * @param (\Closure(): float)|null $clock
+     */
+    public static function useClock(?\Closure $clock): void
+    {
+        self::$clock = $clock;
     }
 
     /** @internal for tests: read the route table from another file. */
