@@ -268,6 +268,15 @@ final class ThisMachineTest extends TestCase
     }
 
     #[Test]
+    public function the_query_comes_along_when_the_uri_does_not_carry_it(): void
+    {
+        // As Swoole builds a request: the path in the uri, the query parsed apart.
+        $request = new Request('GET', '/__observatory/graph', ['Host' => 'localhost:9507'], ['node' => 'App\\Shop', 'depth' => '2'], [], ['remote_addr' => '172.18.0.1', 'server_protocol' => 'HTTP/1.1'], []);
+
+        self::assertSame('http://app.localhost:9507/__observatory/graph?node=App%5CShop&depth=2', ThisMachine::localhostUrl($request));
+    }
+
+    #[Test]
     public function the_localhost_label_is_the_compose_project_name(): void
     {
         putenv('COMPOSE_PROJECT_NAME=My_Shop');

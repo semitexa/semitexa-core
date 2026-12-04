@@ -140,9 +140,12 @@ final class ThisMachine
         if (!self::sent($renamed)) {
             return null;
         }
-        $uri = $request->uri;
+        // The path the client asked for (before a locale prefix was stripped),
+        // and the query from wherever it is held: Swoole keeps it out of the
+        // uri, in query_string (review, core#288).
+        $query = $request->getQueryString();
 
-        return 'http://' . $local . (str_starts_with($uri, '/') ? $uri : '/' . $uri);
+        return 'http://' . $local . $request->getServedPath() . ($query !== '' ? '?' . $query : '');
     }
 
     /** *.localhost or *.test: a name, never a bare localhost or a loopback literal. */
