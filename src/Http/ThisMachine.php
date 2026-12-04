@@ -38,12 +38,38 @@ use Semitexa\Core\Request;
  *   attacker controls only names that resolve publicly. No Host at all is
  *   left to the peer: rebinding needs a browser, which always sends one.
  *
+ * From the gateway the bar is higher (tk-dev-surfaces-behind-a-proxy-without-xff).
+ * A proxy on the same host with nginx's defaults (proxy_pass
+ * http://127.0.0.1:<port>) arrives from the gateway too, names the upstream
+ * as Host (127.0.0.1:<port>, or localhost:<port>), speaks HTTP/1.0 and sends
+ * no X-Forwarded-For: on a public server in dev mode every visitor was this
+ * machine. So a gateway peer needs:
+ *
+ * - a Host under *.localhost or *.test. Never a bare localhost or a loopback
+ *   literal, which is what a proxy's upstream is called; a browser resolves
+ *   *.localhost to loopback itself, and the CLI prints <project>.localhost.
+ * - HTTP/1.1 or later when nothing says a proxy forwarded it: no browser
+ *   speaks 1.0, nginx's default upstream does. The local router forwards
+ *   (X-Forwarded-For), and its hop is checked above.
+ * - no Via, and an X-Forwarded-Host or X-Forwarded-Server only under
+ *   *.localhost or *.test: a proxy naming a public host is not the router.
+ *
+ * Not closed: a proxy that passes the visitor's Host through and forwards no
+ * address (proxy_set_header Host $host alone, HAProxy without forwardfor). The
+ * visitor then sends Host: x.localhost. Only a secret tells that apart.
+ *
+ * SEMITEXA_DEV_SURFACES=off makes no request this machine: for a server that
+ * runs dev mode on purpose (a trial VM). A token still opens the Observatory.
+ *
  * A request built in-process (a test, a CLI render) has no peer and counts as
  * local: Swoole sets remote_addr on every connection it accepts.
  */
 final class ThisMachine
 {
-    private const FORWARDING_HEADERS = ['X-Forwarded-For', 'X-Real-Ip', 'Forwarded', 'True-Client-Ip'];
+    private const FORWARDING_HEADERS = ['X-Forwarded-For', 'X-Real-Ip', 'Forwarded', 'True-Client-Ip', 'Cf-Connecting-Ip'];
+
+    /** Headers a proxy adds that name a host, not an address: under a local domain or refused. */
+    private const FORWARDED_NAME_HEADERS = ['X-Forwarded-Host', 'X-Forwarded-Server'];
 
     /** Read once per worker: a running container keeps its network. */
     private static ?string $gateway = null;
@@ -64,9 +90,68 @@ final class ThisMachine
             return true;
         }
 
-        return self::isLocalPeer(trim($request->getServer('remote_addr')))
-            && self::forwardedFromHere($request)
-            && self::isLocalName((string) $request->getHeader('Host'));
+        if (strtolower(trim((string) Environment::getEnvValue('SEMITEXA_DEV_SURFACES', ''))) === 'off') {
+            return false;
+        }
+        $peer = trim($request->getServer('remote_addr'));
+        if (!self::isLocalPeer($peer) || !self::forwardedFromHere($request)) {
+            return false;
+        }
+        $host = (string) $request->getHeader('Host');
+        if ($peer === '' || self::isLoopback(self::unmapped($peer))) {
+            return self::isLocalName($host);
+        }
+
+        return self::isLocalDomain($host)
+            && self::forwardedNamesLocal($request)
+            && self::speaksBrowserHttp($request);
+    }
+
+    /** *.localhost or *.test: a name, never a bare localhost or a loopback literal. */
+    private static function isLocalDomain(string $host): bool
+    {
+        $name = self::withoutPort(strtolower(trim($host)));
+
+        return (str_ends_with($name, '.localhost') && strlen($name) > 10)
+            || (str_ends_with($name, '.test') && strlen($name) > 5);
+    }
+
+    /** No Via; X-Forwarded-Host and X-Forwarded-Server, when sent, name a local domain only. */
+    private static function forwardedNamesLocal(Request $request): bool
+    {
+        $via = $request->getHeader('Via');
+        if (is_string($via) && trim($via) !== '') {
+            return false;
+        }
+        foreach (self::FORWARDED_NAME_HEADERS as $header) {
+            $value = $request->getHeader($header);
+            if (!is_string($value) || trim($value) === '') {
+                continue;
+            }
+            foreach (explode(',', $value) as $name) {
+                if (!self::isLocalDomain($name)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * HTTP/1.1 or later, unless a forwarding header says a proxy sent it (the
+     * local router, whose hop forwardedFromHere checked). Unknown counts as 1.0.
+     */
+    private static function speaksBrowserHttp(Request $request): bool
+    {
+        foreach (self::FORWARDING_HEADERS as $header) {
+            $value = $request->getHeader($header);
+            if (is_string($value) && trim($value) !== '') {
+                return true;
+            }
+        }
+
+        return preg_match('#^HTTP/(1\.1|[2-9])#i', trim($request->getServer('server_protocol'))) === 1;
     }
 
     private static function isLocalPeer(string $peer): bool

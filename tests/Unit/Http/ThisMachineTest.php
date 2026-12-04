@@ -24,12 +24,16 @@ final class ThisMachineTest extends TestCase
 
     private string|false $gateways = false;
 
+    private string|false $surfaces = false;
+
     protected function setUp(): void
     {
         // An empty process value, not an unset one: unset, a DEV_LOCAL_GATEWAYS
         // in the project's .env would answer instead and change the cases.
         $this->gateways = getenv('DEV_LOCAL_GATEWAYS');
         putenv('DEV_LOCAL_GATEWAYS=');
+        $this->surfaces = getenv('SEMITEXA_DEV_SURFACES');
+        putenv('SEMITEXA_DEV_SURFACES=');
         $this->routeFile = (string) tempnam(sys_get_temp_dir(), 'route');
         file_put_contents($this->routeFile, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
             . "eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\n"
@@ -65,15 +69,20 @@ final class ThisMachineTest extends TestCase
         ThisMachine::useContainerMarker('/.dockerenv');
         ThisMachine::useSysNet('/sys/class/net');
         putenv($this->gateways === false ? 'DEV_LOCAL_GATEWAYS' : 'DEV_LOCAL_GATEWAYS=' . $this->gateways);
+        putenv($this->surfaces === false ? 'SEMITEXA_DEV_SURFACES' : 'SEMITEXA_DEV_SURFACES=' . $this->surfaces);
     }
 
     /** @return iterable<string, array{string, array<string, string>, bool}> */
     public static function requests(): iterable
     {
         yield 'curl inside the container' => ['127.0.0.1', ['Host' => 'localhost:9507'], true];
-        yield 'a browser on the host, localhost:<port>' => ['172.18.0.1', ['Host' => 'localhost:9507'], true];
+        // verify:accept-test-change tk-dev-surfaces-behind-a-proxy-without-xff: from the gateway a bare localhost is what nginx's default upstream sends; the host's browser uses <project>.localhost
+        yield 'a browser on the host, localhost:<port>: a proxy upstream looks the same' => ['172.18.0.1', ['Host' => 'localhost:9507'], false];
+        yield 'a browser on the host, <project>.localhost:<port>' => ['172.18.0.1', ['Host' => 'shop.localhost:9507'], true];
         yield 'the local router, a *.test name' => ['172.18.0.1', ['Host' => 'dev.semitexa.test', 'X-Real-Ip' => '172.23.0.1', 'X-Forwarded-For' => '172.23.0.1'], true];
-        yield 'a dual-stack listener maps the gateway' => ['::ffff:172.18.0.1', ['Host' => '127.0.0.1:9507'], true];
+        // verify:accept-test-change tk-dev-surfaces-behind-a-proxy-without-xff: the mapped gateway still counts, under a local domain; a loopback literal from it does not
+        yield 'a dual-stack listener maps the gateway' => ['::ffff:172.18.0.1', ['Host' => 'shop.localhost:9507'], true];
+        yield 'a dual-stack listener maps the gateway, a loopback literal Host' => ['::ffff:172.18.0.1', ['Host' => '127.0.0.1:9507'], false];
         yield 'IPv6 loopback' => ['::1', ['Host' => '[::1]:9507'], true];
         yield 'a *.localhost name' => ['172.18.0.1', ['Host' => 'app.localhost:9507'], true];
         yield 'no peer: built in-process' => ['', ['Host' => 'localhost'], true];
@@ -100,14 +109,35 @@ final class ThisMachineTest extends TestCase
         yield 'public VM: a visitor sending a *.test Host through Caddy' => ['172.18.0.1', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '203.0.113.9'], false];
         yield 'public VM: a proxy appending the visitor to a forged loopback chain' => ['172.18.0.1', ['Host' => 'trial.example.com', 'X-Forwarded-For' => '127.0.0.1, 203.0.113.9'], false];
         yield 'public VM: a proxy that keeps the Host and sends no X-Forwarded-For' => ['172.18.0.1', ['Host' => 'trial.example.com'], false];
+        // A dev-mode project behind nginx's defaults on the same host (tk-dev-surfaces-behind-a-proxy-without-xff):
+        // the upstream as Host, HTTP/1.0, no X-Forwarded-For, the visitor's own headers passed through.
+        yield 'nginx default: proxy_pass http://127.0.0.1:<port>' => ['172.18.0.1', ['Host' => '127.0.0.1:9507', 'Connection' => 'close'], false, 'HTTP/1.0'];
+        yield 'nginx default: proxy_pass http://localhost:<port>' => ['172.18.0.1', ['Host' => 'localhost:9507', 'Connection' => 'close'], false, 'HTTP/1.0'];
+        yield 'nginx default with proxy_http_version 1.1' => ['172.18.0.1', ['Host' => '127.0.0.1:9507'], false];
+        yield 'a proxy upstream named under *.localhost, HTTP/1.0' => ['172.18.0.1', ['Host' => 'app.localhost:9507'], false, 'HTTP/1.0'];
+        yield 'no protocol known from the gateway' => ['172.18.0.1', ['Host' => 'shop.localhost:9507'], false, ''];
+        yield 'HTTP/2 from the gateway' => ['172.18.0.1', ['Host' => 'shop.localhost:9507'], true, 'HTTP/2'];
+        yield 'the local router (nginx, HTTP/1.0 upstream) forwarding the host' => ['172.18.0.1', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '172.23.0.1', 'X-Forwarded-Proto' => 'https'], true, 'HTTP/1.0'];
+        yield 'a proxy that says Via' => ['172.18.0.1', ['Host' => 'shop.localhost:9507', 'Via' => '1.1 edge'], false];
+        yield 'a proxy naming a public X-Forwarded-Host' => ['172.18.0.1', ['Host' => 'shop.localhost:9507', 'X-Forwarded-Host' => 'trial.example.com'], false];
+        yield 'a proxy naming a public X-Forwarded-Server' => ['172.18.0.1', ['Host' => 'shop.localhost:9507', 'X-Forwarded-Server' => 'edge.example.com'], false];
+        yield 'an X-Forwarded-Host under *.test' => ['172.18.0.1', ['Host' => 'dev.semitexa.test', 'X-Forwarded-Host' => 'dev.semitexa.test'], true];
+        yield 'Cloudflare naming the visitor' => ['172.18.0.1', ['Host' => 'shop.localhost:9507', 'Cf-Connecting-Ip' => '203.0.113.9'], false];
+        yield 'a Host with a trailing dot' => ['172.18.0.1', ['Host' => 'shop.localhost.:9507'], false];
+        yield 'an upper-case Host' => ['172.18.0.1', ['Host' => 'SHOP.LOCALHOST:9507'], true];
+        yield 'the bare zone as a name' => ['172.18.0.1', ['Host' => '.localhost:9507'], false];
     }
 
     /** @param array<string, string> $headers */
     #[Test]
     #[DataProvider('requests')]
-    public function decides_whether_this_machine_sent_the_request(string $peer, array $headers, bool $local): void
+    public function decides_whether_this_machine_sent_the_request(string $peer, array $headers, bool $local, string $protocol = 'HTTP/1.1'): void
     {
-        $request = new Request('GET', '/__observatory/graph', $headers, [], [], $peer === '' ? [] : ['remote_addr' => $peer], []);
+        $server = $peer === '' ? [] : ['remote_addr' => $peer];
+        if ($protocol !== '') {
+            $server['server_protocol'] = $protocol;
+        }
+        $request = new Request('GET', '/__observatory/graph', $headers, [], [], $server, []);
 
         self::assertSame($local, ThisMachine::sent($request));
     }
@@ -118,7 +148,8 @@ final class ThisMachineTest extends TestCase
         ThisMachine::useRouteFile($this->routeFile . '.missing');
 
         self::assertTrue(ThisMachine::sent(new Request('GET', '/', ['Host' => 'localhost'], [], [], ['remote_addr' => '127.0.0.1'], [])));
-        self::assertFalse(ThisMachine::sent(new Request('GET', '/', ['Host' => 'localhost'], [], [], ['remote_addr' => '172.18.0.1'], [])));
+        // A Host and protocol the gateway would pass with, so only the missing route table refuses it.
+        self::assertFalse(ThisMachine::sent(new Request('GET', '/', ['Host' => 'shop.localhost'], [], [], ['remote_addr' => '172.18.0.1', 'server_protocol' => 'HTTP/1.1'], [])));
     }
 
     #[Test]
@@ -141,7 +172,7 @@ final class ThisMachineTest extends TestCase
         file_put_contents($this->routeFile, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
             . "wlan0\t00000000\t0101A8C0\t0003\t0\t0\t0\t00000000\n");
         ThisMachine::useRouteFile($this->routeFile);
-        $fromRouter = new Request('GET', '/', ['Host' => 'localhost:9507'], [], [], ['remote_addr' => '192.168.1.1'], []);
+        $fromRouter = new Request('GET', '/', ['Host' => 'shop.localhost:9507'], [], [], ['remote_addr' => '192.168.1.1', 'server_protocol' => 'HTTP/1.1'], []);
 
         self::assertFalse(ThisMachine::sent($fromRouter), 'the router is not this machine');
 
@@ -156,7 +187,7 @@ final class ThisMachineTest extends TestCase
         file_put_contents($this->routeFile, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
             . "eth0\t00000000\t010014AC\t0003\t0\t0\t0\t00000000\n");
         ThisMachine::useRouteFile($this->routeFile);
-        $fromRouter = new Request('GET', '/', ['Host' => 'localhost:9507'], [], [], ['remote_addr' => '172.20.0.1'], []);
+        $fromRouter = new Request('GET', '/', ['Host' => 'shop.localhost:9507'], [], [], ['remote_addr' => '172.20.0.1', 'server_protocol' => 'HTTP/1.1'], []);
 
         ThisMachine::useContainerMarker($this->routeFile . '.absent');
         self::assertFalse(ThisMachine::sent($fromRouter), 'on a host the default gateway is a router');
@@ -175,7 +206,7 @@ final class ThisMachineTest extends TestCase
             . "enp3s0\t00000000\t010014AC\t0003\t0\t0\t0\t00000000\n");
         ThisMachine::useRouteFile($this->routeFile);
         $this->iface('enp3s0', 2, 2);
-        $fromRouter = new Request('GET', '/', ['Host' => 'localhost:9507'], [], [], ['remote_addr' => '172.20.0.1'], []);
+        $fromRouter = new Request('GET', '/', ['Host' => 'shop.localhost:9507'], [], [], ['remote_addr' => '172.20.0.1', 'server_protocol' => 'HTTP/1.1'], []);
 
         self::assertFalse(ThisMachine::sent($fromRouter), 'the host network: 172.20.0.1 is the LAN router');
 
@@ -193,6 +224,17 @@ final class ThisMachineTest extends TestCase
 
         ThisMachine::useContainerMarker($this->routeFile);
         self::assertTrue(ThisMachine::sent($forwarded), 'in a bridged container the same hop is the bridge');
+    }
+
+    #[Test]
+    public function dev_surfaces_off_makes_no_request_this_machine(): void
+    {
+        $inside = new Request('GET', '/', ['Host' => 'localhost:9507'], [], [], ['remote_addr' => '127.0.0.1', 'server_protocol' => 'HTTP/1.1'], []);
+        self::assertTrue(ThisMachine::sent($inside), 'on: curl inside the container is this machine');
+
+        putenv('SEMITEXA_DEV_SURFACES=off');
+        self::assertFalse(ThisMachine::sent($inside), 'off: not even loopback');
+        self::assertFalse(ThisMachine::sent(new Request('GET', '/', ['Host' => 'shop.localhost:9507'], [], [], ['remote_addr' => '172.18.0.1', 'server_protocol' => 'HTTP/1.1'], [])));
     }
 
     #[Test]
