@@ -107,6 +107,44 @@ final class ThisMachine
             && self::speaksBrowserHttp($request);
     }
 
+    /**
+     * Where a request refused only for its Host would be let in: the same URL
+     * under http://<project>.localhost:<port>, or null. For a developer who
+     * opened http://localhost:<port>/__observatory from the host, which the
+     * gateway rule refuses because a proxy's upstream is called that too. A
+     * request that would still be refused under that name (nginx's default
+     * upstream speaks HTTP/1.0, another machine's peer, a forwarded visitor)
+     * gets null, so a stranger is not sent anywhere.
+     *
+     * The label is COMPOSE_PROJECT_NAME as one DNS label, or `app`: any
+     * *.localhost name reaches the same port.
+     */
+    public static function localhostUrl(Request $request): ?string
+    {
+        $host = strtolower(trim((string) $request->getHeader('Host')));
+        $name = self::withoutPort($host);
+        if ($name !== 'localhost' && !self::isLoopback(self::unmapped($name))) {
+            return null;
+        }
+        if (self::sent($request)) {
+            return null;
+        }
+        // A port only where one can be told apart: name:port or [v6]:port.
+        $port = (substr_count($host, ':') === 1 || str_starts_with($host, '[')) && preg_match('/:(\d{1,5})$/', $host, $m) === 1 ? ':' . $m[1] : '';
+        $label = trim((string) preg_replace('/[^a-z0-9-]+/', '-', strtolower((string) Environment::getEnvValue('COMPOSE_PROJECT_NAME', ''))), '-');
+        $label = rtrim(substr($label, 0, 63), '-');
+        $local = ($label !== '' ? $label : 'app') . '.localhost' . $port;
+
+        $headers = array_filter($request->headers, static fn ($key): bool => strtolower((string) $key) !== 'host', ARRAY_FILTER_USE_KEY);
+        $renamed = new Request($request->method, $request->uri, ['Host' => $local] + $headers, $request->query, $request->post, $request->server, $request->cookies, $request->content, $request->files);
+        if (!self::sent($renamed)) {
+            return null;
+        }
+        $uri = $request->uri;
+
+        return 'http://' . $local . (str_starts_with($uri, '/') ? $uri : '/' . $uri);
+    }
+
     /** *.localhost or *.test: a name, never a bare localhost or a loopback literal. */
     private static function isLocalDomain(string $host): bool
     {

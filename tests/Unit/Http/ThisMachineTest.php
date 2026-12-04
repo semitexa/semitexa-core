@@ -26,6 +26,8 @@ final class ThisMachineTest extends TestCase
 
     private string|false $surfaces = false;
 
+    private string|false $composeName = false;
+
     protected function setUp(): void
     {
         // An empty process value, not an unset one: unset, a DEV_LOCAL_GATEWAYS
@@ -34,6 +36,9 @@ final class ThisMachineTest extends TestCase
         putenv('DEV_LOCAL_GATEWAYS=');
         $this->surfaces = getenv('SEMITEXA_DEV_SURFACES');
         putenv('SEMITEXA_DEV_SURFACES=');
+        // The localhost label reads it; empty here, so a project .env does not name the cases.
+        $this->composeName = getenv('COMPOSE_PROJECT_NAME');
+        putenv('COMPOSE_PROJECT_NAME=');
         $this->routeFile = (string) tempnam(sys_get_temp_dir(), 'route');
         file_put_contents($this->routeFile, "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\n"
             . "eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000\n"
@@ -70,6 +75,7 @@ final class ThisMachineTest extends TestCase
         ThisMachine::useSysNet('/sys/class/net');
         putenv($this->gateways === false ? 'DEV_LOCAL_GATEWAYS' : 'DEV_LOCAL_GATEWAYS=' . $this->gateways);
         putenv($this->surfaces === false ? 'SEMITEXA_DEV_SURFACES' : 'SEMITEXA_DEV_SURFACES=' . $this->surfaces);
+        putenv($this->composeName === false ? 'COMPOSE_PROJECT_NAME' : 'COMPOSE_PROJECT_NAME=' . $this->composeName);
     }
 
     /** @return iterable<string, array{string, array<string, string>, bool}> */
@@ -235,6 +241,39 @@ final class ThisMachineTest extends TestCase
         putenv('SEMITEXA_DEV_SURFACES=off');
         self::assertFalse(ThisMachine::sent($inside), 'off: not even loopback');
         self::assertFalse(ThisMachine::sent(new Request('GET', '/', ['Host' => 'shop.localhost:9507'], [], [], ['remote_addr' => '172.18.0.1', 'server_protocol' => 'HTTP/1.1'], [])));
+    }
+
+    /** @return iterable<string, array{string, array<string, string>, ?string, 3?: string}> */
+    public static function localhostUrls(): iterable
+    {
+        yield 'a browser on the host, localhost:<port>' => ['172.18.0.1', ['Host' => 'localhost:9507'], 'http://app.localhost:9507/__observatory/graph?x=1'];
+        yield 'a browser on the host, 127.0.0.1:<port>' => ['172.18.0.1', ['Host' => '127.0.0.1:9507'], 'http://app.localhost:9507/__observatory/graph?x=1'];
+        yield 'a browser on the host, [::1]:<port>' => ['::ffff:172.18.0.1', ['Host' => '[::1]:9507'], 'http://app.localhost:9507/__observatory/graph?x=1'];
+        yield 'nginx default upstream (HTTP/1.0): no redirect for a stranger' => ['172.18.0.1', ['Host' => '127.0.0.1:9507'], null, 'HTTP/1.0'];
+        yield 'a proxy forwarding a visitor' => ['172.18.0.1', ['Host' => 'localhost:9507', 'X-Forwarded-For' => '203.0.113.9'], null];
+        yield 'another machine' => ['192.168.100.7', ['Host' => 'localhost:9507'], null];
+        yield 'already let in under its name' => ['172.18.0.1', ['Host' => 'shop.localhost:9507'], null];
+        yield 'already let in: curl inside the container' => ['127.0.0.1', ['Host' => 'localhost:9507'], null];
+        yield 'a public Host' => ['172.18.0.1', ['Host' => 'trial.example.com'], null];
+    }
+
+    /** @param array<string, string> $headers */
+    #[Test]
+    #[DataProvider('localhostUrls')]
+    public function a_bare_localhost_refused_from_the_gateway_is_pointed_at_a_localhost_name(string $peer, array $headers, ?string $expected, string $protocol = 'HTTP/1.1'): void
+    {
+        $request = new Request('GET', '/__observatory/graph?x=1', $headers, ['x' => '1'], [], ['remote_addr' => $peer, 'server_protocol' => $protocol], []);
+
+        self::assertSame($expected, ThisMachine::localhostUrl($request));
+    }
+
+    #[Test]
+    public function the_localhost_label_is_the_compose_project_name(): void
+    {
+        putenv('COMPOSE_PROJECT_NAME=My_Shop');
+        $request = new Request('GET', '/__ui/workbench', ['Host' => 'localhost:9507'], [], [], ['remote_addr' => '172.18.0.1', 'server_protocol' => 'HTTP/1.1'], []);
+
+        self::assertSame('http://my-shop.localhost:9507/__ui/workbench', ThisMachine::localhostUrl($request));
     }
 
     #[Test]
