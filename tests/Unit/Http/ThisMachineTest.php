@@ -93,6 +93,13 @@ final class ThisMachineTest extends TestCase
         yield 'no Host header from loopback (HTTP/1.0, a raw socket)' => ['127.0.0.1', [], true];
         yield 'no Host header from another machine' => ['192.168.100.7', [], false];
         yield 'a container on the bridge that is not the gateway' => ['172.18.0.9', ['Host' => 'localhost'], false];
+        // A trial project in dev mode on a public VM (tk-dev-surfaces-closed-on-public-host):
+        // Caddy on the host terminates TLS and replaces X-Forwarded-For with the visitor.
+        yield 'public VM: a visitor straight to the published port' => ['203.0.113.9', ['Host' => 'trial.example.com:9507'], false];
+        yield 'public VM: Caddy on the host, the visitor in X-Forwarded-For' => ['172.18.0.1', ['Host' => 'trial.example.com', 'X-Forwarded-For' => '203.0.113.9', 'X-Forwarded-Proto' => 'https'], false];
+        yield 'public VM: a visitor sending a *.test Host through Caddy' => ['172.18.0.1', ['Host' => 'dev.semitexa.test', 'X-Forwarded-For' => '203.0.113.9'], false];
+        yield 'public VM: a proxy appending the visitor to a forged loopback chain' => ['172.18.0.1', ['Host' => 'trial.example.com', 'X-Forwarded-For' => '127.0.0.1, 203.0.113.9'], false];
+        yield 'public VM: a proxy that keeps the Host and sends no X-Forwarded-For' => ['172.18.0.1', ['Host' => 'trial.example.com'], false];
     }
 
     /** @param array<string, string> $headers */
