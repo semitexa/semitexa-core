@@ -5,6 +5,18 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Changed
+
+- In dev mode the developer tools (`/__observatory`, the Workbench, the source) no longer open at `http://localhost:<port>` or `http://127.0.0.1:<port>` when the request comes through Docker's published port. A proxy on the same host sends that same name, so a dev-mode app on a public server showed the tools to every visitor. Open them at `http://<project>.localhost:<port>`, which `bin/semitexa server:start` now prints. With semitexa/dev, a page opened at the old address is redirected there. Scripts, fetches and frames are not redirected: they get a 404, so tooling that calls a `/__` endpoint has to use the new name or the Observatory token.
+- From the Docker gateway, a dev-tools request is also refused when it carries `Via`, an `X-Forwarded-Host` or `X-Forwarded-Server` that is not a local name, or speaks HTTP/1.0 without a forwarding header. `Cf-Connecting-Ip` now counts as a forwarded visitor.
+
+### Added
+
+- `SEMITEXA_DEV_SURFACES=off` in `.env` closes the developer tools for a server that runs dev mode on purpose. The Observatory token still opens the Observatory.
+- `ThisMachine::localhostUrl()` returns the same URL under `<project>.localhost` for a request refused only because of its bare localhost name, and null for any other request.
+
 ## 2026.12.02.2150 — 2026-12-02
 
 ### Added
