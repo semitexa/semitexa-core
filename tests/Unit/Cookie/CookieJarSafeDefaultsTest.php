@@ -87,6 +87,18 @@ final class CookieJarSafeDefaultsTest extends TestCase
     }
 
     #[Test]
+    public function the_limit_is_4096_bytes_of_name_and_value_without_the_separator(): void
+    {
+        $jar = self::jar();
+        $jar->set('a', str_repeat('x', 4095));
+        self::assertStringStartsWith('a=' . str_repeat('x', 4095) . ';', $jar->getSetCookieLines()[0]);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage("Cookie 'a' is 4097 bytes encoded");
+        $jar->set('a', str_repeat('x', 4096));
+    }
+
+    #[Test]
     public function same_site_none_without_secure_is_refused(): void
     {
         $this->expectException(\InvalidArgumentException::class);

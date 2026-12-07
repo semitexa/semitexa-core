@@ -19,8 +19,8 @@ use Semitexa\Core\Request;
  * dropped (httponly, samesite, max_age were silently ignored).
  *
  * It refuses what a browser would drop without a word
- * (tk-cookie-jar-refuses-cookies-browsers-drop): a name and value over 4096
- * bytes encoded, SameSite=None without Secure, and a SameSite other than
+ * (tk-cookie-jar-refuses-cookies-browsers-drop): a name and value whose
+ * encoded lengths add up to over 4096 bytes, SameSite=None without Secure, and a SameSite other than
  * lax, strict or none. remove() sends the expiring line as before.
  */
 final class CookieJar implements CookieJarInterface
@@ -76,7 +76,8 @@ final class CookieJar implements CookieJarInterface
         if ($sameSite === 'none' && empty($options['secure'])) {
             throw new \InvalidArgumentException(sprintf("Cookie '%s': SameSite=None without Secure is dropped by browsers. Add 'secure' => true.", $name));
         }
-        $bytes = strlen(rawurlencode($name) . '=' . rawurlencode($value));
+        // Name plus value, without the '=': what Chromium counts (parsed_cookie.cc).
+        $bytes = strlen(rawurlencode($name)) + strlen(rawurlencode($value));
         if ($bytes > self::MAX_BYTES) {
             throw new \InvalidArgumentException(sprintf(
                 "Cookie '%s' is %d bytes encoded, over the %d browsers keep. Keep the data in the session or storage and put a key in the cookie.",
