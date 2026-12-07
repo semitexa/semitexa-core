@@ -127,18 +127,24 @@ final class ShadowStaticFilesTest extends TestCase
         touch($this->sites . '/v1/same.css', 1_700_000_000);
         touch($this->sites . '/v2/same.css', 1_700_000_000);
         $v1 = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css')['headers']['ETag'] ?? '';
+        self::assertMatchesRegularExpression('~^W/"[0-9a-f]{20}"$~', $v1);
         exec('ln -sfn ../sites/v2 ' . escapeshellarg($this->root . '/shop.example'));
         $v2 = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css', $v1);
         self::assertSame(200, $v2['status'] ?? null, "v1's tag does not keep v2's file away");
+        self::assertMatchesRegularExpression('~^W/"[0-9a-f]{20}"$~', $v2['headers']['ETag'] ?? '');
         self::assertNotSame($v1, $v2['headers']['ETag'] ?? $v1);
         exec('ln -sfn ../sites/v1 ' . escapeshellarg($this->root . '/shop.example'));
 
         // Replaced by a rename at the same path, equal content, size and mtime.
         $before = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css')['headers']['ETag'] ?? '';
+        self::assertMatchesRegularExpression('~^W/"[0-9a-f]{20}"$~', $before);
         file_put_contents($this->sites . '/v1/same.new', 'y{}');
         touch($this->sites . '/v1/same.new', 1_700_000_000);
         rename($this->sites . '/v1/same.new', $this->sites . '/v1/same.css');
-        self::assertSame(200, ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css', $before)['status'] ?? null, 'a renamed-in file is not the old one');
+        $renamed = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css', $before);
+        self::assertSame(200, $renamed['status'] ?? null, 'a renamed-in file is not the old one');
+        self::assertMatchesRegularExpression('~^W/"[0-9a-f]{20}"$~', $renamed['headers']['ETag'] ?? '');
+        self::assertNotSame($before, $renamed['headers']['ETag'] ?? $before);
 
         $etag = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/ab12.css')['headers']['ETag'] ?? '';
         self::assertStringStartsWith('W/"', $etag);
