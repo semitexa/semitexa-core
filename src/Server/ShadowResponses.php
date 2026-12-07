@@ -41,7 +41,7 @@ final class ShadowResponses
     private static array $pages = [];
 
     /**
-     * @param array<string, string> $headers
+     * @param array<string, string|array<int|string, string>> $headers
      */
     public static function status(int $status, string $host, array $headers = []): HttpResponse
     {
@@ -70,10 +70,15 @@ final class ShadowResponses
         if ($response->isAlreadySent() || $status < 400) {
             return $response;
         }
+        // Retry-After, and the app's own cookies (scrub() takes the
+        // framework's out after): a refusal does not unset what the app set.
         $kept = [];
         foreach ($response->getHeaders() as $name => $value) {
-            if (strtolower($name) === 'retry-after' && is_string($value)) {
+            $lower = strtolower($name);
+            if ($lower === 'retry-after' && is_string($value)) {
                 $kept['Retry-After'] = $value;
+            } elseif ($lower === 'set-cookie') {
+                $kept['Set-Cookie'] = $value;
             }
         }
 

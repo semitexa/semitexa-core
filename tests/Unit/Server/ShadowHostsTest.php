@@ -53,6 +53,7 @@ final class ShadowHostsTest extends TestCase
         $previous = getenv('SHADOW_HOSTS');
         putenv('SHADOW_HOSTS=*');
         $pages = new \ReflectionProperty(ShadowResponses::class, 'pages');
+        $cached = $pages->getValue();
         try {
             ShadowResponses::status(404, 'first.example');
             $before = count((array) $pages->getValue());
@@ -61,8 +62,25 @@ final class ShadowHostsTest extends TestCase
             }
             self::assertSame($before, count((array) $pages->getValue()), 'a client-chosen Host does not grow the cache');
         } finally {
+            $pages->setValue(null, $cached);
             putenv($previous === false ? 'SHADOW_HOSTS' : 'SHADOW_HOSTS=' . $previous);
         }
+    }
+
+    #[Test]
+    public function a_refusal_keeps_the_apps_cookies_and_retry_after(): void
+    {
+        $plain = ShadowResponses::neutralIfFramework(new HttpResponse('{"error":"x"}', 429, [
+            'Retry-After' => '7',
+            'Set-Cookie' => ['basket=3; Path=/'],
+            'RateLimit-Limit' => '1',
+        ]), 'x.example');
+
+        self::assertSame(429, $plain->getStatusCode());
+        self::assertStringContainsString('<h1>Too Many Requests</h1>', $plain->getContent());
+        self::assertSame('7', $plain->getHeaders()['Retry-After'] ?? null);
+        self::assertSame(['basket=3; Path=/'], $plain->getHeaders()['Set-Cookie'] ?? null);
+        self::assertArrayNotHasKey('RateLimit-Limit', $plain->getHeaders());
     }
 
     #[Test]

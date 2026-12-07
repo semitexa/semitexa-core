@@ -19,6 +19,7 @@ use Semitexa\Core\Tests\Fixtures\RateLimitDemo\Payload\LimitedPingPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowDeniedPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowElsewherePayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowForbiddenPayload;
+use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowFormPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowFailingPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowLimitedPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowPagePayload;
@@ -33,7 +34,12 @@ final class ShadowHostRuntimeTest extends TestCase
 {
     private const HOST = 'marena.example';
 
+    private const ENV = ['SHADOW_CACHE_CONTROL', 'SHADOW_ERROR_PAGES', 'SHADOW_HOSTS'];
+
     private Application $app;
+
+    /** @var array<string, string|false> */
+    private array $env = [];
 
     public static function setUpBeforeClass(): void
     {
@@ -51,13 +57,27 @@ final class ShadowHostRuntimeTest extends TestCase
         $container = ContainerFactory::get();
         $container->get(AttributeDiscovery::class)->initialize();
         $container->get(RateLimitStorage::class)->use(new InMemoryRateLimitStore());
+        foreach (self::ENV as $name) {
+            $this->env[$name] = getenv($name);
+        }
     }
 
     protected function tearDown(): void
     {
-        putenv('SHADOW_CACHE_CONTROL');
-        putenv('SHADOW_ERROR_PAGES');
-        putenv('SHADOW_HOSTS');
+        foreach ($this->env as $name => $value) {
+            putenv($value === false ? $name : $name . '=' . $value);
+        }
+    }
+
+    #[Test]
+    public function a_post_that_still_sends_a_session_cookie_reaches_its_handler(): void
+    {
+        // CodeRabbit, core#292: the CSRF check met the transient session and
+        // answered 503 on every retry; a shadow host reads no session cookie.
+        $answer = $this->shadow('POST', ShadowFormPayload::PATH, cookies: ['semitexa_session' => str_repeat('a', 64)]);
+
+        self::assertSame(200, $answer->getStatusCode());
+        self::assertSame('received', $answer->getContent());
     }
 
     #[Test]
@@ -159,6 +179,8 @@ final class ShadowHostRuntimeTest extends TestCase
         $dir = sys_get_temp_dir() . '/shadow-pages-' . bin2hex(random_bytes(4));
         mkdir($dir . '/pages.example', 0777, true);
         file_put_contents($dir . '/pages.example/404.html', '<p>our own 404</p>');
+        $pages = new \ReflectionProperty(ShadowResponses::class, 'pages');
+        $cached = $pages->getValue();
         putenv('SHADOW_ERROR_PAGES=' . $dir);
         // A page per host only for a host SHADOW_HOSTS names.
         putenv('SHADOW_HOSTS=pages.example');
@@ -167,6 +189,7 @@ final class ShadowHostRuntimeTest extends TestCase
             self::assertSame('<p>our own 404</p>', $this->shadow('GET', '/nope', 'pages.example')->getContent());
             self::assertSame('public, max-age=300', array_change_key_case($this->shadow('GET', ShadowPagePayload::PATH)->getHeaders(), CASE_LOWER)['cache-control'] ?? null);
         } finally {
+            $pages->setValue(null, $cached);
             unlink($dir . '/pages.example/404.html');
             rmdir($dir . '/pages.example');
             rmdir($dir);

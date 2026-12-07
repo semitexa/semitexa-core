@@ -359,7 +359,7 @@ class SwooleBootstrap
             if ($shadowHost !== null) {
                 $response->header('Server', ShadowResponses::serverHeader());
                 if (!$bootGate->wait(self::WORKER_BOOT_WAIT_SECONDS)) {
-                    $emitter->emit(ShadowResponses::status(503, $shadowHost, ['Retry-After' => '1']), $response);
+                    $emitter->emit(ShadowResponses::status(503, $shadowHost, ['Retry-After' => '1']), $response, !RawResponse::isHead($request));
 
                     return;
                 }
