@@ -358,6 +358,11 @@ class SwooleBootstrap
             $shadowHost = $shadowHosts->isEmpty() ? null : $shadowHosts->match(self::hostHeader($request));
             if ($shadowHost !== null) {
                 $response->header('Server', ShadowResponses::serverHeader());
+                // The host's prebuilt files (tk-shadow-static-per-host) need
+                // no booted app: served before the boot gate, as before routes.
+                if (ShadowStaticFiles::serve($request, $response, $shadowHost)) {
+                    return;
+                }
                 if (!$bootGate->wait(self::WORKER_BOOT_WAIT_SECONDS)) {
                     $emitter->emit(ShadowResponses::status(503, $shadowHost, ['Retry-After' => '1']), $response, !RawResponse::isHead($request));
 

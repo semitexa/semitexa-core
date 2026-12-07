@@ -156,9 +156,13 @@ final class ShadowResponses
 
     private static function page(int $status, string $host): string
     {
-        // Per host only for a host SHADOW_HOSTS names: under `*` the Host is
-        // the client's to choose, and a cache keyed by it grew without end.
+        // Kept per host only for a host SHADOW_HOSTS names: under `*` the
+        // Host is the client's to choose, and a cache keyed by it grew without
+        // end. Such a host's own page is read each time instead (a stat).
         if (!ShadowHosts::fromEnvironment()->isListed($host)) {
+            if ($host !== '' && ($own = self::appPage($status, $host, hostOnly: true)) !== null) {
+                return $own;
+            }
             $host = '';
         }
         $key = $host . '|' . $status;
@@ -172,14 +176,19 @@ final class ShadowResponses
         return self::$pages[$key];
     }
 
-    private static function appPage(int $status, string $host): ?string
+    private static function appPage(int $status, string $host, bool $hostOnly = false): ?string
     {
-        $dir = rtrim((string) (Environment::getEnvValue('SHADOW_ERROR_PAGES') ?? ''), '/');
+        $dir = rtrim(trim((string) (Environment::getEnvValue('SHADOW_ERROR_PAGES') ?? '')), '/');
         if ($dir === '') {
             return null;
         }
+        if (!str_starts_with($dir, '/')) {
+            $dir = \Semitexa\Core\Support\ProjectRoot::get() . '/' . $dir;
+        }
         $files = $host === '' ? [] : [$dir . '/' . $host . '/' . $status . '.html'];
-        $files[] = $dir . '/' . $status . '.html';
+        if (!$hostOnly) {
+            $files[] = $dir . '/' . $status . '.html';
+        }
         foreach ($files as $file) {
             if (is_file($file)) {
                 $page = @file_get_contents($file);
