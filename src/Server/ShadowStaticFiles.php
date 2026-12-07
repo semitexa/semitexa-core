@@ -101,10 +101,27 @@ final class ShadowStaticFiles
         if (!isset($answer['headers']['Cache-Control']) && $cacheControl !== '') {
             $response->header('Cache-Control', $cacheControl);
         }
-        if ($answer['file'] !== null && !RawResponse::isHead($request)) {
-            $response->sendfile($answer['file']);
-        } else {
+        if ($answer['file'] === null) {
             $response->end();
+
+            return true;
+        }
+        if (RawResponse::isHead($request)) {
+            // As a file server says it: the size a GET would send.
+            $response->header('Content-Length', (string) ($answer['size'] ?? 0));
+            $response->end();
+
+            return true;
+        }
+        if (!@$response->sendfile($answer['file'])) {
+            // Gone between the lookup and the send (a publisher removing the
+            // old version): not an empty 200 a CDN would keep for an hour.
+            $response->status(404);
+            $response->header('ETag', '');
+            $response->header('X-Content-Type-Options', '');
+            $response->header('Content-Type', 'text/html; charset=utf-8');
+            $response->header('Cache-Control', 'no-store');
+            $response->end(ShadowResponses::status(404, $host)->getContent());
         }
 
         return true;
@@ -114,7 +131,7 @@ final class ShadowStaticFiles
      * The answer for a static file of $host, or null when there is none and
      * the request goes on to the routes.
      *
-     * @return array{status: int, headers: array<string, string>, file: ?string}|null
+     * @return array{status: int, headers: array<string, string>, file: ?string, size?: int}|null
      */
     public static function find(string $root, string $host, string $method, string $uri, ?string $ifNoneMatch = null): ?array
     {
@@ -123,8 +140,10 @@ final class ShadowStaticFiles
         }
         // PHP keeps resolved paths (realpath_cache_ttl): a symlink the
         // publisher switched or removed would serve the old version for
-        // minutes. Forgotten for this host's paths before each lookup.
-        clearstatcache(true, $root . '/' . $host);
+        // minutes. All of it is forgotten before each lookup, not only this
+        // host's path: a link further down (host -> current -> v1) is kept
+        // under its own (Fable, core#293). Measured: about 10 µs a lookup.
+        clearstatcache(true);
         $base = realpath($root . '/' . $host);
         if ($base === false || !is_dir($base)) {
             return null;
@@ -161,7 +180,6 @@ final class ShadowStaticFiles
             return ['status' => 301, 'headers' => ['Location' => self::encodePath($path) . '/' . $query], 'file' => null];
         }
 
-        clearstatcache(true, $candidate);
         $file = realpath($candidate);
         if ($file === false || !str_starts_with($file, $base . '/') || !is_file($file) || !is_readable($file)) {
             return null;
@@ -187,7 +205,7 @@ final class ShadowStaticFiles
             return ['status' => 304, 'headers' => $headers, 'file' => null];
         }
 
-        return ['status' => 200, 'headers' => $headers, 'file' => $file];
+        return ['status' => 200, 'headers' => $headers, 'file' => $file, 'size' => (int) $stat['size']];
     }
 
     private static function matches(string $ifNoneMatch, string $etag): bool

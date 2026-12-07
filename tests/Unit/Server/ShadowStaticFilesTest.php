@@ -97,6 +97,12 @@ final class ShadowStaticFilesTest extends TestCase
 
         exec('rm ' . $link);
         self::assertNull(ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/'), 'unpublished');
+
+        // A link further down: host -> current -> v1, then current -> v2.
+        exec('ln -sfn v1 ' . escapeshellarg($this->sites . '/current') . ' && ln -sfn ../sites/current ' . $link);
+        self::assertSame('<h1>one</h1>', file_get_contents((string) (ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/')['file'] ?? '')));
+        exec('ln -sfn v2 ' . escapeshellarg($this->sites . '/current'));
+        self::assertSame('<h1>two</h1>', file_get_contents((string) (ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/')['file'] ?? '')));
     }
 
     #[Test]
