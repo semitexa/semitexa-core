@@ -189,9 +189,12 @@ final class ShadowStaticFiles
             return null;
         }
 
-        // The file's real path is in it: two versions with an equal page of
-        // equal mtime and size are told apart (CodeRabbit, core#293).
-        $etag = 'W/"' . substr(hash('xxh128', $file . '|' . $stat['mtime'] . '|' . $stat['size']), 0, 20) . '"';
+        // The file's real path and inode are in it: two versions with an
+        // equal page of equal mtime and size are told apart, and so is a file
+        // replaced by a rename (CodeRabbit, core#293). A rewrite in place of
+        // equal size within the same second is not: content is not hashed on
+        // every request; publish to a new version or by rename.
+        $etag = 'W/"' . substr(hash('xxh128', $file . '|' . $stat['ino'] . '|' . $stat['mtime'] . '|' . $stat['size']), 0, 20) . '"';
         // The type is the requested name's: index.html -> build/page.bin is
         // HTML to the client that asked for index.html.
         $extension = strtolower(pathinfo($candidate, PATHINFO_EXTENSION));

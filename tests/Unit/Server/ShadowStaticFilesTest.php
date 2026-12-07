@@ -133,6 +133,13 @@ final class ShadowStaticFilesTest extends TestCase
         self::assertNotSame($v1, $v2['headers']['ETag'] ?? $v1);
         exec('ln -sfn ../sites/v1 ' . escapeshellarg($this->root . '/shop.example'));
 
+        // Replaced by a rename at the same path, equal content, size and mtime.
+        $before = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css')['headers']['ETag'] ?? '';
+        file_put_contents($this->sites . '/v1/same.new', 'y{}');
+        touch($this->sites . '/v1/same.new', 1_700_000_000);
+        rename($this->sites . '/v1/same.new', $this->sites . '/v1/same.css');
+        self::assertSame(200, ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css', $before)['status'] ?? null, 'a renamed-in file is not the old one');
+
         $etag = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/ab12.css')['headers']['ETag'] ?? '';
         self::assertStringStartsWith('W/"', $etag);
 
