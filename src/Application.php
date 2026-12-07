@@ -110,6 +110,9 @@ class Application
     public function handleShadowRequest(Request $request, string $host): HttpResponse
     {
         CoroutineLocal::beginRequest();
+        // No error route runs here (ErrorRouteDispatcher asks): the framework's
+        // error pages are its fingerprint, and a 401's is a sign-in page.
+        \Semitexa\Core\Server\ShadowHosts::enter($host);
 
         try {
             $context = new RequestLifecycleContext($request);

@@ -35,6 +35,37 @@ final class ShadowHostsTest extends TestCase
     }
 
     #[Test]
+    public function under_a_star_a_host_that_is_not_a_plain_name_counts_as_none(): void
+    {
+        // Fable, core#292: '../other' reached the error-page file path.
+        $hosts = new ShadowHosts(['*']);
+
+        self::assertSame('', $hosts->match('../other'));
+        self::assertSame('', $hosts->match('[/../../x]'));
+        self::assertSame('', $hosts->match("a\x00b"));
+        self::assertSame('[::1]', $hosts->match('[::1]:8080'));
+        self::assertSame('shop-1.example', $hosts->match('shop-1.example'));
+    }
+
+    #[Test]
+    public function error_pages_are_kept_per_listed_host_only(): void
+    {
+        $previous = getenv('SHADOW_HOSTS');
+        putenv('SHADOW_HOSTS=*');
+        $pages = new \ReflectionProperty(ShadowResponses::class, 'pages');
+        try {
+            ShadowResponses::status(404, 'first.example');
+            $before = count((array) $pages->getValue());
+            for ($i = 0; $i < 50; $i++) {
+                ShadowResponses::status(404, 'h' . $i . '.example');
+            }
+            self::assertSame($before, count((array) $pages->getValue()), 'a client-chosen Host does not grow the cache');
+        } finally {
+            putenv($previous === false ? 'SHADOW_HOSTS' : 'SHADOW_HOSTS=' . $previous);
+        }
+    }
+
+    #[Test]
     public function nothing_is_in_shadow_when_nothing_is_listed(): void
     {
         $hosts = new ShadowHosts(['', ' ']);

@@ -19,8 +19,16 @@ use Semitexa\Core\HttpResponse;
 final class ShadowResponses
 {
     private const REASONS = [
+        400 => 'Bad Request',
+        401 => 'Unauthorized',
+        403 => 'Forbidden',
         404 => 'Not Found',
+        405 => 'Method Not Allowed',
+        409 => 'Conflict',
+        410 => 'Gone',
         413 => 'Payload Too Large',
+        415 => 'Unsupported Media Type',
+        422 => 'Unprocessable Content',
         429 => 'Too Many Requests',
         500 => 'Internal Server Error',
         503 => 'Service Unavailable',
@@ -37,7 +45,9 @@ final class ShadowResponses
      */
     public static function status(int $status, string $host, array $headers = []): HttpResponse
     {
-        $status = isset(self::REASONS[$status]) ? $status : 500;
+        if ($status < 400 || $status > 599) {
+            $status = 500;
+        }
 
         return new HttpResponse(
             self::page($status, $host),
@@ -47,15 +57,17 @@ final class ShadowResponses
     }
 
     /**
-     * A 404, 413, 429, 500 or 503 an opted-in route answered with (a refusal
-     * of the pipeline, such as #[RateLimit]'s, renders the framework's body)
-     * becomes the neutral or app page, keeping Retry-After. Other statuses are
-     * the route's own.
+     * Any 4xx or 5xx an opted-in route answered with becomes the neutral or
+     * app page, keeping Retry-After: the pipeline's own refusals (a 415, a 422
+     * of the payload's validation, #[RateLimit]'s 429, an auth 401 or 403)
+     * render the framework's bodies, which are its fingerprint (Fable,
+     * core#292). An app that shows its own error page supplies it in
+     * SHADOW_ERROR_PAGES.
      */
     public static function neutralIfFramework(HttpResponse $response, string $host): HttpResponse
     {
         $status = $response->getStatusCode();
-        if ($response->isAlreadySent() || !isset(self::REASONS[$status])) {
+        if ($response->isAlreadySent() || $status < 400) {
             return $response;
         }
         $kept = [];
@@ -139,11 +151,17 @@ final class ShadowResponses
 
     private static function page(int $status, string $host): string
     {
+        // Per host only for a host SHADOW_HOSTS names: under `*` the Host is
+        // the client's to choose, and a cache keyed by it grew without end.
+        if (!ShadowHosts::fromEnvironment()->isListed($host)) {
+            $host = '';
+        }
         $key = $host . '|' . $status;
         if (!isset(self::$pages[$key])) {
+            $reason = self::REASONS[$status] ?? ($status < 500 ? 'Bad Request' : 'Internal Server Error');
             self::$pages[$key] = self::appPage($status, $host)
-                ?? '<!DOCTYPE html><html><head><title>' . $status . ' ' . self::REASONS[$status] . '</title></head>'
-                . '<body><h1>' . self::REASONS[$status] . '</h1></body></html>';
+                ?? '<!DOCTYPE html><html><head><title>' . $status . ' ' . $reason . '</title></head>'
+                . '<body><h1>' . $reason . '</h1></body></html>';
         }
 
         return self::$pages[$key];
@@ -155,7 +173,9 @@ final class ShadowResponses
         if ($dir === '') {
             return null;
         }
-        foreach ([$dir . '/' . $host . '/' . $status . '.html', $dir . '/' . $status . '.html'] as $file) {
+        $files = $host === '' ? [] : [$dir . '/' . $host . '/' . $status . '.html'];
+        $files[] = $dir . '/' . $status . '.html';
+        foreach ($files as $file) {
             if (is_file($file)) {
                 $page = @file_get_contents($file);
                 if (is_string($page)) {

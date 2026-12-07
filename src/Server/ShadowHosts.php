@@ -6,6 +6,7 @@ namespace Semitexa\Core\Server;
 
 use Semitexa\Core\Attribute\ServedOnShadowHosts;
 use Semitexa\Core\Environment;
+use Semitexa\Core\Support\CoroutineLocal;
 
 /**
  * The hosts in shadow mode (SHADOW_HOSTS, a comma list) and the routes that
@@ -18,6 +19,9 @@ use Semitexa\Core\Environment;
  */
 final class ShadowHosts
 {
+    /** The request's shadow host, while Application::handleShadowRequest serves it. */
+    private const CURRENT = 'semitexa.shadow_host';
+
     /** @var array<string, true> */
     private array $hosts = [];
 
@@ -66,6 +70,26 @@ final class ShadowHosts
         return self::$fromEnvironment;
     }
 
+    /** Mark the running request as a shadow host's, until CoroutineLocal::endRequest(). */
+    public static function enter(string $host): void
+    {
+        CoroutineLocal::set(self::CURRENT, $host);
+    }
+
+    /** The shadow host the running request is on, or null. */
+    public static function current(): ?string
+    {
+        $host = CoroutineLocal::get(self::CURRENT);
+
+        return is_string($host) ? $host : null;
+    }
+
+    /** Named in SHADOW_HOSTS itself, not only taken in by `*`. */
+    public function isListed(string $host): bool
+    {
+        return isset($this->hosts[$host]);
+    }
+
     public function isEmpty(): bool
     {
         return $this->hosts === [] && !$this->everyHost;
@@ -73,11 +97,16 @@ final class ShadowHosts
 
     /**
      * The shadow host a Host header names ('' for none under `*`), or null
-     * when the request is not on a shadow host.
+     * when the request is not on a shadow host. Under `*` a Host that is not
+     * a plain name or a bracketed IPv6 literal counts as none: it reaches
+     * file paths and caches (Fable, core#292).
      */
     public function match(?string $hostHeader): ?string
     {
         $host = self::normalize($hostHeader ?? '');
+        if (preg_match('/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])$/', $host) !== 1) {
+            $host = '';
+        }
         if (isset($this->hosts[$host])) {
             return $host;
         }

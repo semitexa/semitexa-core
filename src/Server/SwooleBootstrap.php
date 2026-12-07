@@ -339,9 +339,8 @@ class SwooleBootstrap
         });
 
         $emitter = new SwooleResponseEmitter();
-        $shadowHosts = ShadowHosts::fromEnvironment();
 
-        $handleRequest = function (SwooleRequest $request, SwooleResponse $response) use ($emitter, $corsHandler, $healthHandler, $metricsHandler, $staticAssetHandler, $server, $hstsHeader, $bootGate, $shadowHosts): void {
+        $handleRequest = function (SwooleRequest $request, SwooleResponse $response) use ($emitter, $corsHandler, $healthHandler, $metricsHandler, $staticAssetHandler, $server, $hstsHeader, $bootGate): void {
             // Before every early return below, because HSTS has to be on the
             // boot-timeout 503, the static asset and the health check too — a browser that learns the
             // policy from one response applies it to the host, and a path that
@@ -353,6 +352,9 @@ class SwooleBootstrap
             // A shadow host (tk-shadow-host-gate) names nothing: not Swoole in
             // Server, not the framework in an error page, a health check, an
             // asset or a CORS answer. Its requests take their own way below.
+            // Read in the worker, per request: a host added to SHADOW_HOSTS
+            // takes effect with server:reload, not only with a restart.
+            $shadowHosts = ShadowHosts::fromEnvironment();
             $shadowHost = $shadowHosts->isEmpty() ? null : $shadowHosts->match(self::hostHeader($request));
             if ($shadowHost !== null) {
                 $response->header('Server', ShadowResponses::serverHeader());

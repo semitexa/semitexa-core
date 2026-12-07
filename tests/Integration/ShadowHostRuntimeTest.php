@@ -16,7 +16,9 @@ use Semitexa\Core\RateLimit\RateLimitStorage;
 use Semitexa\Core\Request;
 use Semitexa\Core\Server\ShadowResponses;
 use Semitexa\Core\Tests\Fixtures\RateLimitDemo\Payload\LimitedPingPayload;
+use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowDeniedPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowElsewherePayload;
+use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowForbiddenPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowFailingPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowLimitedPayload;
 use Semitexa\Core\Tests\Fixtures\ShadowDemo\Payload\ShadowPagePayload;
@@ -55,6 +57,7 @@ final class ShadowHostRuntimeTest extends TestCase
     {
         putenv('SHADOW_CACHE_CONTROL');
         putenv('SHADOW_ERROR_PAGES');
+        putenv('SHADOW_HOSTS');
     }
 
     #[Test]
@@ -125,6 +128,19 @@ final class ShadowHostRuntimeTest extends TestCase
     }
 
     #[Test]
+    public function an_auth_refusal_is_a_plain_401_or_403_and_no_error_route_runs(): void
+    {
+        // Fable, core#292: the 401 rendered the module's sign-in page (error.401)
+        // and a 403 the framework's error card naming the method and path.
+        $plain = $this->shadow('GET', '/wp-login.php')->getContent();
+        foreach ([[ShadowDeniedPayload::PATH, 401, 'Unauthorized'], [ShadowForbiddenPayload::PATH, 403, 'Forbidden']] as [$path, $status, $reason]) {
+            $answer = $this->shadow('GET', $path);
+            self::assertSame($status, $answer->getStatusCode(), $path);
+            self::assertSame(str_replace(['404 Not Found', 'Not Found'], [$status . ' ' . $reason, $reason], $plain), $answer->getContent(), $path);
+        }
+    }
+
+    #[Test]
     public function a_rate_limited_route_is_a_plain_429_that_keeps_retry_after(): void
     {
         self::assertSame('fine', $this->shadow('GET', ShadowLimitedPayload::PATH)->getContent());
@@ -144,6 +160,8 @@ final class ShadowHostRuntimeTest extends TestCase
         mkdir($dir . '/pages.example', 0777, true);
         file_put_contents($dir . '/pages.example/404.html', '<p>our own 404</p>');
         putenv('SHADOW_ERROR_PAGES=' . $dir);
+        // A page per host only for a host SHADOW_HOSTS names.
+        putenv('SHADOW_HOSTS=pages.example');
         putenv('SHADOW_CACHE_CONTROL=public, max-age=300');
         try {
             self::assertSame('<p>our own 404</p>', $this->shadow('GET', '/nope', 'pages.example')->getContent());
