@@ -67,6 +67,10 @@ final class ErrorRouteDispatcher
      */
     public function dispatchStatus(int $statusCode, Request $request, ?array $currentRoute = null): ?HttpResponse
     {
+        if (\Semitexa\Core\Server\ShadowHosts::current() !== null) {
+            return null;
+        }
+
         return $this->dispatch($statusCode, $request, $currentRoute, null);
     }
 
@@ -75,6 +79,10 @@ final class ErrorRouteDispatcher
      */
     public function dispatchThrowable(\Throwable $throwable, Request $request, ?array $currentRoute = null): ?HttpResponse
     {
+        if (\Semitexa\Core\Server\ShadowHosts::current() !== null) {
+            return null;
+        }
+
         $statusCode = $throwable instanceof DomainException
             ? $throwable->getStatusCode()->value
             : HttpStatus::InternalServerError->value;

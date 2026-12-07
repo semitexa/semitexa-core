@@ -7,6 +7,10 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ## Unreleased
 
+### Added
+
+- Shadow hosts: `SHADOW_HOSTS` (a comma list, or `*` for every host but those in `SHADOW_EXCEPT_HOSTS`) serves hosts that show nothing naming Semitexa, Swoole or PHP. There only routes whose payload carries `#[ServedOnShadowHosts]` answer, without a session (no session or `XSRF-TOKEN` cookie). Everything else is a plain 404: framework routes, `/os`, `/__*`, `/health`, `/metrics`, `/assets`, `OPTIONS` and a wrong method (no `Allow`). Responses carry no `Server` header (`SHADOW_SERVER_HEADER` sets one), no `X-Semitexa-*`, `Server-Timing` or `Vary: X-Semitexa-Shell`. Every 4xx or 5xx there, the pipeline's own refusals included (415, a validation 422, a 401 or 403, `#[RateLimit]`'s 429), is a neutral page, or the app's own `SHADOW_ERROR_PAGES/<host>/<status>.html` (for a host `SHADOW_HOSTS` names) or `<status>.html`; no error route runs on a shadow host. `SHADOW_CACHE_CONTROL` is used when a route sets no `Cache-Control`. A locale redirect is not followed there, and a tenancy refusal is the plain 404. Other hosts are unchanged. The gate trusts the `Host` header: keep the origin reachable only through the CDN, or a client can name the console's host. `SHADOW_HOSTS` takes effect on `server:reload`. Swoole itself still answers a malformed request or an unknown method with a bare `400` before PHP runs.
+
 ### Changed
 
 - `CookieJar::set()` now sends `HttpOnly` and `SameSite=Lax` unless you pass `httpOnly` or `sameSite`, and `Secure` as `SESSION_COOKIE_SECURE` decides for the request (on HTTPS by default). A cookie that a script reads or writes needs `'httpOnly' => false`: a browser will not let a script overwrite an HttpOnly cookie. The framework's own locale cookie already passes it.

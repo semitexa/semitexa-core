@@ -61,8 +61,11 @@ final class CsrfListener implements PipelineListenerInterface
         }
 
         // CSRF is a session-cookie attack: it applies whenever the request
-        // presents the session cookie the browser flow uses, guest or not.
-        if (!$this->hasSessionCookie($context)) {
+        // presents the session cookie the browser flow uses, guest or not. A
+        // shadow host reads no session cookie at all (it serves sessionless,
+        // tk-shadow-host-gate), so there is nothing to forge: a browser that
+        // still sent one was refused with a 503 on every retry (CodeRabbit).
+        if (!$this->hasSessionCookie($context) || \Semitexa\Core\Server\ShadowHosts::current() !== null) {
             return;
         }
 

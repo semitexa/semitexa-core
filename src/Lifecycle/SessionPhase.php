@@ -107,6 +107,28 @@ final class SessionPhase
         $this->initContextInterfaces();
     }
 
+    /**
+     * A shadow host's request (tk-shadow-host-gate): a session that is read
+     * from no cookie and saved nowhere, so finalize() sends no session or
+     * XSRF cookie and expires none; the cookies the app itself sets still go.
+     */
+    public function executeSessionless(RequestLifecycleContext $context): void
+    {
+        $request = $context->request;
+        $session = new Session(
+            Session::generateId(),
+            new TransientSessionHandler(),
+            Environment::getEnvValue('SESSION_COOKIE_NAME') ?? 'semitexa_session',
+            (int) (Environment::getEnvValue('SESSION_LIFETIME') ?? '3600'),
+        );
+        $this->requestScopedContainer->set(SessionInterface::class, $session);
+        CsrfField::bind($session);
+        $this->requestScopedContainer->set(CookieJarInterface::class, new CookieJar($request));
+        $this->requestScopedContainer->set(Request::class, $request);
+
+        $this->initContextInterfaces();
+    }
+
     public function finalize(RequestLifecycleContext $context, HttpResponse $response): HttpResponse
     {
         $request = $context->request;

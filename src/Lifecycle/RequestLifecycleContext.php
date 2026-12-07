@@ -29,6 +29,12 @@ final class RequestLifecycleContext
         return $this->earlyResponse !== null;
     }
 
+    /** A shadow host does not follow a locale redirect: the request goes on as asked. */
+    public function clearEarlyResponse(): void
+    {
+        $this->earlyResponse = null;
+    }
+
     public function getEarlyResponse(): HttpResponse
     {
         if ($this->earlyResponse === null) {

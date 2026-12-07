@@ -30,6 +30,7 @@ final class FixtureModules
         'Semitexa\\Core\\Tests\\Fixtures\\RateLimitDemo\\' => __DIR__ . '/../Fixtures/RateLimitDemo',
         'Semitexa\\Core\\Tests\\Fixtures\\SignedUrlDemo\\' => __DIR__ . '/../Fixtures/SignedUrlDemo',
         'Semitexa\\Core\\Tests\\Fixtures\\ImpliedServiceDemo\\' => __DIR__ . '/../Fixtures/ImpliedServiceDemo',
+        'Semitexa\\Core\\Tests\\Fixtures\\ShadowDemo\\' => __DIR__ . '/../Fixtures/ShadowDemo',
     ];
 
     /** @var array<class-string, string>|null */
