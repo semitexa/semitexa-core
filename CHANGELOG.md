@@ -7,6 +7,11 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ## Unreleased
 
+### Changed
+
+- `CookieJar::set()` now sends `HttpOnly` and `SameSite=Lax` unless you pass `httpOnly` or `sameSite`, and `Secure` as `SESSION_COOKIE_SECURE` decides for the request (on HTTPS by default). A cookie that a script reads or writes needs `'httpOnly' => false`: a browser will not let a script overwrite an HttpOnly cookie. The framework's own locale cookie already passes it.
+- `CookieJar::set()` throws `InvalidArgumentException` for an option it does not know (`httponly`, `samesite`, `max_age` used to be dropped without a word), for a name and value over 4096 bytes encoded, for `SameSite=None` without `Secure`, and for a `sameSite` other than lax, strict or none. Browsers drop each of these cookies silently. `remove()` is unchanged.
+
 ### Fixed
 
 - In dev mode the developer tools open again at a project's `.test` name through the shared local router (`http://<name>.test/__observatory`). The router reaches the app by its container name, so the app saw the router's own address instead of the Docker gateway and refused it. Inside a container, a request from the address of `semitexa-router-proxy` on the project's network now counts as this machine, under the same conditions as one from the gateway, and only when it forwards an `X-Forwarded-For` from this machine. Another container on that network is still refused. The router's name is looked up only by the running server, with a 0.5 s limit, and the result is kept for 10 s.

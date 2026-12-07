@@ -203,6 +203,9 @@ final class LocalePhase
                 'maxAge' => 31536000,
                 'sameSite' => 'lax',
                 'secure' => SecureCookieSetting::fromEnvironment()->secureFor($request->getScheme() === 'https'),
+                // A project's locale switcher may write this cookie from a script,
+                // and a browser refuses a script's write over an HttpOnly cookie.
+                'httpOnly' => false,
             ];
             $domain = (string) (Environment::getEnvValue('SESSION_COOKIE_DOMAIN') ?? '');
             if ($domain !== '') {
