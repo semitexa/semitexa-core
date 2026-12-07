@@ -34,7 +34,9 @@ final class ShadowStaticFilesTest extends TestCase
         file_put_contents($this->sites . '/v1/404.html', '<p>our own 404</p>');
         file_put_contents($this->sites . '/v2/index.html', '<h1>two</h1>');
         file_put_contents($base . '/outside.html', 'outside');
-        symlink('../outside.html', $this->sites . '/v1/escape.html');
+        symlink('../../outside.html', $this->sites . '/v1/escape.html');
+        file_put_contents($this->sites . '/v1/page.bin', '<h1>linked</h1>');
+        symlink('page.bin', $this->sites . '/v1/linked.html');
         symlink('../sites/v1', $this->root . '/shop.example');
     }
 
@@ -69,11 +71,22 @@ final class ShadowStaticFilesTest extends TestCase
     public function nothing_outside_the_hosts_directory_and_no_dot_file_is_served(): void
     {
         self::assertSame(200, ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/index.html')['status'] ?? null);
+        // The escape link points at a file that exists: refused for leaving, not for dangling.
+        self::assertSame('outside', file_get_contents($this->sites . '/v1/escape.html'));
         foreach (['/../outside.html', '/%2e%2e/outside.html', '/uk/../../outside.html', '/.env', '/escape.html', '/uk//index.html', "/index.html%00", '/..%5coutside.html'] as $path) {
             self::assertNull(ShadowStaticFiles::find($this->root, 'shop.example', 'GET', $path), $path);
         }
         self::assertNull(ShadowStaticFiles::find($this->root, 'other.example', 'GET', '/'), 'a host with no directory');
         self::assertNull(ShadowStaticFiles::find($this->root, '', 'GET', '/'), 'no host');
+    }
+
+    #[Test]
+    public function a_linked_file_takes_the_type_of_the_name_asked_for(): void
+    {
+        $linked = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/linked.html');
+
+        self::assertSame('<h1>linked</h1>', file_get_contents((string) ($linked['file'] ?? '')));
+        self::assertSame('text/html; charset=utf-8', $linked['headers']['Content-Type'] ?? null);
     }
 
     #[Test]
@@ -108,6 +121,18 @@ final class ShadowStaticFilesTest extends TestCase
     #[Test]
     public function a_matching_etag_is_a_304(): void
     {
+        // Two versions with an equal page, mtime and size: their tags differ.
+        file_put_contents($this->sites . '/v2/same.css', 'x{}');
+        file_put_contents($this->sites . '/v1/same.css', 'x{}');
+        touch($this->sites . '/v1/same.css', 1_700_000_000);
+        touch($this->sites . '/v2/same.css', 1_700_000_000);
+        $v1 = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css')['headers']['ETag'] ?? '';
+        exec('ln -sfn ../sites/v2 ' . escapeshellarg($this->root . '/shop.example'));
+        $v2 = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/same.css', $v1);
+        self::assertSame(200, $v2['status'] ?? null, "v1's tag does not keep v2's file away");
+        self::assertNotSame($v1, $v2['headers']['ETag'] ?? $v1);
+        exec('ln -sfn ../sites/v1 ' . escapeshellarg($this->root . '/shop.example'));
+
         $etag = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/ab12.css')['headers']['ETag'] ?? '';
         self::assertStringStartsWith('W/"', $etag);
 

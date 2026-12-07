@@ -189,8 +189,12 @@ final class ShadowStaticFiles
             return null;
         }
 
-        $etag = 'W/"' . dechex((int) $stat['mtime']) . '-' . dechex((int) $stat['size']) . '"';
-        $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+        // The file's real path is in it: two versions with an equal page of
+        // equal mtime and size are told apart (CodeRabbit, core#293).
+        $etag = 'W/"' . substr(hash('xxh128', $file . '|' . $stat['mtime'] . '|' . $stat['size']), 0, 20) . '"';
+        // The type is the requested name's: index.html -> build/page.bin is
+        // HTML to the client that asked for index.html.
+        $extension = strtolower(pathinfo($candidate, PATHINFO_EXTENSION));
         $headers = [
             'Content-Type' => self::TYPES[$extension] ?? 'application/octet-stream',
             'ETag' => $etag,
