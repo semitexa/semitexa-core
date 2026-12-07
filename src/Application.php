@@ -100,6 +100,33 @@ class Application
         }
     }
 
+    /**
+     * A request on a shadow host (tk-shadow-host-gate, ShadowHosts): the
+     * tenant is resolved but a tenancy refusal is the plain 404, the session
+     * is one no cookie reads or receives, a locale redirect is not followed,
+     * and only the routes opted in for the host run. The caller scrubs the
+     * response (ShadowResponses::scrub).
+     */
+    public function handleShadowRequest(Request $request, string $host): HttpResponse
+    {
+        CoroutineLocal::beginRequest();
+
+        try {
+            $context = new RequestLifecycleContext($request);
+            $this->tenancyPhase->execute($context);
+            if ($context->hasEarlyResponse()) {
+                return \Semitexa\Core\Server\ShadowResponses::status(404, $host);
+            }
+            $this->sessionPhase->executeSessionless($context);
+            $this->localePhase->execute($context);
+            $context->clearEarlyResponse();
+
+            return $this->sessionPhase->finalize($context, $this->routePhase->executeShadow($context, $host));
+        } finally {
+            $this->endRequest();
+        }
+    }
+
     public function handleRequest(Request $request): HttpResponse
     {
         CoroutineLocal::beginRequest();
@@ -127,29 +154,34 @@ class Application
 
             return $this->sessionPhase->finalize($context, $response);
         } finally {
-            // Reset every registered per-request runtime cache
-            // (RbacDecisionCache, CurrentRequestStore, AuthContextStore,
-            // any future per-user authorization-decision caches). Runs FIRST
-            // so callbacks still have access to request-scoped services if
-            // they need them during cleanup.
-            PerRequestStateRegistry::resetAll();
-
-            // Dispose the request-scoped container — wipes cached
-            // Request / Session / CookieJar / Auth/Tenant/Locale context
-            // bindings AND clears the underlying SemitexaContainer's
-            // ExecutionContext. Without this, in CLI / queue / test mode
-            // (where the same Application instance handles many requests)
-            // the previous request's bindings stay observable via
-            // requestScopedContainer->get(). In Swoole HTTP mode each
-            // request gets a new Application(), so this is redundant
-            // there but still safe.
-            $this->requestScopedContainer->reset();
-
-            // Coroutine-local CLI fallback wipe — last because it covers
-            // generic cross-cutting state that may be touched by any of
-            // the above resets.
-            CoroutineLocal::endRequest();
+            $this->endRequest();
         }
+    }
+
+    private function endRequest(): void
+    {
+        // Reset every registered per-request runtime cache
+        // (RbacDecisionCache, CurrentRequestStore, AuthContextStore,
+        // any future per-user authorization-decision caches). Runs FIRST
+        // so callbacks still have access to request-scoped services if
+        // they need them during cleanup.
+        PerRequestStateRegistry::resetAll();
+
+        // Dispose the request-scoped container — wipes cached
+        // Request / Session / CookieJar / Auth/Tenant/Locale context
+        // bindings AND clears the underlying SemitexaContainer's
+        // ExecutionContext. Without this, in CLI / queue / test mode
+        // (where the same Application instance handles many requests)
+        // the previous request's bindings stay observable via
+        // requestScopedContainer->get(). In Swoole HTTP mode each
+        // request gets a new Application(), so this is redundant
+        // there but still safe.
+        $this->requestScopedContainer->reset();
+
+        // Coroutine-local CLI fallback wipe — last because it covers
+        // generic cross-cutting state that may be touched by any of
+        // the above resets.
+        CoroutineLocal::endRequest();
     }
 
     /**

@@ -19,6 +19,8 @@ use Semitexa\Core\Request;
 use Semitexa\Core\Exception\RoutingException;
 use Semitexa\Core\HttpResponse;
 use Semitexa\Core\Log\FallbackErrorLogger;
+use Semitexa\Core\Server\ShadowHosts;
+use Semitexa\Core\Server\ShadowResponses;
 
 /**
  * @internal Matches the request to a route and executes it.
@@ -90,6 +92,48 @@ final class RoutePhase
         }
 
         return $this->getNotFoundResponse($request);
+    }
+
+    /**
+     * A request on a shadow host (tk-shadow-host-gate): only a route opted in
+     * with #[ServedOnShadowHosts] for this host runs; anything else, a wrong
+     * method and OPTIONS included, is the plain 404, with no Allow and no
+     * contract probe. A failure is the plain 404, 429 or 500, never the
+     * framework's error pages.
+     */
+    public function executeShadow(RequestLifecycleContext $context, string $host): HttpResponse
+    {
+        $request = $context->request->withPath($context->getRoutingPath());
+        if ($request->getMethod() === 'OPTIONS') {
+            return ShadowResponses::status(404, $host);
+        }
+        $handlerRegistry = $this->container->has(HandlerRegistry::class) ? $this->container->get(HandlerRegistry::class) : null;
+        $route = $this->routeRegistry->findRouteTyped($context->getRoutingPath(), $request->getMethod(), $handlerRegistry instanceof HandlerRegistry ? $handlerRegistry : null);
+        if ($route === null || $route->type !== RouteType::HttpRequest->value || !ShadowHosts::routeAnswersOn($route->requestClass, $host)) {
+            return ShadowResponses::status(404, $host);
+        }
+
+        try {
+            return ShadowResponses::neutralIfFramework(
+                (new RouteExecutor($this->requestScopedContainer, $this->container, $this->authBootstrapper))->execute($route, $request),
+                $host,
+            );
+        } catch (\Semitexa\Core\Exception\NotFoundException) {
+            return ShadowResponses::status(404, $host);
+        } catch (\Semitexa\Core\Exception\RateLimitException $e) {
+            return ShadowResponses::status(429, $host, ['Retry-After' => (string) $e->getRetryAfter()]);
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('Shadow host request failed', [
+                'host' => $host,
+                'path' => $request->getPath(),
+                'message' => $e->getMessage(),
+                'exception' => $e::class,
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return ShadowResponses::status(500, $host);
+        }
     }
 
     private function handleRoute(DiscoveredRoute $route, Request $request): HttpResponse
