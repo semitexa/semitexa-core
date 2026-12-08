@@ -108,6 +108,10 @@ final class ShadowStaticFiles
             // and which RFC 9110 15.4.5 allows only as the 200's size.
             $response->header('Content-Type', '');
             if (isset($answer['size'])) {
+                // With compression on and an Accept-Encoding, Swoole drops a
+                // set length and sends 0 again; an empty encoding turns that
+                // off for this bodiless answer (CodeRabbit, core#296).
+                $response->header('Content-Encoding', '');
                 $response->header('Content-Length', (string) $answer['size']);
             }
             $response->end();

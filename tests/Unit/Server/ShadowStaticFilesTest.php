@@ -195,6 +195,10 @@ final class ShadowStaticFilesTest extends TestCase
             self::assertSame(304, $notModified->statusCode);
             self::assertSame('', $notModified->headersSet['Content-Type'] ?? null, 'Swoole\'s text/html default is dropped');
             self::assertSame('6', $notModified->headersSet['Content-Length'] ?? null, "the 200's size, not Swoole's 0");
+            $order = array_keys($notModified->headersSet);
+            self::assertContains('Content-Encoding', $order);
+            self::assertSame('', $notModified->headersSet['Content-Encoding'], 'compression off, or Swoole drops the length');
+            self::assertLessThan(array_search('Content-Length', $order, true), array_search('Content-Encoding', $order, true));
 
             $moved = $this->spy();
             self::assertTrue(ShadowStaticFiles::serve($this->request('/uk'), $moved, 'shop.example'));
