@@ -8,6 +8,12 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Fixed
+- A JSON number under a string payload setter arrives as the client wrote it. A whole
+  number past `PHP_INT_MAX` (a 20-digit id) arrived as `1.2345678901235E+19` and
+  `123456789012.345` as `123456789012.35`: the body is now decoded with
+  `JSON_BIGINT_AS_STRING` (`Request::getJsonBody()` too), and a float is printed in its
+  shortest exact form. A number that already lost digits in decoding
+  (`123456789012345678.25`) is a 422 naming the field, asking for it in quotes.
 - A shadow host's static files (`SHADOW_STATIC_ROOT`): a 304 now carries the file's
   `Content-Length` and no `Content-Type`, and a 301 to the directory's `/` no
   `Content-Type`. Both carried Swoole's defaults, `Content-Type: text/html` and

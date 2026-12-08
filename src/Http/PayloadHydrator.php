@@ -222,7 +222,7 @@ class PayloadHydrator
                 $data = array_merge($data, $jsonData);
             } else {
                 $content = $httpRequest->getContent();
-                $decoded = json_decode($content, true);
+                $decoded = json_decode($content, true, 512, JSON_BIGINT_AS_STRING);
                 // A decoding failure left an empty body, and the handler ran on its defaults.
                 if (json_last_error() === JSON_ERROR_UTF8) {
                     throw new TypeMismatchException('body', 'valid UTF-8 text', 'invalid bytes');
@@ -372,10 +372,37 @@ class PayloadHydrator
             'int' => is_scalar($value) ? (int) $value : 0,
             'float' => is_scalar($value) ? (float) $value : 0.0,
             'bool' => self::castToBool($value),
-            'string' => is_scalar($value) ? (string) $value : '',
+            'string' => is_float($value) ? self::exactFloatString($value, $fieldName) : (is_scalar($value) ? (string) $value : ''),
             'array' => is_array($value) ? $value : [$value],
             default => $value,
         };
+    }
+
+    /**
+     * A JSON number under a string setter, as the client wrote it. (string)
+     * rounds to 14 digits: 123456789012.345 became "123456789012.35". The
+     * shortest form that reads back as the same float is what json_encode()
+     * prints under serialize_precision -1. A number it can only print with an
+     * exponent has lost digits on the way in (123456789012345678.25 is
+     * 1.2345678901234568e+17), so it is refused: such a value is sent as a JSON
+     * string. Big integers do not get here: the body is decoded with
+     * JSON_BIGINT_AS_STRING.
+     */
+    private static function exactFloatString(float $value, string $fieldName): string
+    {
+        $previous = ini_set('serialize_precision', '-1');
+        try {
+            $text = json_encode($value);
+        } finally {
+            if ($previous !== false) {
+                ini_set('serialize_precision', $previous);
+            }
+        }
+        if (!is_string($text) || stripos($text, 'e') !== false) {
+            throw new TypeMismatchException($fieldName, 'a string (send this number in quotes: it has more digits than a JSON number keeps)', $value);
+        }
+
+        return $text;
     }
 
     private static function holdsInvalidUtf8(mixed $value): bool
