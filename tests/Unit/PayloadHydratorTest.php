@@ -196,6 +196,21 @@ final class PayloadHydratorTest extends TestCase
         );
     }
 
+    private function jsonObjectRequest(string $content): Request
+    {
+        return new Request(
+            method: 'POST',
+            uri: '/demo',
+            headers: ['Content-Type' => 'application/json'],
+            query: [],
+            post: [],
+            server: [],
+            cookies: [],
+            content: $content,
+            strictHydration: false,
+        );
+    }
+
     #[Test]
     public function hydrate_ignores_non_string_query_keys(): void
     {
@@ -318,7 +333,8 @@ final class PayloadHydratorTest extends TestCase
         // A JSON list, `{"0":1}` or a form field named `0` all decode to int
         // keys; under strict_types they used to TypeError in keyToSetterName()
         // and the whole request was rejected.
-        $hydrated = PayloadHydrator::hydrate($this->intDto(), $this->jsonRequest([1, 2, 3], strict: false));
+        // verify:accept-test-change a JSON list is a 400 now (tk-malformed-json-body-runs-handler-on-defaults); an object with a numeric key is the int-key case
+        $hydrated = PayloadHydrator::hydrate($this->intDto(), $this->jsonObjectRequest('{"0":1,"1":2}'));
         self::assertSame(-1, $hydrated->n);
 
         $form = new Request(
@@ -425,7 +441,8 @@ final class PayloadHydratorTest extends TestCase
             }
         };
 
-        self::assertSame('first', PayloadHydrator::hydrate($dto, $this->jsonRequest(['first', 'second'], strict: false))->zero);
+        // verify:accept-test-change sent as an object: a JSON list is a 400 now (tk-malformed-json-body-runs-handler-on-defaults)
+        self::assertSame('first', PayloadHydrator::hydrate($dto, $this->jsonObjectRequest('{"0":"first","1":"second"}'))->zero);
     }
 
     #[Test]

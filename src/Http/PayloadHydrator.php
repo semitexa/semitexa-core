@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Http;
 
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Core\Http\Exception\MalformedRequestBodyException;
 use Semitexa\Core\Http\Exception\TypeMismatchException;
 use Semitexa\Core\Http\UploadedFile;
 use Semitexa\Core\Request;
@@ -30,6 +31,9 @@ use ReflectionUnionType;
  */
 class PayloadHydrator
 {
+    /** How deep a JSON request body may nest; deeper is a 400 that names this limit. */
+    private const JSON_DEPTH = 64;
+
     public static function hydrate(object $dto, Request $httpRequest): object
     {
         $strict = $httpRequest->strictHydration;
@@ -215,23 +219,11 @@ class PayloadHydrator
     {
         $data = [];
 
-        if ($httpRequest->isJson() && $httpRequest->getContent()) {
-            $jsonData = $httpRequest->getJsonBody();
-            if ($jsonData !== null) {
-                /** @var array<string, mixed> $jsonData */
-                $data = array_merge($data, $jsonData);
-            } else {
-                $content = $httpRequest->getContent();
-                $decoded = json_decode($content, true, 512, JSON_BIGINT_AS_STRING);
-                // A decoding failure left an empty body, and the handler ran on its defaults.
-                if (json_last_error() === JSON_ERROR_UTF8) {
-                    throw new TypeMismatchException('body', 'valid UTF-8 text', 'invalid bytes');
-                }
-                if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
-                    /** @var array<string, mixed> $decoded */
-                    $data = array_merge($data, $decoded);
-                }
-            }
+        $content = $httpRequest->getContent() ?? '';
+        if ($httpRequest->isJson() && trim($content) !== '') {
+            /** @var array<string, mixed> $decoded */
+            $decoded = self::jsonObject($content);
+            $data = array_merge($data, $decoded);
         } elseif ($httpRequest->isXml() && $httpRequest->getContent()) {
             $data = array_merge($data, self::xmlToArray($httpRequest->getContent()));
         } else {
@@ -376,6 +368,36 @@ class PayloadHydrator
             'array' => is_array($value) ? $value : [$value],
             default => $value,
         };
+    }
+
+    /**
+     * A JSON body, which must be an object. A body that did not decode left the
+     * payload on its defaults and the handler ran on them; it is a 400 naming
+     * the decode error now, before any setter runs. Invalid UTF-8 keeps its
+     * TypeMismatch (a 422 naming the body). An empty body is not here: it
+     * leaves the defaults, and validate() judges them.
+     *
+     * @return array<array-key, mixed>
+     */
+    private static function jsonObject(string $content): array
+    {
+        $decoded = json_decode($content, true, self::JSON_DEPTH, JSON_BIGINT_AS_STRING);
+        $error = json_last_error();
+        if ($error === JSON_ERROR_UTF8) {
+            throw new TypeMismatchException('body', 'valid UTF-8 text', 'invalid bytes');
+        }
+        if ($error === JSON_ERROR_DEPTH) {
+            throw new MalformedRequestBodyException('nested deeper than ' . self::JSON_DEPTH . ' levels');
+        }
+        if ($error !== JSON_ERROR_NONE) {
+            throw new MalformedRequestBodyException(json_last_error_msg());
+        }
+        // Read from the text: {"0":"a"} and ["a"] decode to the same PHP array.
+        if (!is_array($decoded) || !str_starts_with(ltrim($content), '{')) {
+            throw new MalformedRequestBodyException('it is ' . get_debug_type($decoded) . ', and the fields are read from an object');
+        }
+
+        return $decoded;
     }
 
     /**

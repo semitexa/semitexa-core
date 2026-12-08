@@ -149,7 +149,7 @@ final class PayloadAdmission
      * instance is returned in both success and failure cases so validation
      * errors can reference the class the request was routed to.
      *
-     * @return array{0: object, 1: ?PayloadValidationException}
+     * @return array{0: object, 1: PayloadValidationException|\Semitexa\Core\Http\Exception\MalformedRequestBodyException|null}
      */
     private function fillAndValidatePayload(object $reqDto, Request $request): array
     {
@@ -173,6 +173,11 @@ final class PayloadAdmission
             return [$reqDto, new PayloadValidationException($e->getErrors(), $reqDto)];
         } catch (\Semitexa\Core\Http\Exception\TypeMismatchException $e) {
             return [$reqDto, new PayloadValidationException($e->errors(), $reqDto)];
+        } catch (\Semitexa\Core\Http\Exception\MalformedRequestBodyException $e) {
+            // A 400 of its own, not folded into the 422 below: the body never
+            // reached a setter, so there is no field to name. Returned, not
+            // thrown, so the span above still closes.
+            return [$reqDto, $e];
         } catch (\Throwable $e) {
             // Security: suppress exception messages in production (VULN-007)
             // Only expose details in debug mode for development

@@ -7,6 +7,7 @@ namespace Semitexa\Core\Tests\Unit\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Http\Exception\MalformedRequestBodyException;
 use Semitexa\Core\Http\Exception\TypeMismatchException;
 use Semitexa\Core\Http\PayloadHydrator;
 use Semitexa\Core\RequestFactory;
@@ -58,18 +59,17 @@ final class PayloadHydratorInvalidUtf8Test extends TestCase
     }
 
     #[Test]
-    public function malformed_json_with_valid_text_keeps_its_old_answer(): void
+    public function malformed_json_with_valid_text_is_the_400_not_the_utf8_422(): void
     {
-        $payload = new HydratorTextFixturePayload();
+        // verify:accept-test-change a malformed body is a 400 now (tk-malformed-json-body-runs-handler-on-defaults), no longer left on the defaults; PayloadHydratorMalformedJsonTest has the cases
+        $this->expectException(MalformedRequestBodyException::class);
 
-        PayloadHydrator::hydrate($payload, RequestFactory::fromArray([
+        PayloadHydrator::hydrate(new HydratorTextFixturePayload(), RequestFactory::fromArray([
             'method' => 'POST',
             'uri' => '/x',
             'headers' => ['Content-Type' => 'application/json'],
             'content' => '{"name":',
         ]));
-
-        self::assertNull($payload->name);
     }
 
     #[Test]
