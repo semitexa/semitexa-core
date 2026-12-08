@@ -16,8 +16,9 @@ use Swoole\Http\Server;
 /**
  * A request on a shadow host (tk-shadow-host-gate), from SwooleBootstrap's
  * entry: the per-worker cap (ShadowCapacity), the host's prebuilt files
- * (ShadowStaticFiles), the boot gate, then the routes the host serves,
- * sessionless and scrubbed (Application::handleShadowRequest).
+ * (ShadowStaticFiles), the boot gate, the modules' files at their neutral
+ * paths (semitexa/ssr's /_/<id>/..., never /assets/<module>/), then the routes
+ * the host serves, sessionless and scrubbed (Application::handleShadowRequest).
  */
 final class ShadowRequestHandler
 {
@@ -29,6 +30,7 @@ final class ShadowRequestHandler
         WorkerBootGate $bootGate,
         string $host,
         float $bootWaitSeconds,
+        ?\Closure $moduleFiles = null,
     ): void {
         $response->header('Server', ShadowResponses::serverHeader());
         // Past SHADOW_MAX_CONCURRENT in this worker: the neutral 503, so a
@@ -49,9 +51,37 @@ final class ShadowRequestHandler
 
                 return;
             }
+            // After the gate: the aliases a module's files resolve through
+            // are registered while the worker boots, and before them a page's
+            // stylesheet would be the 404 (Fable on the first draft).
+            if ($moduleFiles !== null && self::servedModuleFile($moduleFiles, $request, $response, $host)) {
+                return;
+            }
             self::serveRoutes($request, $response, $server, $emitter, $host);
         } finally {
             ShadowCapacity::leave();
+        }
+    }
+
+    /**
+     * What it does not serve falls through to the routes, whose answer to an
+     * unknown path is the neutral 404; so does what it fails on, rather than
+     * an error page of Swoole's or ours.
+     *
+     * @param \Closure(SwooleRequest, SwooleResponse): bool $moduleFiles
+     */
+    private static function servedModuleFile(\Closure $moduleFiles, SwooleRequest $request, SwooleResponse $response, string $host): bool
+    {
+        try {
+            return $moduleFiles($request, $response) === true;
+        } catch (\Throwable $e) {
+            FallbackErrorLogger::log('Shadow host module file failed', [
+                'host' => $host,
+                'message' => $e->getMessage(),
+                'exception' => $e::class,
+            ]);
+
+            return false;
         }
     }
 

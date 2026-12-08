@@ -357,7 +357,19 @@ class SwooleBootstrap
             $shadowHosts = ShadowHosts::fromEnvironment();
             $shadowHost = $shadowHosts->isEmpty() ? null : $shadowHosts->match(self::hostHeader($request));
             if ($shadowHost !== null) {
-                ShadowRequestHandler::handle($request, $response, $server, $emitter, $bootGate, $shadowHost, self::WORKER_BOOT_WAIT_SECONDS);
+                ShadowRequestHandler::handle(
+                    $request,
+                    $response,
+                    $server,
+                    $emitter,
+                    $bootGate,
+                    $shadowHost,
+                    self::WORKER_BOOT_WAIT_SECONDS,
+                    // An ssr from before the neutral paths has none to serve.
+                    method_exists($staticAssetHandler, 'handleShadow')
+                        ? static fn (SwooleRequest $q, SwooleResponse $s): bool => $staticAssetHandler->handleShadow($q, $s)
+                        : null,
+                );
 
                 return;
             }
