@@ -122,13 +122,14 @@ final class RedisConnectionPool
             $this->boot();
         }
 
-        if ($this->pool !== null) {
+        if ($this->pooled()) {
             // Bounded borrow: an unbounded pop() on a momentarily-exhausted pool
             // (e.g. every connection held by a stalled read) suspends this
             // coroutine with no producer to wake it — a worker-killing deadlock.
             // On timeout, hand out a fresh (over-cap) client so the caller can
             // proceed, at most $size of them; put() retires one when the pool
             // is already full. Past that bound the borrow fails like an outage.
+            \assert($this->pool !== null);
             $client = $this->pool->pop(self::BORROW_TIMEOUT_SECONDS);
             if ($client instanceof ClientInterface) {
                 return $client;
@@ -149,7 +150,9 @@ final class RedisConnectionPool
             return $this->createClient();
         }
 
-        // CLI fallback: single shared client
+        // CLI fallback: single shared client. Also outside a coroutine once the
+        // pool exists: its channel cannot be used there (Swoole ends the process
+        // with "API must be called in the coroutine", no exception to catch).
         return $this->cliFallback ??= $this->createClient();
     }
 
@@ -159,7 +162,7 @@ final class RedisConnectionPool
     public function put(ClientInterface $client): void
     {
         $this->returnedAt[$client] = microtime(true);
-        if ($this->pool !== null) {
+        if ($this->pooled()) {
             // Non-blocking return: if the pool is already full (an over-cap client
             // created by a timed-out get()), drop this one instead of blocking on
             // a full channel — a blocking push would be the same deadlock, inverted.
@@ -271,11 +274,12 @@ final class RedisConnectionPool
     /** Disconnect every idle pooled client and put fresh (unconnected) ones in their place. */
     private function discardIdleClients(): void
     {
-        if ($this->pool === null) {
+        if (!$this->pooled()) {
             $this->cliFallback = null;
 
             return;
         }
+        \assert($this->pool !== null);
         $idleCount = $this->pool->length();
         for ($i = is_int($idleCount) ? $idleCount : 0; $i > 0; $i--) {
             $idle = $this->pool->pop(self::RETURN_TIMEOUT_SECONDS);
@@ -333,7 +337,7 @@ final class RedisConnectionPool
             // A broken client may not close cleanly; it is dropped either way.
         }
 
-        if ($this->pool === null) {
+        if (!$this->pooled()) {
             $this->cliFallback = null;
 
             return;
@@ -347,6 +351,17 @@ final class RedisConnectionPool
         } catch (\Throwable) {
             // Pool might be closed or replacement creation failed; ignore
         }
+    }
+
+    /**
+     * Whether the channel pool serves this call: it exists and the caller runs
+     * in a coroutine. A worker that booted the pool in a coroutine can still
+     * call outside one (a CLI step after Coroutine\run, a test after a
+     * coroutine test); there the shared CLI client serves instead.
+     */
+    private function pooled(): bool
+    {
+        return $this->pool !== null && \Swoole\Coroutine::getCid() >= 0;
     }
 
     public function getSize(): int
