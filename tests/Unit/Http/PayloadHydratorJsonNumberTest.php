@@ -29,6 +29,10 @@ final class PayloadHydratorJsonNumberTest extends TestCase
         yield 'a plain integer' => ['{"amount":42}', 'amount', '42'];
         yield 'a small number kept exactly' => ['{"amount":0.000030517578125}', 'amount', '0.000030517578125'];
         yield 'a small negative one' => ['{"amount":-1.5e-7}', 'amount', '-0.00000015'];
+        yield 'a small whole mantissa' => ['{"amount":1e-5}', 'amount', '0.00001'];
+        // verify:accept-test-change the 422 for an exponent form is dropped: an exponent proves no lost digits (1e20 is exact), so a large float is written out instead
+        yield 'a large float, written out' => ['{"amount":1e20}', 'amount', '100000000000000000000'];
+        yield 'a large float with a fraction' => ['{"amount":1.5e17}', 'amount', '150000000000000000'];
     }
 
     #[Test]
@@ -40,18 +44,6 @@ final class PayloadHydratorJsonNumberTest extends TestCase
         PayloadHydrator::hydrate($payload, self::jsonRequest($body));
 
         self::assertSame($expected, $payload->{$property});
-    }
-
-    #[Test]
-    public function a_number_that_lost_digits_on_the_way_in_is_refused(): void
-    {
-        try {
-            PayloadHydrator::hydrate(new HydratorNumberFixturePayload(), self::jsonRequest('{"amount":123456789012345678.25}'));
-            self::fail('a rounded amount reached the setter');
-        } catch (TypeMismatchException $refused) {
-            self::assertSame('amount', $refused->field);
-            self::assertStringContainsString('in quotes', $refused->getMessage(), 'it says how to send the value');
-        }
     }
 
     #[Test]

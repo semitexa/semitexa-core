@@ -380,16 +380,13 @@ class PayloadHydrator
 
     /**
      * A JSON number under a string setter, in the shortest form that reads back
-     * as the same float. (string) rounds to 14 digits: 123456789012.345 became
-     * "123456789012.35". That form is what json_encode() prints under
-     * serialize_precision -1, plain or with an exponent:
-     * - a positive exponent means the number has more digits than a float
-     *   keeps (123456789012345678.25 is 1.2345678901234568e+17), so it is
-     *   refused, to be sent as a JSON string;
-     * - a negative one is a small number kept exactly (0.000030517578125 is
-     *   3.0517578125e-5), written out as plain digits.
-     * Big integers do not get here: the body is decoded with
-     * JSON_BIGINT_AS_STRING.
+     * as the same float, written in plain digits. (string) rounds to 14 digits:
+     * 123456789012.345 became "123456789012.35". The shortest form is what
+     * json_encode() prints under serialize_precision -1; its exponent, either
+     * way (1.0e+20, 3.0517578125e-5), is written out. Digits a float cannot
+     * hold were lost by json_decode() already and are not detected here: a
+     * value whose exact digits matter is sent as a JSON string. Big integers
+     * do not get here: the body is decoded with JSON_BIGINT_AS_STRING.
      */
     private static function exactFloatString(float $value, string $fieldName): string
     {
@@ -401,15 +398,22 @@ class PayloadHydrator
                 ini_set('serialize_precision', $previous);
             }
         }
-        $exponent = is_string($text) && preg_match('/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/i', $text, $m) === 1 ? (int) $m[4] : 0;
-        if (!is_string($text) || $exponent > 0) {
-            throw new TypeMismatchException($fieldName, 'a string (send this number in quotes: it has more digits than a JSON number keeps)', $value);
+        if (!is_string($text)) {
+            throw new TypeMismatchException($fieldName, 'a finite number', $value);
         }
-        if ($exponent < 0 && isset($m)) {
-            return $m[1] . '0.' . str_repeat('0', -$exponent - 1) . $m[2] . ($m[3] ?? '');
+        if (preg_match('/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/i', $text, $m) !== 1) {
+            return $text;
+        }
+        $digits = $m[2] . $m[3];
+        $point = 1 + (int) $m[4];
+        if ($point <= 0) {
+            return $m[1] . '0.' . str_repeat('0', -$point) . rtrim($digits, '0');
+        }
+        if ($point >= strlen($digits)) {
+            return $m[1] . $digits . str_repeat('0', $point - strlen($digits));
         }
 
-        return $text;
+        return $m[1] . substr($digits, 0, $point) . '.' . substr($digits, $point);
     }
 
     private static function holdsInvalidUtf8(mixed $value): bool
