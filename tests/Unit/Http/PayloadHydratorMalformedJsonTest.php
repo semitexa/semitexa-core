@@ -31,6 +31,8 @@ final class PayloadHydratorMalformedJsonTest extends TestCase
         yield 'a string, not an object' => ['"Taras"', 'it is string'];
         yield 'a list, not an object' => ['["a","b"]', 'it is array'];
         yield 'a number, not an object' => ['42', 'it is int'];
+        yield 'a NUL, which is not JSON whitespace' => ["\x00", 'Control character error'];
+        yield 'a vertical tab, which is not JSON whitespace' => ["\x0B", 'Control character error'];
     }
 
     #[Test]

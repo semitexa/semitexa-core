@@ -220,7 +220,7 @@ class PayloadHydrator
         $data = [];
 
         $content = $httpRequest->getContent() ?? '';
-        if ($httpRequest->isJson() && trim($content) !== '') {
+        if ($httpRequest->isJson() && trim($content, " \t\r\n") !== '') {
             /** @var array<string, mixed> $decoded */
             $decoded = self::jsonObject($content);
             $data = array_merge($data, $decoded);
