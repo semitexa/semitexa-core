@@ -379,13 +379,16 @@ class PayloadHydrator
     }
 
     /**
-     * A JSON number under a string setter, as the client wrote it. (string)
-     * rounds to 14 digits: 123456789012.345 became "123456789012.35". The
-     * shortest form that reads back as the same float is what json_encode()
-     * prints under serialize_precision -1. A number it can only print with an
-     * exponent has lost digits on the way in (123456789012345678.25 is
-     * 1.2345678901234568e+17), so it is refused: such a value is sent as a JSON
-     * string. Big integers do not get here: the body is decoded with
+     * A JSON number under a string setter, in the shortest form that reads back
+     * as the same float. (string) rounds to 14 digits: 123456789012.345 became
+     * "123456789012.35". That form is what json_encode() prints under
+     * serialize_precision -1, plain or with an exponent:
+     * - a positive exponent means the number has more digits than a float
+     *   keeps (123456789012345678.25 is 1.2345678901234568e+17), so it is
+     *   refused, to be sent as a JSON string;
+     * - a negative one is a small number kept exactly (0.000030517578125 is
+     *   3.0517578125e-5), written out as plain digits.
+     * Big integers do not get here: the body is decoded with
      * JSON_BIGINT_AS_STRING.
      */
     private static function exactFloatString(float $value, string $fieldName): string
@@ -398,8 +401,12 @@ class PayloadHydrator
                 ini_set('serialize_precision', $previous);
             }
         }
-        if (!is_string($text) || stripos($text, 'e') !== false) {
+        $exponent = is_string($text) && preg_match('/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/i', $text, $m) === 1 ? (int) $m[4] : 0;
+        if (!is_string($text) || $exponent > 0) {
             throw new TypeMismatchException($fieldName, 'a string (send this number in quotes: it has more digits than a JSON number keeps)', $value);
+        }
+        if ($exponent < 0 && isset($m)) {
+            return $m[1] . '0.' . str_repeat('0', -$exponent - 1) . $m[2] . ($m[3] ?? '');
         }
 
         return $text;

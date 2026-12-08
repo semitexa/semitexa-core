@@ -27,6 +27,8 @@ final class PayloadHydratorJsonNumberTest extends TestCase
         yield 'a short fraction' => ['{"amount":0.10}', 'amount', '0.1'];
         yield 'a whole float, as (string) gave it' => ['{"amount":1000.0}', 'amount', '1000'];
         yield 'a plain integer' => ['{"amount":42}', 'amount', '42'];
+        yield 'a small number kept exactly' => ['{"amount":0.000030517578125}', 'amount', '0.000030517578125'];
+        yield 'a small negative one' => ['{"amount":-1.5e-7}', 'amount', '-0.00000015'];
     }
 
     #[Test]
