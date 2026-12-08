@@ -27,6 +27,8 @@ final class PayloadHydratorMalformedJsonTest extends TestCase
     {
         yield 'a syntax error' => ['{"name":', 'Syntax error'];
         yield 'nesting past the limit' => ['{"name":' . str_repeat('[', 70) . str_repeat(']', 70) . '}', 'nested deeper than 64 levels'];
+        // The object and 64 arrays: 65 containers.
+        yield 'one level past the limit' => ['{"tags":' . str_repeat('[', 64) . str_repeat(']', 64) . '}', 'nested deeper than 64 levels'];
         yield 'a raw control character' => ["{\"name\":\"a\x01b\"}", 'Control character error'];
         yield 'a string, not an object' => ['"Taras"', 'it is string'];
         yield 'a list, not an object' => ['["a","b"]', 'it is array'];
@@ -81,6 +83,34 @@ final class PayloadHydratorMalformedJsonTest extends TestCase
         $payload->name = 'default';
 
         PayloadHydrator::hydrate($payload, self::json($body));
+
+        self::assertSame('default', $payload->name);
+    }
+
+    #[Test]
+    public function sixty_four_levels_are_accepted(): void
+    {
+        $payload = new HydratorTextFixturePayload();
+
+        // The object and 63 arrays: 64 containers, the stated limit.
+        PayloadHydrator::hydrate($payload, self::json('{"tags":' . str_repeat('[', 63) . '1' . str_repeat(']', 63) . '}'));
+
+        self::assertCount(1, $payload->tags);
+    }
+
+    #[Test]
+    public function a_blank_json_body_does_not_read_the_post_data(): void
+    {
+        $payload = new HydratorTextFixturePayload();
+        $payload->name = 'default';
+
+        PayloadHydrator::hydrate($payload, RequestFactory::fromArray([
+            'method' => 'POST',
+            'uri' => '/x',
+            'headers' => ['Content-Type' => 'application/json'],
+            'content' => "  \n",
+            'post' => ['name' => 'override'],
+        ]));
 
         self::assertSame('default', $payload->name);
     }

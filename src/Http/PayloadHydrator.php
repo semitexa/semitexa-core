@@ -220,10 +220,13 @@ class PayloadHydrator
         $data = [];
 
         $content = $httpRequest->getContent() ?? '';
-        if ($httpRequest->isJson() && trim($content, " \t\r\n") !== '') {
-            /** @var array<string, mixed> $decoded */
-            $decoded = self::jsonObject($content);
-            $data = array_merge($data, $decoded);
+        if ($httpRequest->isJson()) {
+            // A blank JSON body leaves the defaults; it never falls through to post data.
+            if (trim($content, " \t\r\n") !== '') {
+                /** @var array<string, mixed> $decoded */
+                $decoded = self::jsonObject($content);
+                $data = array_merge($data, $decoded);
+            }
         } elseif ($httpRequest->isXml() && $httpRequest->getContent()) {
             $data = array_merge($data, self::xmlToArray($httpRequest->getContent()));
         } else {
@@ -381,7 +384,8 @@ class PayloadHydrator
      */
     private static function jsonObject(string $content): array
     {
-        $decoded = json_decode($content, true, self::JSON_DEPTH, JSON_BIGINT_AS_STRING);
+        // json_decode counts the values inside the deepest container as one more level.
+        $decoded = json_decode($content, true, self::JSON_DEPTH + 1, JSON_BIGINT_AS_STRING);
         $error = json_last_error();
         if ($error === JSON_ERROR_UTF8) {
             throw new TypeMismatchException('body', 'valid UTF-8 text', 'invalid bytes');
