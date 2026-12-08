@@ -5,6 +5,14 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+- A shadow host's static files (`SHADOW_STATIC_ROOT`): a 304 now carries the file's
+  `Content-Length` and no `Content-Type`, and a 301 to the directory's `/` no
+  `Content-Type`. Both carried Swoole's defaults, `Content-Type: text/html` and
+  `Content-Length: 0`, which no file server sends with a 304 and which named the server.
+
 ## 2026.12.08.0801 — 2026-12-08
 
 ### Added
