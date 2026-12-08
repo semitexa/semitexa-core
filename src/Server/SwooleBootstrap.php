@@ -16,7 +16,6 @@ use Semitexa\Core\Http\StrictTransportSecurity;
 use Semitexa\Core\Http\SwooleResponseEmitter;
 use Semitexa\Core\Console\Runtime\RuntimePidfile;
 use Semitexa\Core\Request;
-use Semitexa\Core\Log\FallbackErrorLogger;
 use Semitexa\Core\HttpResponse;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Discovery\NamedAttributeDiscovery;
@@ -35,7 +34,8 @@ use Swoole\Http\Server;
 use Swoole\Table;
 class SwooleBootstrap
 {
-    private const COROUTINE_CONTEXT_KEY = '__semitexa_swoole_ctx';
+    /** @internal shared with ShadowRequestHandler */
+    public const COROUTINE_CONTEXT_KEY = '__semitexa_swoole_ctx';
 
     /** How long a request that reached a still-booting worker waits before a 503. */
     private const WORKER_BOOT_WAIT_SECONDS = 30.0;
@@ -357,18 +357,7 @@ class SwooleBootstrap
             $shadowHosts = ShadowHosts::fromEnvironment();
             $shadowHost = $shadowHosts->isEmpty() ? null : $shadowHosts->match(self::hostHeader($request));
             if ($shadowHost !== null) {
-                $response->header('Server', ShadowResponses::serverHeader());
-                // The host's prebuilt files (tk-shadow-static-per-host) need
-                // no booted app: served before the boot gate, as before routes.
-                if (ShadowStaticFiles::serve($request, $response, $shadowHost)) {
-                    return;
-                }
-                if (!$bootGate->wait(self::WORKER_BOOT_WAIT_SECONDS)) {
-                    $emitter->emit(ShadowResponses::status(503, $shadowHost, ['Retry-After' => '1']), $response, !RawResponse::isHead($request));
-
-                    return;
-                }
-                self::handleShadowRequest($request, $response, $server, $emitter, $shadowHost);
+                ShadowRequestHandler::handle($request, $response, $server, $emitter, $bootGate, $shadowHost, self::WORKER_BOOT_WAIT_SECONDS);
 
                 return;
             }
@@ -646,44 +635,4 @@ class SwooleBootstrap
         return is_string($host) ? $host : null;
     }
 
-    /**
-     * A request on a shadow host: the app's opted-in route, sessionless, its
-     * response scrubbed of every header and cookie that names the framework;
-     * any failure the plain 500 (ShadowResponses).
-     */
-    private static function handleShadowRequest(SwooleRequest $request, SwooleResponse $response, Server $server, SwooleResponseEmitter $emitter, string $host): void
-    {
-        $coroutineContext = Coroutine::getContext();
-        if ($coroutineContext instanceof \ArrayObject) {
-            $coroutineContext[self::COROUTINE_CONTEXT_KEY] = [$request, $response, $server];
-        }
-        $app = null;
-        $semitexaRequest = null;
-        try {
-            $app = new Application();
-            $semitexaRequest = Request::create($request);
-            $answer = ShadowResponses::scrub($app->handleShadowRequest($semitexaRequest, $host));
-        } catch (\Throwable $e) {
-            FallbackErrorLogger::log('Shadow host request failed', [
-                'host' => $host,
-                'message' => $e->getMessage(),
-                'exception' => $e::class,
-                'file' => $e->getFile(),
-                'line' => $e->getLine(),
-            ]);
-            $answer = ShadowResponses::status(500, $host);
-        } finally {
-            if ($coroutineContext instanceof \ArrayObject) {
-                unset($coroutineContext[self::COROUTINE_CONTEXT_KEY]);
-            }
-            $app?->requestScopedContainer->reset();
-            if (class_exists(\Semitexa\Ssr\Application\Service\Asset\AssetCollectorStore::class)) {
-                \Semitexa\Ssr\Application\Service\Asset\AssetCollectorStore::reset();
-            }
-        }
-        try {
-            $emitter->emit($answer, $response, $semitexaRequest === null || !$semitexaRequest->isMethod('HEAD'));
-        } catch (\Throwable) {
-        }
-    }
 }
