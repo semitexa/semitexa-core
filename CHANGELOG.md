@@ -8,6 +8,13 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Fixed
+- A JSON request body that is not a JSON object is a 400 before any setter runs, with
+  `MalformedRequestBodyException` naming the reason (a syntax error, nesting deeper
+  than 64 levels, a control character, or a string, number or list at the top). Before,
+  it left the payload on its defaults and the handler ran on them. Invalid UTF-8 stays a
+  422 naming the body. An empty body, or one of whitespace only, still leaves the
+  defaults for `validate()` to judge. A body sent as `text/plain` is not read as JSON,
+  so its fields stay at their defaults; check required fields in `validate()`.
 - A JSON number under a string payload setter keeps the digits PHP decoded. A whole
   number past `PHP_INT_MAX` (a 20-digit id) arrived as `1.2345678901235E+19` and
   `123456789012.345` as `123456789012.35`. The body is now decoded with
