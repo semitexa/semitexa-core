@@ -12,8 +12,9 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   number past `PHP_INT_MAX` (a 20-digit id) arrived as `1.2345678901235E+19` and
   `123456789012.345` as `123456789012.35`. The body is now decoded with
   `JSON_BIGINT_AS_STRING` (`Request::getJsonBody()` too), so such an id arrives as its
-  digits, and a float arrives in the shortest form that reads back as the same float,
-  in plain digits (`0.10` as `0.1`, `1e20` as `100000000000000000000`). Digits a float
+  digits, and a finite float arrives in the shortest form that reads back as the same
+  float, in plain digits (`0.10` as `0.1`, `1e20` as `100000000000000000000`); one
+  that decodes to infinity (`1e309`) is a 422 naming the field. Digits a float
   cannot hold are still lost in decoding, without an error (`0.1000000000000000001`
   arrives as `0.1`): when exact digits or formatting matter, send the value as a JSON
   string.
