@@ -67,10 +67,20 @@ final class ShadowCapacityTest extends TestCase
         putenv('SHADOW_MAX_CONCURRENT=64');
         self::assertSame(64, ShadowCapacity::cap());
 
-        putenv('SHADOW_MAX_CONCURRENT');
-        for ($i = 0; $i < 100; $i++) {
-            self::assertTrue(ShadowCapacity::enter());
+        // Unset in the process falls back to the project's env files, which may
+        // set it; for "unset" they are held empty, then put back.
+        $envFiles = new \ReflectionProperty(\Semitexa\Core\Support\EnvFileCache::class, 'values');
+        $parsed = $envFiles->getValue();
+        try {
+            putenv('SHADOW_MAX_CONCURRENT');
+            $envFiles->setValue(null, []);
+            self::assertSame(0, ShadowCapacity::cap());
+            for ($i = 0; $i < 100; $i++) {
+                self::assertTrue(ShadowCapacity::enter());
+            }
+            self::assertSame(100, ShadowCapacity::inFlight());
+        } finally {
+            $envFiles->setValue(null, $parsed);
         }
-        self::assertSame(100, ShadowCapacity::inFlight());
     }
 }
