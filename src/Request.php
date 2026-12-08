@@ -413,7 +413,7 @@ readonly class Request
             return null;
         }
 
-        $data = json_decode($this->content, true);
+        $data = json_decode($this->content, true, 512, JSON_BIGINT_AS_STRING);
         if (json_last_error() !== JSON_ERROR_NONE) {
             return null;
         }

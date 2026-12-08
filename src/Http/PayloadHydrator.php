@@ -222,7 +222,7 @@ class PayloadHydrator
                 $data = array_merge($data, $jsonData);
             } else {
                 $content = $httpRequest->getContent();
-                $decoded = json_decode($content, true);
+                $decoded = json_decode($content, true, 512, JSON_BIGINT_AS_STRING);
                 // A decoding failure left an empty body, and the handler ran on its defaults.
                 if (json_last_error() === JSON_ERROR_UTF8) {
                     throw new TypeMismatchException('body', 'valid UTF-8 text', 'invalid bytes');
@@ -372,10 +372,48 @@ class PayloadHydrator
             'int' => is_scalar($value) ? (int) $value : 0,
             'float' => is_scalar($value) ? (float) $value : 0.0,
             'bool' => self::castToBool($value),
-            'string' => is_scalar($value) ? (string) $value : '',
+            'string' => is_float($value) ? self::exactFloatString($value, $fieldName) : (is_scalar($value) ? (string) $value : ''),
             'array' => is_array($value) ? $value : [$value],
             default => $value,
         };
+    }
+
+    /**
+     * A JSON number under a string setter, in the shortest form that reads back
+     * as the same float, written in plain digits. (string) rounds to 14 digits:
+     * 123456789012.345 became "123456789012.35". The shortest form is what
+     * json_encode() prints under serialize_precision -1; its exponent, either
+     * way (1.0e+20, 3.0517578125e-5), is written out. Digits a float cannot
+     * hold were lost by json_decode() already and are not detected here: a
+     * value whose exact digits matter is sent as a JSON string. Big integers
+     * do not get here: the body is decoded with JSON_BIGINT_AS_STRING.
+     */
+    private static function exactFloatString(float $value, string $fieldName): string
+    {
+        $previous = ini_set('serialize_precision', '-1');
+        try {
+            $text = json_encode($value);
+        } finally {
+            if ($previous !== false) {
+                ini_set('serialize_precision', $previous);
+            }
+        }
+        if (!is_string($text)) {
+            throw new TypeMismatchException($fieldName, 'a finite number', $value);
+        }
+        if (preg_match('/^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/i', $text, $m) !== 1) {
+            return $text;
+        }
+        $digits = $m[2] . $m[3];
+        $point = 1 + (int) $m[4];
+        if ($point <= 0) {
+            return $m[1] . '0.' . str_repeat('0', -$point) . rtrim($digits, '0');
+        }
+        if ($point >= strlen($digits)) {
+            return $m[1] . $digits . str_repeat('0', $point - strlen($digits));
+        }
+
+        return $m[1] . substr($digits, 0, $point) . '.' . substr($digits, $point);
     }
 
     private static function holdsInvalidUtf8(mixed $value): bool
