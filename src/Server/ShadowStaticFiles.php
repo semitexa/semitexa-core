@@ -102,6 +102,18 @@ final class ShadowStaticFiles
             $response->header('Cache-Control', $cacheControl);
         }
         if ($answer['file'] === null) {
+            // A 301 or a 304 has no body, and Swoole would give it its
+            // defaults: `Content-Type: text/html` (an empty value drops it) and
+            // `Content-Length: 0`, which a file server never sends with a 304
+            // and which RFC 9110 15.4.5 allows only as the 200's size.
+            $response->header('Content-Type', '');
+            if (isset($answer['size'])) {
+                // With compression on and an Accept-Encoding, Swoole drops a
+                // set length and sends 0 again; an empty encoding turns that
+                // off for this bodiless answer (CodeRabbit, core#296).
+                $response->header('Content-Encoding', '');
+                $response->header('Content-Length', (string) $answer['size']);
+            }
             $response->end();
 
             return true;
@@ -209,7 +221,7 @@ final class ShadowStaticFiles
         if ($ifNoneMatch !== null && self::matches($ifNoneMatch, $etag)) {
             unset($headers['Content-Type']);
 
-            return ['status' => 304, 'headers' => $headers, 'file' => null];
+            return ['status' => 304, 'headers' => $headers, 'file' => null, 'size' => (int) $stat['size']];
         }
 
         return ['status' => 200, 'headers' => $headers, 'file' => $file, 'size' => (int) $stat['size']];

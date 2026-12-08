@@ -8,6 +8,8 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Server\ShadowResponses;
 use Semitexa\Core\Server\ShadowStaticFiles;
+use Swoole\Http\Request as SwooleRequest;
+use Swoole\Http\Response as SwooleResponse;
 
 /**
  * A shadow host's prebuilt files, as marena publishes landing sites: the
@@ -177,5 +179,72 @@ final class ShadowStaticFilesTest extends TestCase
                 putenv($value === false ? $name : $name . '=' . $value);
             }
         }
+    }
+
+    #[Test]
+    public function a_304_and_a_301_carry_no_default_type_and_a_304_the_files_size(): void
+    {
+        $previous = getenv('SHADOW_STATIC_ROOT');
+        putenv('SHADOW_STATIC_ROOT=' . $this->root);
+        try {
+            $etag = ShadowStaticFiles::find($this->root, 'shop.example', 'GET', '/ab12.css')['headers']['ETag'] ?? '';
+            self::assertStringStartsWith('W/"', $etag);
+
+            $notModified = $this->spy();
+            self::assertTrue(ShadowStaticFiles::serve($this->request('/ab12.css', $etag), $notModified, 'shop.example'));
+            self::assertSame(304, $notModified->statusCode);
+            self::assertSame('', $notModified->headersSet['Content-Type'] ?? null, 'Swoole\'s text/html default is dropped');
+            self::assertSame('6', $notModified->headersSet['Content-Length'] ?? null, "the 200's size, not Swoole's 0");
+            $order = array_keys($notModified->headersSet);
+            self::assertContains('Content-Encoding', $order);
+            self::assertSame('', $notModified->headersSet['Content-Encoding'], 'compression off, or Swoole drops the length');
+            self::assertLessThan(array_search('Content-Length', $order, true), array_search('Content-Encoding', $order, true));
+
+            $moved = $this->spy();
+            self::assertTrue(ShadowStaticFiles::serve($this->request('/uk'), $moved, 'shop.example'));
+            self::assertSame(301, $moved->statusCode);
+            self::assertSame('/uk/', $moved->headersSet['Location'] ?? null);
+            self::assertSame('', $moved->headersSet['Content-Type'] ?? null);
+        } finally {
+            putenv($previous === false ? 'SHADOW_STATIC_ROOT' : 'SHADOW_STATIC_ROOT=' . $previous);
+        }
+    }
+
+    private function request(string $uri, ?string $ifNoneMatch = null): SwooleRequest
+    {
+        $request = new SwooleRequest();
+        $request->server = ['request_method' => 'GET', 'request_uri' => $uri];
+        $request->header = $ifNoneMatch === null ? [] : ['if-none-match' => $ifNoneMatch];
+
+        return $request;
+    }
+
+    /** @return SwooleResponse&object{headersSet: array<string, mixed>, statusCode: ?int} */
+    private function spy(): SwooleResponse
+    {
+        return new class extends SwooleResponse {
+            /** @var array<string, mixed> */
+            public array $headersSet = [];
+            public ?int $statusCode = null;
+
+            public function header($key, $value, $format = true): bool
+            {
+                $this->headersSet[is_string($key) ? $key : ''] = $value;
+
+                return true;
+            }
+
+            public function status($http_code, $reason = ''): bool
+            {
+                $this->statusCode = is_int($http_code) ? $http_code : null;
+
+                return true;
+            }
+
+            public function end($content = null): bool
+            {
+                return true;
+            }
+        };
     }
 }
