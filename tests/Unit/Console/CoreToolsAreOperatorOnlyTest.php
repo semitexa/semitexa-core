@@ -32,13 +32,11 @@ final class CoreToolsAreOperatorOnlyTest extends TestCase
             }
             $source = file_get_contents($file->getPathname());
             self::assertIsString($source, 'cannot read ' . $file->getPathname());
-            // Grouped (#[Other, AsTool(...)]) and qualified (#[\Semitexa\Core\Tool\AsTool(...)]) forms too.
-            // A docblock that names the attribute matches as well; reflection then finds none on it.
-            if (preg_match('/#\[[^\]]*\bAsTool\(/', $source) !== 1) {
+            if (!self::declaresAsTool($source)) {
                 continue;
             }
             $class = 'Semitexa\\Core\\' . str_replace('/', '\\', substr($file->getPathname(), strlen($src) + 1, -4));
-            self::assertTrue(class_exists($class) || interface_exists($class) || enum_exists($class), "{$class} does not load");
+            self::assertTrue(class_exists($class), "{$class} does not load");
             foreach ((new \ReflectionClass($class))->getAttributes(AsTool::class) as $attribute) {
                 $found[$class] = $attribute->newInstance()->operatorOnly;
             }
@@ -49,5 +47,46 @@ final class CoreToolsAreOperatorOnlyTest extends TestCase
             'Semitexa\Core\Application\Console\Command\CacheClearCommand' => true,
             'Semitexa\Core\Application\Console\Command\ContractsListCommand' => true,
         ], $found);
+    }
+
+    /**
+     * Whether an attribute group in $source names AsTool: read from the
+     * tokens, so a comment does not count, and a grouped (#[Other(['x']),
+     * AsTool(...)]), aliased-path or qualified form does (CodeRabbit, core#300).
+     * Not every core file can be loaded here (the composer plugin needs
+     * Composer), so only a file that names it is reflected.
+     */
+    private static function declaresAsTool(string $source): bool
+    {
+        $depth = 0;
+        foreach (\PhpToken::tokenize($source) as $token) {
+            if ($token->id === T_ATTRIBUTE) {
+                $depth = 1;
+                continue;
+            }
+            if ($depth === 0) {
+                continue;
+            }
+            if ($token->text === '[') {
+                $depth++;
+            } elseif ($token->text === ']') {
+                $depth--;
+            } elseif ($token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])
+                && preg_match('/(^|\\\\)AsTool$/', $token->text) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    #[Test]
+    public function the_scan_finds_every_form_and_skips_comments(): void
+    {
+        self::assertTrue(self::declaresAsTool("<?php\n#[Other(['x']), AsTool(name: 'probe')]\nfinal class A {}"));
+        self::assertTrue(self::declaresAsTool("<?php\n#[\\Semitexa\\Core\\Tool\\AsTool(name: 'probe')]\nfinal class A {}"));
+        self::assertTrue(self::declaresAsTool("<?php\n#[AsTool]\nfinal class A {}"));
+        self::assertFalse(self::declaresAsTool("<?php\n/** #[AsTool(name: 'x')] */\n#[Other]\nfinal class A {}"));
+        self::assertFalse(self::declaresAsTool("<?php\n#[NotAsTool]\nfinal class A {}"));
     }
 }
