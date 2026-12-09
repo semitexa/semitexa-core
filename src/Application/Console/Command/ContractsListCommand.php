@@ -10,9 +10,8 @@ use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Container\ServiceContractRegistry;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\ModuleRegistry;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -24,7 +23,7 @@ use Symfony\Component\Console\Style\SymfonyStyle;
  * Helps developers and AI agents see contract → implementation binding and debug DI.
  */
 #[AsCommand(name: 'contracts:list', description: 'List service contracts (interfaces) and their active implementation. Use when debugging which class is bound to an interface.')]
-#[AsAiSkill(
+#[AsTool(
     allowed: true,
     // Acts for the whole install, not one tenant: an operator's tool. It was
     // hidden from tenants only because core is not a module (30.10).
@@ -32,8 +31,9 @@ use Symfony\Component\Console\Style\SymfonyStyle;
     summary: 'List registered service contracts and their active implementations.',
     useWhen: 'User asks to inspect DI bindings, debug interface resolution, or see which class implements an interface.',
     avoidWhen: 'User asks to modify contracts or change DI configuration.',
-    riskLevel: AiRiskLevel::Low,
-    confirmation: AiConfirmationMode::Never,
+    readOnly: true,
+    openWorld: false,
+    confirmation: ToolConfirmation::Never,
     supportsDryRun: false,
     argumentPolicy: 'allowlisted',
     exposeArguments: ['json'],

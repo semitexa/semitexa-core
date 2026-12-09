@@ -5,6 +5,14 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- `#[AsTool]` (`Semitexa\Core\Tool`) marks a console command, or a class implementing `ToolInterface::call(array $arguments, ToolCall $call): ToolResult`, as a tool an agent may call. It uses the Model Context Protocol's words. `title`, and the hints `readOnly`, `destructive`, `idempotent` and `openWorld`, are MCP's own tool fields. Their defaults are pessimistic, as MCP's are: a tool that says nothing is taken to change and destroy things. `summary`, `useWhen` and `avoidWhen` make up the description. The input schema comes from the command's options. `surfaces` (`web`, `console`, `telegram`, `mcp`) replaces `channels`. `confirmation`, `supportsDryRun`, `operatorOnly` and `allowed` stay as the host's policy. `ToolRegistry` reads them all, and `ai:tools` (`--surface`, `--json`) lists them. It replaces `#[AsAiSkill]` from semitexa/llm, which stays as a deprecated shim for two releases. A window the shell opens is an app of semitexa/os, not a tool: `ui` is refused as a surface. `ToolInterface::call()` takes a `ToolCall` (surface, dry run, actor, tenant). A command name such as `cache:clear` is `cache.clear` to an MCP client. A surface lists no operator-only tool unless asked.
+
+### Changed
+- `cache:clear` and `contracts:list` are declared with `#[AsTool]`. Core no longer names `semitexa/llm` classes.
+
 ## 2026.12.09.0110 — 2026-12-09
 
 ### Fixed
