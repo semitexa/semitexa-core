@@ -32,11 +32,13 @@ final class CoreToolsAreOperatorOnlyTest extends TestCase
             }
             $source = file_get_contents($file->getPathname());
             self::assertIsString($source, 'cannot read ' . $file->getPathname());
-            if (preg_match('/^\s*#\[AsTool\(/m', $source) !== 1) {
+            // Grouped (#[Other, AsTool(...)]) and qualified (#[\Semitexa\Core\Tool\AsTool(...)]) forms too.
+            // A docblock that names the attribute matches as well; reflection then finds none on it.
+            if (preg_match('/#\[[^\]]*\bAsTool\(/', $source) !== 1) {
                 continue;
             }
             $class = 'Semitexa\\Core\\' . str_replace('/', '\\', substr($file->getPathname(), strlen($src) + 1, -4));
-            self::assertTrue(class_exists($class), "{$class} does not load");
+            self::assertTrue(class_exists($class) || interface_exists($class) || enum_exists($class), "{$class} does not load");
             foreach ((new \ReflectionClass($class))->getAttributes(AsTool::class) as $attribute) {
                 $found[$class] = $attribute->newInstance()->operatorOnly;
             }

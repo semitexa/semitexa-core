@@ -101,7 +101,14 @@ final class ToolRegistry
                 if (!$tool->resolvedAllowed) {
                     continue;
                 }
-                if ($ref->getAttributes(AsCommand::class) === [] && !$ref->implementsInterface(ToolInterface::class)) {
+                if (!$ref->isInstantiable()) {
+                    throw new \ValueError('A tool must be a class that can be built: not abstract, not an interface.');
+                }
+                if ($ref->getAttributes(AsCommand::class) !== []) {
+                    if (!is_subclass_of($ref->getName(), Command::class)) {
+                        throw new \ValueError('A class with #[AsCommand] must extend ' . Command::class . ' to be a tool.');
+                    }
+                } elseif (!$ref->implementsInterface(ToolInterface::class)) {
                     throw new \ValueError('A tool that is not a console command must implement ' . ToolInterface::class . '.');
                 }
                 $definition = $this->define($ref, $tool);
@@ -246,9 +253,8 @@ final class ToolRegistry
         if (!is_array($properties) && !$properties instanceof \stdClass) {
             throw new \ValueError('A tool\'s inputSchema properties must be an object.');
         }
-        if ($properties === [] || $properties instanceof \stdClass && get_object_vars($properties) === []) {
-            $schema['properties'] = new \stdClass();
-        }
+        // An object in JSON whatever its keys: a map keyed '0' is a list to json_encode.
+        $schema['properties'] = is_array($properties) ? (object) $properties : $properties;
         if (!isset($schema['required']) && $tool->requiredArguments !== []) {
             $schema['required'] = $tool->requiredArguments;
         }

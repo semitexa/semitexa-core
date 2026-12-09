@@ -132,3 +132,24 @@ final class ToolFixtureAllWithoutSchema implements ToolInterface
         return ToolResult::text('');
     }
 }
+
+#[AsTool(name: 'fixture-abstract')]
+abstract class ToolFixtureAbstract implements ToolInterface
+{
+}
+
+/** #[AsCommand] on a class that is no Command. */
+#[AsCommand(name: 'fixture:broken')]
+#[AsTool]
+final class ToolFixtureBrokenCommand
+{
+}
+
+#[AsTool(name: 'fixture-numbered', inputSchema: ['properties' => ['0' => ['type' => 'string']]])]
+final class ToolFixtureNumbered implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}

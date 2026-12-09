@@ -31,6 +31,9 @@ final class ToolRegistryTest extends TestCase
             ToolFixtureWiredCommand::class,
             ToolFixtureZClash::class,
             ToolFixtureAllWithoutSchema::class,
+            ToolFixtureAbstract::class,
+            ToolFixtureBrokenCommand::class,
+            ToolFixtureNumbered::class,
         ]);
     }
 
@@ -57,9 +60,9 @@ final class ToolRegistryTest extends TestCase
     public function only_the_tools_that_can_be_read_and_are_allowed_are_listed_by_name(): void
     {
         self::assertSame(
-            ['fixture-note', 'fixture-silent', 'fixture:admin', 'fixture:report', 'fixture:wired'],
+            ['fixture-note', 'fixture-numbered', 'fixture-silent', 'fixture:admin', 'fixture:report', 'fixture:wired'],
             array_map(static fn (ToolDefinition $t): string => $t->name, $this->tools()),
-            'off, uncallable, a ui surface, nameless, a name taken (fixture.report), All without a schema: left out',
+            'off, uncallable, a ui surface, nameless, a name taken (fixture.report), All without a schema, abstract, #[AsCommand] on no Command: left out',
         );
     }
 
@@ -139,6 +142,12 @@ final class ToolRegistryTest extends TestCase
             '{"type":"object","properties":{"text":{"type":"string"},"pinned":{"type":"boolean"}},"required":["text"]}',
             json_encode($this->tool('fixture-note')->inputSchema),
         );
+    }
+
+    #[Test]
+    public function declared_properties_keyed_by_a_number_stay_an_object(): void
+    {
+        self::assertSame('{"type":"object","properties":{"0":{"type":"string"}}}', json_encode($this->tool('fixture-numbered')->inputSchema));
     }
 
     #[Test]
