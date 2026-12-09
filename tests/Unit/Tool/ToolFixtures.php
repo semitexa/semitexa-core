@@ -153,3 +153,12 @@ final class ToolFixtureNumbered implements ToolInterface
         return ToolResult::text('');
     }
 }
+
+#[AsTool(name: 'fixture-zero', exposeArguments: ['0'])]
+final class ToolFixtureZero implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}

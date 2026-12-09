@@ -50,28 +50,17 @@ final class CoreToolsAreOperatorOnlyTest extends TestCase
     }
 
     /**
-     * Whether an attribute group in $source names AsTool: read from the
-     * tokens, so a comment does not count, and a grouped (#[Other(['x']),
-     * AsTool(...)]), aliased-path or qualified form does (CodeRabbit, core#300).
+     * Whether $source names AsTool outside a comment: in an attribute, or in
+     * the import an alias comes from (use ...\\AsTool as Tool), so a grouped,
+     * aliased or qualified declaration is reflected (CodeRabbit, core#300).
      * Not every core file can be loaded here (the composer plugin needs
-     * Composer), so only a file that names it is reflected.
+     * Composer), so only a file that names it is reflected, and reflection
+     * decides.
      */
     private static function declaresAsTool(string $source): bool
     {
-        $depth = 0;
         foreach (\PhpToken::tokenize($source) as $token) {
-            if ($token->id === T_ATTRIBUTE) {
-                $depth = 1;
-                continue;
-            }
-            if ($depth === 0) {
-                continue;
-            }
-            if ($token->text === '[') {
-                $depth++;
-            } elseif ($token->text === ']') {
-                $depth--;
-            } elseif ($token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])
+            if ($token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED])
                 && preg_match('/(^|\\\\)AsTool$/', $token->text) === 1) {
                 return true;
             }
@@ -86,6 +75,8 @@ final class CoreToolsAreOperatorOnlyTest extends TestCase
         self::assertTrue(self::declaresAsTool("<?php\n#[Other(['x']), AsTool(name: 'probe')]\nfinal class A {}"));
         self::assertTrue(self::declaresAsTool("<?php\n#[\\Semitexa\\Core\\Tool\\AsTool(name: 'probe')]\nfinal class A {}"));
         self::assertTrue(self::declaresAsTool("<?php\n#[AsTool]\nfinal class A {}"));
+        self::assertTrue(self::declaresAsTool("<?php\nuse Semitexa\\Core\\Tool\\AsTool as Tool;\n#[Tool(name: 'probe')]\nfinal class A {}"));
+        self::assertTrue(self::declaresAsTool("<?php\nuse Semitexa\\Core\\Tool\\{AsTool as Tool, ToolCall};\n#[Tool(name: 'probe')]\nfinal class A {}"));
         self::assertFalse(self::declaresAsTool("<?php\n/** #[AsTool(name: 'x')] */\n#[Other]\nfinal class A {}"));
         self::assertFalse(self::declaresAsTool("<?php\n#[NotAsTool]\nfinal class A {}"));
     }

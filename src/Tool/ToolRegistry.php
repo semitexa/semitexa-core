@@ -269,8 +269,8 @@ final class ToolRegistry
      */
     private static function schema(array $properties, array $required): array
     {
-        // An empty object, not an empty list, once it is JSON.
-        $schema = ['type' => 'object', 'properties' => $properties === [] ? new \stdClass() : $properties];
+        // An object once it is JSON, empty or keyed by a number ('0' is a list to json_encode).
+        $schema = ['type' => 'object', 'properties' => (object) $properties];
         if ($required !== []) {
             $schema['required'] = $required;
         }

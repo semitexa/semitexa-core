@@ -34,6 +34,7 @@ final class ToolRegistryTest extends TestCase
             ToolFixtureAbstract::class,
             ToolFixtureBrokenCommand::class,
             ToolFixtureNumbered::class,
+            ToolFixtureZero::class,
         ]);
     }
 
@@ -60,7 +61,7 @@ final class ToolRegistryTest extends TestCase
     public function only_the_tools_that_can_be_read_and_are_allowed_are_listed_by_name(): void
     {
         self::assertSame(
-            ['fixture-note', 'fixture-numbered', 'fixture-silent', 'fixture:admin', 'fixture:report', 'fixture:wired'],
+            ['fixture-note', 'fixture-numbered', 'fixture-silent', 'fixture-zero', 'fixture:admin', 'fixture:report', 'fixture:wired'],
             array_map(static fn (ToolDefinition $t): string => $t->name, $this->tools()),
             'off, uncallable, a ui surface, nameless, a name taken (fixture.report), All without a schema, abstract, #[AsCommand] on no Command: left out',
         );
@@ -73,17 +74,16 @@ final class ToolRegistryTest extends TestCase
 
         self::assertSame('fixture:report', $tool->command);
         self::assertSame('Print the fixture report.', $tool->summary, 'the command description when there is no summary');
-        self::assertEquals([
-            'type' => 'object',
-            'properties' => [
-                'json' => ['type' => 'boolean', 'description' => 'As JSON'],
-                'limit' => ['type' => 'string', 'description' => 'How many rows'],
-                'tag' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Only these tags'],
-                'unknown' => ['type' => 'string', 'description' => 'Something without an option.'],
-            ],
+        self::assertSame(
+            '{"type":"object","properties":{'
+            . '"json":{"type":"boolean","description":"As JSON"},'
+            . '"limit":{"type":"string","description":"How many rows"},'
+            . '"tag":{"type":"array","items":{"type":"string"},"description":"Only these tags"},'
+            . '"unknown":{"type":"string","description":"Something without an option."}},'
             // 'not-exposed' is no property, so it cannot be required.
-            'required' => ['limit'],
-        ], $tool->inputSchema);
+            . '"required":["limit"]}',
+            json_encode($tool->inputSchema),
+        );
     }
 
     #[Test]
@@ -145,6 +145,12 @@ final class ToolRegistryTest extends TestCase
     }
 
     #[Test]
+    public function generated_properties_keyed_by_a_number_stay_an_object(): void
+    {
+        self::assertSame('{"type":"object","properties":{"0":{"type":"boolean"}}}', json_encode($this->tool('fixture-zero')->inputSchema));
+    }
+
+    #[Test]
     public function declared_properties_keyed_by_a_number_stay_an_object(): void
     {
         self::assertSame('{"type":"object","properties":{"0":{"type":"string"}}}', json_encode($this->tool('fixture-numbered')->inputSchema));
@@ -153,13 +159,10 @@ final class ToolRegistryTest extends TestCase
     #[Test]
     public function a_command_that_cannot_be_built_lists_its_arguments_as_strings(): void
     {
-        self::assertSame([
-            'type' => 'object',
-            'properties' => [
-                'limit' => ['type' => 'string', 'description' => 'How many'],
-                'force' => ['type' => 'string'],
-            ],
-        ], $this->tool('fixture:wired')->inputSchema);
+        self::assertSame(
+            '{"type":"object","properties":{"limit":{"type":"string","description":"How many"},"force":{"type":"string"}}}',
+            json_encode($this->tool('fixture:wired')->inputSchema),
+        );
     }
 
     #[Test]
