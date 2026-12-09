@@ -6,9 +6,8 @@ namespace Semitexa\Core\Application\Console\Command;
 
 use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Core\Attribute\AsCommand;
-use Semitexa\Llm\Attribute\AsAiSkill;
-use Semitexa\Llm\Domain\Enum\AiConfirmationMode;
-use Semitexa\Llm\Domain\Enum\AiRiskLevel;
+use Semitexa\Core\Tool\AsTool;
+use Semitexa\Core\Tool\ToolConfirmation;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
@@ -31,7 +30,7 @@ use Symfony\Component\Process\Process;
  * When cache was created by Swoole (e.g. in Docker as root), run with --via-docker so the command runs inside the container and can delete the files.
  */
 #[AsCommand(name: 'cache:clear', description: 'Clear application cache (e.g. var/cache/twig) and cycle running workers so they drop their in-memory templates.')]
-#[AsAiSkill(
+#[AsTool(
     allowed: true,
     // Acts for the whole install, not one tenant: an operator's tool. It was
     // hidden from tenants only because core is not a module (30.10).
@@ -39,8 +38,12 @@ use Symfony\Component\Process\Process;
     summary: 'Clear application cache after template changes and cycle running workers.',
     useWhen: 'User asks to clear cache, refresh templates, or fix stale runtime state. Also the right answer when a page shows a mix of old and new output between reloads — that is per-worker compiled templates, and this drops them.',
     avoidWhen: 'User asks to restart services, rebuild containers, or reset Docker.',
-    riskLevel: AiRiskLevel::Medium,
-    confirmation: AiConfirmationMode::Always,
+    // It drops what is there (destructive), and a second clear drops nothing
+    // more (idempotent). It stays inside the application.
+    destructive: true,
+    idempotent: true,
+    openWorld: false,
+    confirmation: ToolConfirmation::Always,
     supportsDryRun: false,
     argumentPolicy: 'allowlisted',
     exposeArguments: ['twig'],
