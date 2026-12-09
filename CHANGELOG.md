@@ -8,6 +8,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Fixed
+- `RedisConnectionPool` serves a call made outside a coroutine from its one shared CLI client, even after a coroutine has booted its channel pool. It popped the channel there, and Swoole ended the process with "API must be called in the coroutine", an error nothing can catch. A combined test run (core, ssr, locale, os, testing, src/modules) died that way with exit 255 and no message: an os test's ORM write published an SSE invalidation through a pool that an earlier coroutine test had booted. A server request always runs in a coroutine and is unchanged.
 - A JSON request body that is not a JSON object is a 400 before any setter runs, with
   `MalformedRequestBodyException` naming the reason (a syntax error, nesting deeper
   than 64 levels, a control character, or a string, number or list at the top). Before,
