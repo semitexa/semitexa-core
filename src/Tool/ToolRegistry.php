@@ -11,8 +11,12 @@ use Semitexa\Core\Log\StaticLoggerBridge;
 use Symfony\Component\Console\Command\Command;
 
 /**
- * Every #[AsTool] in the application, read once per call. A tool that cannot
- * be read is left out with a warning that names its class, never silently.
+ * Every #[AsTool] in the application, read once per registry. A tool that
+ * cannot be read is left out with a warning that names its class. A class
+ * whose file does not load never reaches this registry: discovery lists it
+ * in ClassDiscovery::unloadableClasses() instead.
+ *
+ * An #[AsApp] is not a tool and is never collected here.
  */
 final class ToolRegistry
 {
@@ -63,7 +67,12 @@ final class ToolRegistry
         ));
     }
 
-    /** A tool by its name or by the name an MCP client sees (cache:clear or cache.clear). */
+    /**
+     * A tool by its name or by the name an MCP client sees (cache:clear or
+     * cache.clear), whatever its surfaces, operator-only tools included. A
+     * caller serving one surface checks isOn() and operatorOnly itself, or
+     * looks the name up in forSurface().
+     */
     public function find(string $name): ?ToolDefinition
     {
         foreach ($this->all() as $tool) {
@@ -100,6 +109,9 @@ final class ToolRegistry
                 $tool = $attributes[0]->newInstance();
                 if (!$tool->resolvedAllowed) {
                     continue;
+                }
+                if ($ref->getAttributes(AsApp::class) !== []) {
+                    throw new \ValueError('A class is a tool or an app, not both: it carries #[AsTool] and #[AsApp].');
                 }
                 if (!$ref->isInstantiable()) {
                     throw new \ValueError('A tool must be a class that can be built: not abstract, not an interface.');
@@ -255,8 +267,13 @@ final class ToolRegistry
         }
         // An object in JSON whatever its keys: a map keyed '0' is a list to json_encode.
         $schema['properties'] = is_array($properties) ? (object) $properties : $properties;
-        if (!isset($schema['required']) && $tool->requiredArguments !== []) {
-            $schema['required'] = $tool->requiredArguments;
+        // requiredArguments adds to what the schema requires; an empty list
+        // there takes nothing away from it.
+        $required = is_array($schema['required'] ?? null) ? $schema['required'] : [];
+        $required = array_values(array_unique([...$required, ...$tool->requiredArguments]));
+        unset($schema['required']);
+        if ($required !== []) {
+            $schema['required'] = $required;
         }
 
         return $schema;
