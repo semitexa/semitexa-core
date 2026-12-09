@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.09.0110 — 2026-12-09
 
 ### Fixed
 - `RedisConnectionPool` serves a call made outside a coroutine from its one shared CLI client, even after a coroutine has booted its channel pool. It popped the channel there, and Swoole ended the process with "API must be called in the coroutine", an error nothing can catch. A combined test run (core, ssr, locale, os, testing, src/modules) died that way with exit 255 and no message: an os test's ORM write published an SSE invalidation through a pool that an earlier coroutine test had booted. A server request always runs in a coroutine and is unchanged.
