@@ -78,6 +78,10 @@ final class PasswordZeroStillAuthenticatesTest extends TestCase
     #[Test]
     public function no_password_sends_no_auth(): void
     {
-        self::assertSame([], $this->authenticatingHellos($this->connectCommands([])));
+        $commands = $this->connectCommands([]);
+
+        // Predis's own HELLO is still queued: an empty list would pass the check below.
+        self::assertSame(['HELLO', [2, 'SETNAME', 'predis']], $commands[0] ?? null);
+        self::assertSame([], $this->authenticatingHellos($commands));
     }
 }
