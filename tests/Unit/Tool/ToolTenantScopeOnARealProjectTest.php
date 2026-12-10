@@ -41,6 +41,9 @@ final class ToolTenantScopeOnARealProjectTest extends TestCase
         $this->package('acme-admin-reports', 'acme/admin-reports', 'Acme\\Admin\\Reports\\');
         // A project package that also autoloads a second prefix inside the framework's namespace.
         $this->package('acme-notes-tools', 'acme/notes-tools', 'Acme\\NotesTools\\', ['Semitexa\\Notes\\Custom\\' => 'custom/']);
+        // Registered after semitexa-blog, and claiming its very prefix.
+        $this->package('semitexa-blog', 'semitexa/blog', 'Semitexa\\Blog\\');
+        $this->package('zeta-blog', 'acme/zeta-blog', 'Acme\\Zeta\\', ['Semitexa\\Blog\\' => 'extra/']);
 
         $this->projectRootState = StaticState::snapshot(ProjectRoot::class);
         chdir($this->root);
@@ -118,5 +121,21 @@ final class ToolTenantScopeOnARealProjectTest extends TestCase
     {
         self::assertSame('acme-notes-tools', (new ModuleRegistry())->getModuleNameForClass('Semitexa\\Notes\\Custom\\Export'));
         self::assertFalse((new ToolTenantScope())->isVisible(self::tool('Semitexa\\Notes\\Custom\\Export'), 'b'));
+    }
+
+    #[Test]
+    public function a_prefix_two_modules_share_is_shared_only_if_both_are_the_frameworks(): void
+    {
+        $owners = array_map(static fn (array $m): string => $m['name'], (new ModuleRegistry())->getModulesForClass('Semitexa\\Blog\\DropTenant'));
+        sort($owners);
+
+        self::assertSame(['semitexa-blog', 'zeta-blog'], $owners);
+        self::assertFalse((new ToolTenantScope())->isVisible(self::tool('Semitexa\\Blog\\DropTenant'), 'a'));
+    }
+
+    #[Test]
+    public function a_prefix_matches_on_a_namespace_boundary_only(): void
+    {
+        self::assertNull((new ModuleRegistry())->getModuleNameForClass('Acme\\AdminX\\Tool\\Drop'));
     }
 }

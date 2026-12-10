@@ -129,12 +129,26 @@ class ModuleRegistry
      */
     public function getModuleForClass(string $className): ?array
     {
+        return $this->getModulesForClass($className)[0] ?? null;
+    }
+
+    /**
+     * Every module that claims a class with its longest matching prefix: one
+     * module, or more when two declare the same prefix. The first is the one
+     * {@see getModuleForClass()} names (the earliest registered); a question
+     * whose wrong answer widens access, such as "is this the framework's",
+     * has to hold for all of them.
+     *
+     * @return list<ModuleEntry>
+     */
+    public function getModulesForClass(string $className): array
+    {
         $this->initialize();
         $className = ltrim($className, '\\');
         // The longest matching namespace wins: a module nested in another
         // module's namespace owns its own classes, and a tenant mapping on it
         // must not be read off its parent.
-        $owner = null;
+        $owners = [];
         $ownerLength = -1;
         foreach ($this->modules as $module) {
             // Every PSR-4 prefix it declares, not only the first (its `namespace`).
@@ -147,14 +161,22 @@ class ModuleRegistry
             if ($module['type'] === 'local') {
                 $prefixes[] = 'App\\Modules\\' . Str::toStudly($module['name']);
             }
+            $longest = -1;
             foreach ($prefixes as $ns) {
-                if ($ns !== '' && strlen($ns) > $ownerLength && str_starts_with($className, $ns . '\\')) {
-                    $owner = $module;
-                    $ownerLength = strlen($ns);
+                if ($ns !== '' && str_starts_with($className, $ns . '\\')) {
+                    $longest = max($longest, strlen($ns));
                 }
             }
+            if ($longest < 0 || $longest < $ownerLength) {
+                continue;
+            }
+            if ($longest > $ownerLength) {
+                $owners = [];
+                $ownerLength = $longest;
+            }
+            $owners[] = $module;
         }
-        return $owner;
+        return $owners;
     }
 
     public function isClassActive(string $className): bool

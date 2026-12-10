@@ -52,19 +52,24 @@ final class ToolTenantScope
         /** @var array<string, bool> $framework by module path */
         $framework = [];
         $this->moduleOf = $moduleOf ?? static function (string $class) use (&$registry, &$framework): ?array {
-            $module = ($registry ??= new ModuleRegistry())->getModuleForClass($class);
-            if ($module === null) {
+            $owners = ($registry ??= new ModuleRegistry())->getModulesForClass($class);
+            if ($owners === []) {
                 return null;
             }
 
-            // Packaged is the OWNER's record (a local module can carry a
-            // package's alias), and only a semitexa/* package counts.
-            $path = $module['path'];
-            if (!isset($framework[$path])) {
-                $framework[$path] = in_array($module['type'], self::PACKAGED, true)
-                    && str_starts_with(self::composerName($path), 'semitexa/');
+            // Packaged is the OWNERS' records (a local module can carry a
+            // package's alias), and only a semitexa/* package counts. When two
+            // modules declare the same prefix, every one of them must be.
+            $packaged = true;
+            foreach ($owners as $owner) {
+                $path = $owner['path'];
+                if (!isset($framework[$path])) {
+                    $framework[$path] = in_array($owner['type'], self::PACKAGED, true)
+                        && str_starts_with(self::composerName($path), 'semitexa/');
+                }
+                $packaged = $packaged && $framework[$path] === true;
             }
-            $packaged = $framework[$path] === true;
+            $module = $owners[0];
 
             return ['name' => (string) $module['name'], 'packaged' => $packaged];
         };
