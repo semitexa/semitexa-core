@@ -103,12 +103,18 @@ final class ToolTenantScope
 
     public function isVisible(ToolDefinition $tool, string $tenantId): bool
     {
-        if ($tool->operatorOnly) {
-            return false;
-        }
+        return !$tool->operatorOnly && $this->moduleAllows($tool->class, $tenantId);
+    }
 
-        $module = ($this->moduleOf)($tool->class);
-        // A tool outside every module is project code with no module to scope it by.
+    /**
+     * The module half of the rule, for a class that is not a ToolDefinition
+     * (semitexa/llm's skills): whether the module owning $class lets tenant
+     * $tenantId see it. `operatorOnly` is the caller's to check first.
+     */
+    public function moduleAllows(string $class, string $tenantId): bool
+    {
+        $module = ($this->moduleOf)($class);
+        // A class outside every module is project code with no module to scope it by.
         if ($module === null || $module['name'] === '' || $module['name'] === 'project') {
             return false;
         }
