@@ -43,10 +43,14 @@ class LintTemplatesCommand extends BaseCommand
         . 'Without it the form works for a new guest, who has no session yet and is not checked, and is refused with 403 for every visitor who has one. '
         . 'A form sent by script with the X-CSRF-Token header needs the field too: without the script it is posted as it stands. '
         . 'A button or input with formmethod="post" makes its form a POST form, and a submit button with its own formaction posts there with the form\'s method. '
-        . 'Not checked: a GET form, a form without a method, a form that posts to an absolute URL written in the template (http://, https:// or //), '
+        . 'Not checked: a GET form, a form without a method, a form that posts to an absolute URL written in the template (http://, https:// or //) '
+        . 'or to a Twig action marked data-csrf-external on the element that sets it (a payment page, another site: the token must not go there), '
         . 'and markup inside a comment or {% verbatim %}. '
         . 'A literal absolute URL is taken for another site, whose form must not carry the token: one template is rendered for every host that serves the app, so the lint has no origin to compare with. '
-        . 'A form that posts to this app uses a path, or a Twig expression, which is checked.';
+        . 'A form that posts to this app uses a path, or a Twig expression, which is checked unless marked data-csrf-external.';
+
+    /** The attribute that says a form's (or a submit control's) Twig action holds another site's URL. */
+    public const EXTERNAL = 'data-csrf-external';
 
     /** Added to the error when the form posts here without a token and to an absolute URL too. */
     public const CSRF_SPLIT = 'This form also posts to an absolute URL, which is taken for another site: split it in two, a token placed in it would be sent to the other site as well. ';
@@ -440,7 +444,8 @@ class LintTemplatesCommand extends BaseCommand
             }
             $method = $form['method'] ?? null;
             $action = $form['action'] ?? null;
-            $submits = [[$method, $action]];
+            // A Twig action the author marked data-csrf-external posts to another site.
+            $submits = [[$method, $action, isset($form[self::EXTERNAL])]];
             $presentsToken = false;
             foreach ($controls as $control) {
                 $own = self::attributes($control[2]);
@@ -456,18 +461,24 @@ class LintTemplatesCommand extends BaseCommand
                     ? !in_array($type, ['button', 'reset'], true)
                     : in_array($type, ['submit', 'image'], true) || str_contains($type, '{{') || str_contains($type, '{%');
                 if ($isSubmit && (isset($own['formmethod']) || isset($own['formaction']))) {
-                    $submits[] = [$own['formmethod'] ?? $method, $own['formaction'] ?? $action];
+                    $submits[] = isset($own['formaction'])
+                        ? [$own['formmethod'] ?? $method, $own['formaction'], isset($own[self::EXTERNAL])]
+                        : [$own['formmethod'], $action, isset($form[self::EXTERNAL])];
                 }
             }
 
             $postsHere = [];
             $postsElsewhere = false;
-            foreach ($submits as [$submitMethod, $submitAction]) {
+            foreach ($submits as [$submitMethod, $submitAction, $markedExternal]) {
                 if (!self::canBePost($submitMethod, $isExpression)) {
                     continue;
                 }
-                // A literal absolute URL is taken for another site, which must not get this site's token.
-                if (preg_match('~\A(?:https?:)?//~i', trim($submitAction ?? '')) === 1) {
+                $submitAction = trim($submitAction ?? '');
+                // A literal absolute URL is taken for another site, which must not get this site's token;
+                // so is a Twig action the author marked data-csrf-external. A path is always this app.
+                if (preg_match('~\A(?:https?:)?//~i', $submitAction) === 1
+                    || ($markedExternal && (str_contains($submitAction, '{{') || str_contains($submitAction, '{%')))
+                ) {
                     $postsElsewhere = true;
                 } else {
                     $postsHere[] = $isExpression;

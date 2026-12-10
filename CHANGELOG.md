@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Changed
+- `lint:templates` no longer asks for a CSRF field in a POST form whose Twig action holds another site's URL when the form, or the submit button whose `formaction` it is, says `data-csrf-external`. A token there would go to that site. A path action is still checked.
+
 ## 2026.12.10.1734 — 2026-12-10
 
 ### Added
