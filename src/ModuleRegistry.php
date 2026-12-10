@@ -116,22 +116,67 @@ class ModuleRegistry
 
     public function getModuleNameForClass(string $className): ?string
     {
+        return $this->getModuleForClass($className)['name'] ?? null;
+    }
+
+    /**
+     * The module a class belongs to, with its type. A module's name can also be
+     * another module's alias (a local `tenancy` beside the packaged
+     * semitexa/tenancy), so a question about the owner, such as whether it
+     * ships with a package, is asked of this record, never of the name.
+     *
+     * @return ModuleEntry|null
+     */
+    public function getModuleForClass(string $className): ?array
+    {
+        return $this->getModulesForClass($className)[0] ?? null;
+    }
+
+    /**
+     * Every module that claims a class with its longest matching prefix: one
+     * module, or more when two declare the same prefix. The first is the one
+     * {@see getModuleForClass()} names (the earliest registered); a question
+     * whose wrong answer widens access, such as "is this the framework's",
+     * has to hold for all of them.
+     *
+     * @return list<ModuleEntry>
+     */
+    public function getModulesForClass(string $className): array
+    {
         $this->initialize();
         $className = ltrim($className, '\\');
+        // The longest matching namespace wins: a module nested in another
+        // module's namespace owns its own classes, and a tenant mapping on it
+        // must not be read off its parent.
+        $owners = [];
+        $ownerLength = -1;
         foreach ($this->modules as $module) {
-            $ns = $module['namespace'];
-            if ($ns !== '' && str_starts_with($className, $ns . '\\')) {
-                return $module['name'];
-            }
+            // Every PSR-4 prefix it declares, not only the first (its `namespace`).
+            $prefixes = [$module['namespace'], ...array_map(
+                static fn (string $prefix): string => rtrim($prefix, '\\'),
+                array_keys($module['autoloadPsr4']),
+            )];
             // A local module is also autoloaded as App\Modules\<Studly>
             // (LocalModuleAutoloadRegistrar), so its classes belong to it too.
-            if ($module['type'] === 'local'
-                && str_starts_with($className, 'App\\Modules\\' . Str::toStudly($module['name']) . '\\')
-            ) {
-                return $module['name'];
+            if ($module['type'] === 'local') {
+                $prefixes[] = 'App\\Modules\\' . Str::toStudly($module['name']);
             }
+            $longest = -1;
+            foreach ($prefixes as $ns) {
+                if ($ns !== '' && str_starts_with($className, $ns . '\\')) {
+                    $longest = max($longest, strlen($ns));
+                }
+            }
+            if ($longest < 0 || $longest < $ownerLength) {
+                continue;
+            }
+            if ($longest > $ownerLength) {
+                $owners = [];
+                $ownerLength = $longest;
+            }
+            $owners[] = $module;
         }
-        return null;
+        return $owners;
     }
 
     public function isClassActive(string $className): bool
