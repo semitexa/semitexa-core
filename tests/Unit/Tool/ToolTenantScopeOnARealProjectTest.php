@@ -124,12 +124,14 @@ final class ToolTenantScopeOnARealProjectTest extends TestCase
     }
 
     #[Test]
-    public function a_prefix_two_modules_share_is_shared_only_if_both_are_the_frameworks(): void
+    public function a_prefix_two_modules_share_is_shared_only_when_both_are_the_frameworks(): void
     {
         $owners = array_map(static fn (array $m): string => $m['name'], (new ModuleRegistry())->getModulesForClass('Semitexa\\Blog\\DropTenant'));
         sort($owners);
 
         self::assertSame(['semitexa-blog', 'zeta-blog'], $owners);
+        // getModuleForClass() names the earliest registered of them.
+        self::assertSame('semitexa-blog', (new ModuleRegistry())->getModuleNameForClass('Semitexa\\Blog\\DropTenant'));
         self::assertFalse((new ToolTenantScope())->isVisible(self::tool('Semitexa\\Blog\\DropTenant'), 'a'));
     }
 

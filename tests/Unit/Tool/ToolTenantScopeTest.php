@@ -129,4 +129,16 @@ final class ToolTenantScopeTest extends TestCase
         self::assertTrue($this->scope()->isVisible(self::tool('Tool\\Numbered'), '1'));
         self::assertFalse($this->scope()->isVisible(self::tool('Tool\\Numbered'), '01'));
     }
+
+    #[Test]
+    public function the_module_rule_alone_answers_for_a_class_that_is_no_tool_definition(): void
+    {
+        $scope = $this->scope();
+
+        self::assertTrue($scope->moduleAllows('Tool\\Shop', 'a'));
+        self::assertFalse($scope->moduleAllows('Tool\\Shop', 'b'));
+        self::assertTrue($scope->moduleAllows('Tool\\Notes', 'b'));
+        self::assertFalse($scope->moduleAllows('Tool\\Clients', 'a'));
+        self::assertFalse($scope->moduleAllows('Tool\\Loose', 'a'));
+    }
 }
