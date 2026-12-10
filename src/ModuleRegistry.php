@@ -137,7 +137,11 @@ class ModuleRegistry
         $owner = null;
         $ownerLength = -1;
         foreach ($this->modules as $module) {
-            $prefixes = [$module['namespace']];
+            // Every PSR-4 prefix it declares, not only the first (its `namespace`).
+            $prefixes = [$module['namespace'], ...array_map(
+                static fn (string $prefix): string => rtrim($prefix, '\\'),
+                array_keys($module['autoloadPsr4']),
+            )];
             // A local module is also autoloaded as App\Modules\<Studly>
             // (LocalModuleAutoloadRegistrar), so its classes belong to it too.
             if ($module['type'] === 'local') {

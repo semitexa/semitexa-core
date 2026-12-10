@@ -39,6 +39,8 @@ final class ToolTenantScopeOnARealProjectTest extends TestCase
         $this->package('acme-admin', 'acme/admin', 'Acme\\Admin\\');
         // A module nested in another module's namespace owns its own classes.
         $this->package('acme-admin-reports', 'acme/admin-reports', 'Acme\\Admin\\Reports\\');
+        // A project package that also autoloads a second prefix inside the framework's namespace.
+        $this->package('acme-notes-tools', 'acme/notes-tools', 'Acme\\NotesTools\\', ['Semitexa\\Notes\\Custom\\' => 'custom/']);
 
         $this->projectRootState = StaticState::snapshot(ProjectRoot::class);
         chdir($this->root);
@@ -54,13 +56,18 @@ final class ToolTenantScopeOnARealProjectTest extends TestCase
         exec('rm -rf ' . escapeshellarg($this->root));
     }
 
-    private function package(string $dir, string $name, string $namespace): void
+    /** @param array<string, string> $morePsr4 */
+    private function package(string $dir, string $name, string $namespace, array $morePsr4 = []): void
     {
         mkdir($this->root . '/packages/' . $dir . '/src', 0777, true);
+        foreach ($morePsr4 as $directory) {
+            // ModuleRegistry keeps a prefix only when its directory exists.
+            mkdir($this->root . '/packages/' . $dir . '/' . $directory, 0777, true);
+        }
         file_put_contents($this->root . '/packages/' . $dir . '/composer.json', (string) json_encode([
             'name' => $name,
             'type' => 'semitexa-module',
-            'autoload' => ['psr-4' => [$namespace => 'src/']],
+            'autoload' => ['psr-4' => [$namespace => 'src/'] + $morePsr4],
         ]));
     }
 
@@ -104,5 +111,12 @@ final class ToolTenantScopeOnARealProjectTest extends TestCase
 
         self::assertSame('acme-admin-reports', $registry->getModuleNameForClass('Acme\\Admin\\Reports\\Tool\\Export'));
         self::assertSame('acme-admin', $registry->getModuleNameForClass('Acme\\Admin\\Tool\\DropTenant'));
+    }
+
+    #[Test]
+    public function a_second_psr4_prefix_belongs_to_the_module_that_declares_it(): void
+    {
+        self::assertSame('acme-notes-tools', (new ModuleRegistry())->getModuleNameForClass('Semitexa\\Notes\\Custom\\Export'));
+        self::assertFalse((new ToolTenantScope())->isVisible(self::tool('Semitexa\\Notes\\Custom\\Export'), 'b'));
     }
 }
