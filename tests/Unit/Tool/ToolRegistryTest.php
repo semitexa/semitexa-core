@@ -35,6 +35,8 @@ final class ToolRegistryTest extends TestCase
             ToolFixtureBrokenCommand::class,
             ToolFixtureNumbered::class,
             ToolFixtureZero::class,
+            ToolFixtureBoth::class,
+            ToolFixtureRequired::class,
         ]);
     }
 
@@ -61,9 +63,9 @@ final class ToolRegistryTest extends TestCase
     public function only_the_tools_that_can_be_read_and_are_allowed_are_listed_by_name(): void
     {
         self::assertSame(
-            ['fixture-note', 'fixture-numbered', 'fixture-silent', 'fixture-zero', 'fixture:admin', 'fixture:report', 'fixture:wired'],
+            ['fixture-note', 'fixture-numbered', 'fixture-required', 'fixture-silent', 'fixture-zero', 'fixture:admin', 'fixture:report', 'fixture:wired'],
             array_map(static fn (ToolDefinition $t): string => $t->name, $this->tools()),
-            'off, uncallable, a ui surface, nameless, a name taken (fixture.report), All without a schema, abstract, #[AsCommand] on no Command: left out',
+            'off, uncallable, a ui surface, nameless, a name taken (fixture.report), All without a schema, abstract, #[AsCommand] on no Command, tool and app at once: left out',
         );
     }
 
@@ -154,6 +156,35 @@ final class ToolRegistryTest extends TestCase
     public function declared_properties_keyed_by_a_number_stay_an_object(): void
     {
         self::assertSame('{"type":"object","properties":{"0":{"type":"string"}}}', json_encode($this->tool('fixture-numbered')->inputSchema));
+    }
+
+    #[Test]
+    public function an_empty_declared_required_list_does_not_drop_required_arguments(): void
+    {
+        self::assertSame(['text'], $this->tool('fixture-required')->inputSchema['required'] ?? null);
+    }
+
+    #[Test]
+    public function find_takes_a_name_or_its_mcp_form_and_discovery_runs_once(): void
+    {
+        $discovery = (new \ReflectionClass(ToolFixtureDiscovery::class))->newInstanceWithoutConstructor();
+        $discovery->classes = [ToolFixtureReportCommand::class, ToolFixtureAdminCommand::class, ToolFixtureNote::class];
+        $registry = new ToolRegistry($discovery);
+
+        self::assertSame('fixture:report', $registry->find('fixture:report')?->name);
+        self::assertSame('fixture:report', $registry->find('fixture.report')?->name);
+        self::assertSame('fixture:admin', $registry->find('fixture.admin')?->name, 'operator-only tools are found too');
+        self::assertNull($registry->find('fixture-missing'));
+        self::assertSame(['fixture-note', 'fixture:report'], self::names($registry->forSurface('mcp')));
+        self::assertSame(1, $discovery->scans, 'all() is read once per registry');
+    }
+
+    #[Test]
+    public function an_app_needs_a_name_a_title_and_an_entry(): void
+    {
+        $this->expectException(\ValueError::class);
+
+        new \Semitexa\Core\Tool\AsApp(name: 'Notes', title: 'Notes', entry: ' ');
     }
 
     #[Test]

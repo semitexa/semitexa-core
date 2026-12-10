@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Tests\Unit\Tool;
 
 use Semitexa\Core\Attribute\AsCommand;
+use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\AsTool;
 use Semitexa\Core\Tool\ToolConfirmation;
 use Semitexa\Core\Tool\ToolCall;
@@ -160,5 +161,39 @@ final class ToolFixtureZero implements ToolInterface
     public function call(array $arguments, ToolCall $call): ToolResult
     {
         return ToolResult::text('');
+    }
+}
+
+#[AsTool(name: 'fixture-both')]
+#[AsApp(name: 'FixtureBoth', title: 'Both', entry: '/both')]
+final class ToolFixtureBoth implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}
+
+#[AsTool(name: 'fixture-required', requiredArguments: ['text'], inputSchema: ['properties' => ['text' => ['type' => 'string']], 'required' => []])]
+final class ToolFixtureRequired implements ToolInterface
+{
+    public function call(array $arguments, ToolCall $call): ToolResult
+    {
+        return ToolResult::text('');
+    }
+}
+
+final class ToolFixtureDiscovery extends \Semitexa\Core\Discovery\ClassDiscovery
+{
+    /** @var list<class-string> */
+    public array $classes = [];
+
+    public int $scans = 0;
+
+    public function findClassesWithAttribute(string $attributeClass): array
+    {
+        $this->scans++;
+
+        return $this->classes;
     }
 }
