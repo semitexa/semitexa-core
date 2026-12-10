@@ -14,8 +14,9 @@ use Semitexa\Core\Support\TenantModuleScopeResolver;
  * tenants by TENANT_*_MODULES in the environment:
  *
  *  - the module is mapped to tenants: only those tenants see it;
- *  - the module ships with the framework (a vendor or composer package):
- *    every tenant sees it;
+ *  - the module ships with the framework (a semitexa/* package): every tenant
+ *    sees it. Any other package, a consumer's own `packages/acme-backoffice`
+ *    or `vendor/acme/admin`, is treated as project code;
  *  - a PROJECT module mapped to no tenant, or a class in no module: the
  *    operator only.
  *
@@ -48,14 +49,24 @@ final class ToolTenantScope
         ?\Closure $tenantsOf = null,
     ) {
         $registry = null;
-        $this->moduleOf = $moduleOf ?? static function (string $class) use (&$registry): ?array {
+        /** @var array<string, bool> $framework by module path */
+        $framework = [];
+        $this->moduleOf = $moduleOf ?? static function (string $class) use (&$registry, &$framework): ?array {
             $module = ($registry ??= new ModuleRegistry())->getModuleForClass($class);
+            if ($module === null) {
+                return null;
+            }
 
-            // Packaged is the OWNER's type: a local module can carry a package's alias.
-            return $module === null ? null : [
-                'name' => (string) $module['name'],
-                'packaged' => in_array($module['type'], self::PACKAGED, true),
-            ];
+            // Packaged is the OWNER's record (a local module can carry a
+            // package's alias), and only a semitexa/* package counts.
+            $path = $module['path'];
+            if (!isset($framework[$path])) {
+                $framework[$path] = in_array($module['type'], self::PACKAGED, true)
+                    && str_starts_with(self::composerName($path), 'semitexa/');
+            }
+            $packaged = $framework[$path] === true;
+
+            return ['name' => (string) $module['name'], 'packaged' => $packaged];
         };
         $this->tenantsOf = $tenantsOf ?? static fn (string $name): array => TenantModuleScopeResolver::scopesForModule($name);
     }
@@ -75,6 +86,14 @@ final class ToolTenantScope
             $tools,
             fn (ToolDefinition $tool): bool => $this->isVisible($tool, $tenantId),
         ));
+    }
+
+    private static function composerName(string $path): string
+    {
+        $file = $path . '/composer.json';
+        $json = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+
+        return is_array($json) && is_string($json['name'] ?? null) ? $json['name'] : '';
     }
 
     public function isVisible(ToolDefinition $tool, string $tenantId): bool

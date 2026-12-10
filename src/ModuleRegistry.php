@@ -131,20 +131,26 @@ class ModuleRegistry
     {
         $this->initialize();
         $className = ltrim($className, '\\');
+        // The longest matching namespace wins: a module nested in another
+        // module's namespace owns its own classes, and a tenant mapping on it
+        // must not be read off its parent.
+        $owner = null;
+        $ownerLength = -1;
         foreach ($this->modules as $module) {
-            $ns = $module['namespace'];
-            if ($ns !== '' && str_starts_with($className, $ns . '\\')) {
-                return $module;
-            }
+            $prefixes = [$module['namespace']];
             // A local module is also autoloaded as App\Modules\<Studly>
             // (LocalModuleAutoloadRegistrar), so its classes belong to it too.
-            if ($module['type'] === 'local'
-                && str_starts_with($className, 'App\\Modules\\' . Str::toStudly($module['name']) . '\\')
-            ) {
-                return $module;
+            if ($module['type'] === 'local') {
+                $prefixes[] = 'App\\Modules\\' . Str::toStudly($module['name']);
+            }
+            foreach ($prefixes as $ns) {
+                if ($ns !== '' && strlen($ns) > $ownerLength && str_starts_with($className, $ns . '\\')) {
+                    $owner = $module;
+                    $ownerLength = strlen($ns);
+                }
             }
         }
-        return null;
+        return $owner;
     }
 
     public function isClassActive(string $className): bool
