@@ -44,7 +44,7 @@ class LintTemplatesCommand extends BaseCommand
         . 'A form sent by script with the X-CSRF-Token header needs the field too: without the script it is posted as it stands. '
         . 'A button or input with formmethod="post" makes its form a POST form, and a submit button with its own formaction posts there with the form\'s method. '
         . 'Not checked: a GET form, a form without a method, a form that posts to an absolute URL written in the template (http://, https:// or //) '
-        . 'or to a Twig action marked data-csrf-external on the element that sets it (a payment page, another site: the token must not go there), '
+        . 'or to an action that begins with Twig and is marked data-csrf-external on the element that sets it, a tag with no {% %} in it (a payment page, another site: the token must not go there), '
         . 'and markup inside a comment or {% verbatim %}. '
         . 'A literal absolute URL is taken for another site, whose form must not carry the token: one template is rendered for every host that serves the app, so the lint has no origin to compare with. '
         . 'A form that posts to this app uses a path, or a Twig expression, which is checked unless marked data-csrf-external.';
@@ -445,7 +445,7 @@ class LintTemplatesCommand extends BaseCommand
             $method = $form['method'] ?? null;
             $action = $form['action'] ?? null;
             // A Twig action the author marked data-csrf-external posts to another site.
-            $submits = [[$method, $action, isset($form[self::EXTERNAL])]];
+            $submits = [[$method, $action, self::markedExternal($form, $tag[1][0])]];
             $presentsToken = false;
             foreach ($controls as $control) {
                 $own = self::attributes($control[2]);
@@ -462,8 +462,8 @@ class LintTemplatesCommand extends BaseCommand
                     : in_array($type, ['submit', 'image'], true) || str_contains($type, '{{') || str_contains($type, '{%');
                 if ($isSubmit && (isset($own['formmethod']) || isset($own['formaction']))) {
                     $submits[] = isset($own['formaction'])
-                        ? [$own['formmethod'] ?? $method, $own['formaction'], isset($own[self::EXTERNAL])]
-                        : [$own['formmethod'], $action, isset($form[self::EXTERNAL])];
+                        ? [$own['formmethod'] ?? $method, $own['formaction'], self::markedExternal($own, $control[2])]
+                        : [$own['formmethod'], $action, self::markedExternal($form, $tag[1][0])];
                 }
             }
 
@@ -475,9 +475,10 @@ class LintTemplatesCommand extends BaseCommand
                 }
                 $submitAction = trim($submitAction ?? '');
                 // A literal absolute URL is taken for another site, which must not get this site's token;
-                // so is a Twig action the author marked data-csrf-external. A path is always this app.
+                // so is an action that begins with Twig and that the author marked data-csrf-external.
+                // One that begins with a path (/pay/{{ id }}) is this app whatever it says.
                 if (preg_match('~\A(?:https?:)?//~i', $submitAction) === 1
-                    || ($markedExternal && (str_contains($submitAction, '{{') || str_contains($submitAction, '{%')))
+                    || ($markedExternal && (str_starts_with($submitAction, '{{') || str_starts_with($submitAction, '{%')))
                 ) {
                     $postsElsewhere = true;
                 } else {
@@ -510,6 +511,19 @@ class LintTemplatesCommand extends BaseCommand
         }
 
         return $found;
+    }
+
+    /**
+     * Whether an element carries data-csrf-external for every render: a tag
+     * with a {% %} block in it may print the marker in one branch only
+     * (`{% if external %}data-csrf-external{% endif %}`), and the branch
+     * without it posts here, so its marker is not taken.
+     *
+     * @param array<string, string> $attributes
+     */
+    private static function markedExternal(array $attributes, string $rawTag): bool
+    {
+        return isset($attributes[self::EXTERNAL]) && !str_contains($rawTag, '{%');
     }
 
     /**

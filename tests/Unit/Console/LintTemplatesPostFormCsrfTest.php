@@ -39,6 +39,18 @@ final class LintTemplatesPostFormCsrfTest extends TestCase
             "<form method=\"post\" action=\"/pay\" data-csrf-external></form>",
             [1],
         ];
+        yield 'a marker a {% %} block may leave out is not taken' => [
+            "<form method=\"post\" action=\"{{ url }}\" {% if external %}data-csrf-external{% endif %}></form>\n"
+            . "<form method=\"post\" action=\"{{ url }}\" data-csrf-external {% if x %}class=\"a\"{% endif %}></form>\n"
+            . "<form method=\"post\" action=\"{{ url }}\"><button formaction=\"{{ other }}\" {% if e %}data-csrf-external{% endif %}>Go</button>{{ csrf_field() }}</form>\n"
+            . "<form method=\"post\" action=\"{{ url }}\"><button formaction=\"{{ other }}\" {% if e %}data-csrf-external{% endif %}>Go</button></form>",
+            [1, 2, 4],
+        ];
+        yield 'an action that begins with a path is this app, marked or not' => [
+            "<form method=\"post\" action=\"/pay/{{ id }}\" data-csrf-external></form>\n"
+            . "<form method=\"post\" action=\"{{ base }}/pay\" data-csrf-external></form>",
+            [1],
+        ];
         yield 'the marker belongs to the element that sets the action' => [
             // A button posting to the form's marked external action: elsewhere.
             "<form method=\"get\" action=\"{{ payment_url }}\" data-csrf-external><button formmethod=\"post\">Pay</button></form>\n"
@@ -291,7 +303,7 @@ final class LintTemplatesPostFormCsrfTest extends TestCase
         self::assertStringEndsWith(
             // verify:accept-test-change the rule now names the data-csrf-external marker (idea-lint-csrf-form-dynamic-external-action)
             'Not checked: a GET form, a form without a method, a form that posts to an absolute URL written in the template (http://, https:// or //) '
-            . 'or to a Twig action marked data-csrf-external on the element that sets it (a payment page, another site: the token must not go there), '
+            . 'or to an action that begins with Twig and is marked data-csrf-external on the element that sets it, a tag with no {% %} in it (a payment page, another site: the token must not go there), '
             . 'and markup inside a comment or {% verbatim %}. '
             . 'A literal absolute URL is taken for another site, whose form must not carry the token: one template is rendered for every host that serves the app, so the lint has no origin to compare with. '
             . 'A form that posts to this app uses a path, or a Twig expression, which is checked unless marked data-csrf-external.',

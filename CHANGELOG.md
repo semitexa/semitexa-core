@@ -8,7 +8,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Changed
-- `lint:templates` no longer asks for a CSRF field in a POST form whose Twig action holds another site's URL when the form, or the submit button whose `formaction` it is, says `data-csrf-external`. A token there would go to that site. A path action is still checked.
+- `lint:templates` no longer asks for a CSRF field in a POST form whose Twig action holds another site's URL when the form, or the submit button whose `formaction` it is, says `data-csrf-external`. A token there would go to that site. An action that begins with a path, and a marker in a tag with a `{% %}` block, are still checked.
 
 ## 2026.12.10.1734 — 2026-12-10
 
