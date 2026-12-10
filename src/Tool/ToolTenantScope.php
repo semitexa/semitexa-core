@@ -32,36 +32,30 @@ final class ToolTenantScope
 {
     private const PACKAGED = ['vendor', 'composer'];
 
-    /** @var \Closure(string): ?string */
+    /** @var \Closure(string): ?array{name: string, packaged: bool} */
     private \Closure $moduleOf;
 
-    /** @var \Closure(string): bool */
-    private \Closure $isPackaged;
-
-    /** @var \Closure(string): list<string> */
+    /** @var \Closure(string): list<string|int> */
     private \Closure $tenantsOf;
 
     /**
-     * @param (\Closure(string): ?string)|null $moduleOf the module a class belongs to
-     * @param (\Closure(string): bool)|null $isPackaged whether a module ships with a package
-     * @param (\Closure(string): list<string>)|null $tenantsOf the tenants a module is mapped to
+     * @param (\Closure(string): ?array{name: string, packaged: bool})|null $moduleOf the module a
+     *        class belongs to, and whether that module ships with a package
+     * @param (\Closure(string): list<string|int>)|null $tenantsOf the tenants a module is mapped to (an id may be an integer key)
      */
     public function __construct(
         ?\Closure $moduleOf = null,
-        ?\Closure $isPackaged = null,
         ?\Closure $tenantsOf = null,
     ) {
         $registry = null;
-        $module = static function () use (&$registry): ModuleRegistry {
-            return $registry ??= new ModuleRegistry();
-        };
-        $packaged = null;
+        $this->moduleOf = $moduleOf ?? static function (string $class) use (&$registry): ?array {
+            $module = ($registry ??= new ModuleRegistry())->getModuleForClass($class);
 
-        $this->moduleOf = $moduleOf ?? static fn (string $class): ?string => $module()->getModuleNameForClass($class);
-        $this->isPackaged = $isPackaged ?? static function (string $name) use ($module, &$packaged): bool {
-            $packaged ??= self::packagedModuleNames($module());
-
-            return isset($packaged[$name]);
+            // Packaged is the OWNER's type: a local module can carry a package's alias.
+            return $module === null ? null : [
+                'name' => (string) $module['name'],
+                'packaged' => in_array($module['type'], self::PACKAGED, true),
+            ];
         };
         $this->tenantsOf = $tenantsOf ?? static fn (string $name): array => TenantModuleScopeResolver::scopesForModule($name);
     }
@@ -91,31 +85,16 @@ final class ToolTenantScope
 
         $module = ($this->moduleOf)($tool->class);
         // A tool outside every module is project code with no module to scope it by.
-        if ($module === null || $module === '' || $module === 'project') {
+        if ($module === null || $module['name'] === '' || $module['name'] === 'project') {
             return false;
         }
 
-        $tenants = ($this->tenantsOf)($module);
+        // TENANT_1_MODULES gives tenant 1: an integer key, so compare as strings.
+        $tenants = array_map(strval(...), ($this->tenantsOf)($module['name']));
         if ($tenants !== []) {
             return in_array($tenantId, $tenants, true);
         }
 
-        return ($this->isPackaged)($module);
-    }
-
-    /** @return array<string, true> */
-    private static function packagedModuleNames(ModuleRegistry $registry): array
-    {
-        $names = [];
-        foreach (self::PACKAGED as $type) {
-            foreach ($registry->getModulesByType($type) as $module) {
-                $names[(string) $module['name']] = true;
-                foreach ($module['aliases'] as $alias) {
-                    $names[(string) $alias] = true;
-                }
-            }
-        }
-
-        return $names;
+        return $module['packaged'];
     }
 }

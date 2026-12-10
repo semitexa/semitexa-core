@@ -17,19 +17,26 @@ use Semitexa\Core\Tool\ToolTenantScope;
  */
 final class ToolTenantScopeTest extends TestCase
 {
+    /** The owning module of each class, and whether that module ships with a package. */
     private const MODULE_OF = [
-        'Tool\\Shop' => 'Shop',          // project module mapped to tenant a
-        'Tool\\Clients' => 'Clients',    // project module mapped to no tenant
-        'Tool\\Notes' => 'Notes',        // packaged module mapped to no tenant
-        'Tool\\Loose' => null,           // in no module
+        'Tool\\Shop' => ['name' => 'Shop', 'packaged' => false],       // project module mapped to tenant a
+        'Tool\\Clients' => ['name' => 'Clients', 'packaged' => false], // project module mapped to no tenant
+        'Tool\\Notes' => ['name' => 'Notes', 'packaged' => true],      // packaged module mapped to no tenant
+        // A project module named like a package's alias (local `tenancy` beside semitexa/tenancy).
+        'Tool\\Tenancy' => ['name' => 'tenancy', 'packaged' => false],
+        'Tool\\Numbered' => ['name' => 'Numbered', 'packaged' => false], // mapped to tenant 1
     ];
 
     private function scope(): ToolTenantScope
     {
         return new ToolTenantScope(
-            moduleOf: static fn (string $class): ?string => self::MODULE_OF[$class] ?? null,
-            isPackaged: static fn (string $module): bool => $module === 'Notes',
-            tenantsOf: static fn (string $module): array => $module === 'Shop' ? ['a'] : [],
+            moduleOf: static fn (string $class): ?array => self::MODULE_OF[$class] ?? null,
+            // The resolver keys TENANT_1_MODULES by the integer 1.
+            tenantsOf: static fn (string $module): array => match ($module) {
+                'Shop' => ['a'],
+                'Numbered' => [1],
+                default => [],
+            },
         );
     }
 
@@ -108,5 +115,18 @@ final class ToolTenantScopeTest extends TestCase
     {
         self::assertFalse($this->scope()->isVisible(self::tool('Tool\\Clients'), 'a'));
         self::assertFalse($this->scope()->isVisible(self::tool('Tool\\Loose'), 'a'));
+    }
+
+    #[Test]
+    public function a_project_module_named_like_a_packages_alias_stays_the_operators(): void
+    {
+        self::assertFalse($this->scope()->isVisible(self::tool('Tool\\Tenancy'), 'a'));
+    }
+
+    #[Test]
+    public function a_numeric_tenant_id_matches_its_integer_mapping(): void
+    {
+        self::assertTrue($this->scope()->isVisible(self::tool('Tool\\Numbered'), '1'));
+        self::assertFalse($this->scope()->isVisible(self::tool('Tool\\Numbered'), '01'));
     }
 }

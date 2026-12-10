@@ -116,19 +116,32 @@ class ModuleRegistry
 
     public function getModuleNameForClass(string $className): ?string
     {
+        return $this->getModuleForClass($className)['name'] ?? null;
+    }
+
+    /**
+     * The module a class belongs to, with its type. A module's name can also be
+     * another module's alias (a local `tenancy` beside the packaged
+     * semitexa/tenancy), so a question about the owner, such as whether it
+     * ships with a package, is asked of this record, never of the name.
+     *
+     * @return ModuleEntry|null
+     */
+    public function getModuleForClass(string $className): ?array
+    {
         $this->initialize();
         $className = ltrim($className, '\\');
         foreach ($this->modules as $module) {
             $ns = $module['namespace'];
             if ($ns !== '' && str_starts_with($className, $ns . '\\')) {
-                return $module['name'];
+                return $module;
             }
             // A local module is also autoloaded as App\Modules\<Studly>
             // (LocalModuleAutoloadRegistrar), so its classes belong to it too.
             if ($module['type'] === 'local'
                 && str_starts_with($className, 'App\\Modules\\' . Str::toStudly($module['name']) . '\\')
             ) {
-                return $module['name'];
+                return $module;
             }
         }
         return null;
