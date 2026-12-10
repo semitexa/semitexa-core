@@ -15,6 +15,10 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Changed
 - `cache:clear` and `contracts:list` are declared with `#[AsTool]`. Core no longer names `semitexa/llm` classes.
+- A Redis that cannot be reached opens the circuit breaker on Predis 3 as it did on Predis 2. Predis 3 reports a refused connect, a failed DNS lookup and a connect timeout as `Predis\Connection\Resource\Exception\StreamInitException`, and a read or write that timed out as `Predis\TimeoutException`; neither is a `Predis\Connection\ConnectionException` any more. `RedisCircuitBreaker` and `RedisConnectionPool` count all three, and `RedisUnavailableException::from()` takes any `Predis\PredisException`. Code of yours that catches `ConnectionException` to survive a Redis outage has to catch the other two as well.
+
+### Security
+- Requires `predis/predis` `^3.7.1` (was `^2.0`). Every Predis 2 release is blocked by Composer for two advisories: command injection through `AbstractAggregateConnection::write()` on cluster and replication connections (PKSA-f9j7-4qg7-xnh7, fixed in 3.6.1) and a quadratic-time regex in `MONITOR` parsing (PKSA-b567-hr8h-6y87, fixed in 3.7.1), so `composer install` of semitexa/core failed. One advisory has no fixed release yet and covers every Predis 3: PKSA-rsrk-k4fb-2km5, a cluster transaction abort that leaves `MULTI` open. Semitexa uses no Redis cluster and no `MULTI`, so a new project (semitexa/ultimate) ignores that one id in `config.policy.advisories.ignore-id`; a project created before this release has to add the same entry to its own `composer.json` before it can update, because Composer reads that setting from the root package only. Remove it once Predis ships a fix. Every connection now opens with `HELLO` and names itself `predis` (`CLIENT SETNAME`), as Predis 3 does.
 
 ## 2026.12.09.0110 — 2026-12-09
 

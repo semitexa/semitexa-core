@@ -7,7 +7,9 @@ namespace Semitexa\Core\Redis;
 use Predis\Client;
 use Predis\ClientInterface;
 use Predis\Connection\ConnectionException;
+use Predis\Connection\Resource\Exception\StreamInitException;
 use Predis\Response\ServerException;
+use Predis\TimeoutException;
 use Semitexa\Core\Log\StaticLoggerBridge;
 
 /**
@@ -206,7 +208,7 @@ final class RedisConnectionPool
     {
         try {
             return $this->withConnection($read);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException | TimeoutException | StreamInitException $e) {
             if (RedisCircuitBreaker::cancelledByDrain($e)) {
                 throw $e;
             }
@@ -239,7 +241,7 @@ final class RedisConnectionPool
             $client->ping();
 
             return $client;
-        } catch (ConnectionException) {
+        } catch (ConnectionException | TimeoutException | StreamInitException) {
             try {
                 $client->disconnect();
             } catch (\Throwable) {

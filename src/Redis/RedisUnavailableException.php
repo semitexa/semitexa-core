@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Redis;
 
-use Predis\Connection\ConnectionException;
+use Predis\PredisException;
 
 /**
  * Raised instead of calling Redis while {@see RedisCircuitBreaker} is open.
@@ -12,7 +12,11 @@ use Predis\Connection\ConnectionException;
  */
 final class RedisUnavailableException extends \RuntimeException
 {
-    public static function from(ConnectionException $failure): self
+    /**
+     * @param PredisException $failure the connection-level failure that opened the breaker: a
+     *                                 ConnectionException, TimeoutException or StreamInitException
+     */
+    public static function from(PredisException $failure): self
     {
         return new self('Redis unavailable (failing fast): ' . $failure->getMessage(), 0, $failure);
     }
