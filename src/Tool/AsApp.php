@@ -10,7 +10,9 @@ use Semitexa\Core\Config\EnvValueResolver;
 /**
  * An app: a window the shell opens on its entry route, and that the assistant
  * may offer to open. Not a tool: an app runs nothing, so it has no surfaces,
- * hints, arguments or confirmation, and it is never listed to an MCP client.
+ * hints or confirmation, and it is never listed to an MCP client. It may take
+ * launch arguments: what to open it at (a page's name, a folder), which the
+ * shell hands to its entry route.
  * semitexa/llm reads it into the assistant's manifest; semitexa/os opens it.
  *
  * A class is a tool or an app, never both.
@@ -20,6 +22,11 @@ final class AsApp
 {
     public readonly bool $resolvedAllowed;
 
+    /**
+     * @param list<string> $exposeArguments launch arguments the assistant may set (lowercase words)
+     * @param array<string, string> $argumentHints argument => one line saying what goes in it; every
+     *        key is one of $exposeArguments
+     */
     public function __construct(
         /** The app's name, unique among apps and tools (Notes, Calendar). */
         public string $name,
@@ -36,9 +43,21 @@ final class AsApp
         public bool $operatorOnly = false,
         /** Off when false. A string is resolved as an env value (`env::X::true`). */
         public bool|string $allowed = true,
+        public array $exposeArguments = [],
+        public array $argumentHints = [],
     ) {
         if (trim($name) === '' || trim($title) === '' || trim($entry) === '') {
             throw new \ValueError('AsApp needs a name, a title and an entry route.');
+        }
+        foreach ($exposeArguments as $argument) {
+            if (preg_match('/^[a-z][a-z0-9_]*$/', $argument) !== 1) {
+                throw new \ValueError(sprintf('AsApp %s: launch argument "%s" is not a lowercase word.', $name, $argument));
+            }
+        }
+        foreach (array_keys($argumentHints) as $argument) {
+            if (!in_array($argument, $exposeArguments, true)) {
+                throw new \ValueError(sprintf('AsApp %s: a hint for "%s", which is not one of its launch arguments.', $name, $argument));
+            }
         }
         $this->resolvedAllowed = self::resolveAllowed($allowed);
     }

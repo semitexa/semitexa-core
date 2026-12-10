@@ -188,6 +188,31 @@ final class ToolRegistryTest extends TestCase
     }
 
     #[Test]
+    public function an_app_takes_launch_arguments_with_hints(): void
+    {
+        $app = new \Semitexa\Core\Tool\AsApp(name: 'Content', title: 'Content', entry: '/os/app/cms', exposeArguments: ['name', 'ref'], argumentHints: ['ref' => 'Exact ref.']);
+
+        self::assertSame(['name', 'ref'], $app->exposeArguments);
+        self::assertSame(['ref' => 'Exact ref.'], $app->argumentHints);
+    }
+
+    #[Test]
+    public function an_app_refuses_a_launch_argument_that_is_not_a_lowercase_word(): void
+    {
+        $this->expectExceptionMessage('launch argument "Page Name" is not a lowercase word');
+
+        new \Semitexa\Core\Tool\AsApp(name: 'Content', title: 'Content', entry: '/os/app/cms', exposeArguments: ['Page Name']);
+    }
+
+    #[Test]
+    public function an_app_refuses_a_hint_for_an_argument_it_does_not_take(): void
+    {
+        $this->expectExceptionMessage('a hint for "nmae", which is not one of its launch arguments');
+
+        new \Semitexa\Core\Tool\AsApp(name: 'Content', title: 'Content', entry: '/os/app/cms', exposeArguments: ['name'], argumentHints: ['nmae' => 'typo']);
+    }
+
+    #[Test]
     public function a_command_that_cannot_be_built_lists_its_arguments_as_strings(): void
     {
         self::assertSame(
