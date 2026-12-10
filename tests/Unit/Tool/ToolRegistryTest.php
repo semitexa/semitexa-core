@@ -205,6 +205,14 @@ final class ToolRegistryTest extends TestCase
     }
 
     #[Test]
+    public function an_app_refuses_a_launch_argument_with_a_trailing_newline(): void
+    {
+        $this->expectExceptionMessage('is not a lowercase word');
+
+        new \Semitexa\Core\Tool\AsApp(name: 'Content', title: 'Content', entry: '/os/app/cms', exposeArguments: ["name\n"]);
+    }
+
+    #[Test]
     public function an_app_refuses_a_hint_for_an_argument_it_does_not_take(): void
     {
         $this->expectExceptionMessage('a hint for "nmae", which is not one of its launch arguments');

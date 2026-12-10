@@ -50,7 +50,7 @@ final class AsApp
             throw new \ValueError('AsApp needs a name, a title and an entry route.');
         }
         foreach ($exposeArguments as $argument) {
-            if (preg_match('/^[a-z][a-z0-9_]*$/', $argument) !== 1) {
+            if (preg_match('/^[a-z][a-z0-9_]*\z/', $argument) !== 1) {
                 throw new \ValueError(sprintf('AsApp %s: launch argument "%s" is not a lowercase word.', $name, $argument));
             }
         }
