@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Semitexa\Core\Redis;
 
 use Predis\Connection\ConnectionException;
+use Predis\Connection\Resource\Exception\StreamInitException;
+use Predis\PredisException;
+use Predis\TimeoutException;
 use Semitexa\Core\Lifecycle\WorkerDrainSignal;
 use Semitexa\Core\Log\StaticLoggerBridge;
 
@@ -14,12 +17,20 @@ use Semitexa\Core\Log\StaticLoggerBridge;
  * Without it, every request that touched Redis while Redis was down paid a full
  * connect attempt: with the container gone, getaddrinfo alone took 5 s, so every
  * page of the site answered 500 after five seconds (measured 2026-10-15). After
- * a second connection-level failure ({@see ConnectionException}: refused, DNS, a
- * read that timed out) within STRIKE_SPAN_SECONDS of the first, the breaker
+ * a second connection-level failure (refused, DNS, a read that timed out, a
+ * socket that died) within STRIKE_SPAN_SECONDS of the first, the breaker
  * opens for `cooldownSeconds`; calls in that window
  * fail immediately with a {@see RedisUnavailableException} carrying the original
  * failure. When the window ends exactly one caller is let through as a probe;
  * the others keep failing fast until it resolves. A success closes the breaker.
+ *
+ * Predis 3 reports a connection-level failure with three classes where Predis 2
+ * had one: a connect that failed (refused, DNS, connect timeout) is a
+ * {@see StreamInitException}, a read or write that timed out is a
+ * {@see TimeoutException}, and a socket that died is still a
+ * {@see ConnectionException}. Each leaves the client disconnected. A catch that
+ * names only ConnectionException misses the first two, which are what an outage
+ * looks like.
  *
  * Errors Redis ANSWERS (a wrong type, a script error) are not outages and never
  * open it, and neither is a call the exit drain cancelled. Mirrors semitexa-orm's ConnectCircuitBreaker.
@@ -43,7 +54,7 @@ final class RedisCircuitBreaker
     /** When the breaker, still closed, last saw a connection-level failure; null after a success. */
     private ?float $strikeAt = null;
 
-    private ?ConnectionException $lastFailure = null;
+    private ?PredisException $lastFailure = null;
 
     private float $openedAt = 0.0;
 
@@ -107,7 +118,7 @@ final class RedisCircuitBreaker
 
         try {
             $result = $call();
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException | TimeoutException | StreamInitException $e) {
             // A leaving worker cancels its parked coroutines, and a Redis read
             // cancelled mid-flight fails exactly like a lost connection. It is
             // not an outage: opened, the breaker failed the requests the drain
