@@ -427,6 +427,7 @@ final class RedisConnectionPool
             $params['password'] = $this->password;
         }
 
-        return new Client($params);
+        // Predis's own factory skips AUTH for the password "0" (empty("0")).
+        return new Client($params, ['connections' => new RedisConnectionFactory()]);
     }
 }
