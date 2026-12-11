@@ -51,17 +51,25 @@ final class RoutePathPattern
     }
 
     /**
-     * A group name prefix no requirement contains, so a requirement naming its
-     * own group (`(?P<p1>en|uk)`) never collides with a generated one.
+     * A group name prefix whose names (prefix + digits) no requirement declares
+     * itself, so `(?P<p1>en|uk)` never collides with a generated group. Only
+     * declared names are compared, so the prefix stays short: PCRE refuses a
+     * group name above 32 characters.
      *
      * @param array<array-key, mixed> $requirements
      */
     private static function groupPrefix(array $requirements): string
     {
+        $declared = [];
+        foreach ($requirements as $requirement) {
+            if (is_string($requirement) && preg_match_all('/\(\?(?:P?<|\')([A-Za-z_]\w*)[>\']/', $requirement, $m) > 0) {
+                array_push($declared, ...$m[1]);
+            }
+        }
+
         $prefix = 'p';
-        $text = implode("\n", array_filter($requirements, is_string(...)));
-        while (str_contains($text, $prefix)) {
-            $prefix .= '_';
+        for ($n = 0; preg_grep('/^' . $prefix . '\d+$/', $declared) !== []; $n++) {
+            $prefix = 'p' . $n . '_';
         }
 
         return $prefix;

@@ -68,6 +68,18 @@ final class RoutePathPatternTest extends TestCase
     }
 
     #[Test]
+    public function generated_names_stay_within_the_pcre_limit(): void
+    {
+        $requirement = '(?:p' . str_repeat('_', 40) . '|en|uk)';
+        $compiled = RoutePathPattern::compile('/{locale}/posts/{id}', ['locale' => $requirement, 'id' => '(?<p0>\\d+)(?<p0_0>)']);
+
+        self::assertSame(1, preg_match($compiled['regex'], '/uk/posts/42', $m));
+        self::assertSame(['locale' => 'uk', 'id' => '42'], RoutePathPattern::values($compiled['groups'], $m));
+        // p0 and p0_0 are taken, the long literal is not a group name: p1_.
+        self::assertSame(['p1_0', 'p1_1'], array_keys($compiled['groups']));
+    }
+
+    #[Test]
     public function literal_text_that_looks_like_a_token_stays_literal(): void
     {
         $compiled = RoutePathPattern::compile('/__SEMITEXA_PLACEHOLDER_0__/{id}', []);
