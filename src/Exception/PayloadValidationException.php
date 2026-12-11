@@ -52,30 +52,44 @@ class PayloadValidationException extends ValidationException
     /**
      * A request with 200,000 bad list items must not get a 200,000-field
      * answer. The first error always stays; past either limit the rest is
-     * dropped and one entry says how many fields were not reported.
+     * dropped and one note says how many fields were not reported. Bytes are
+     * field names plus messages, the same measure for the check and the cut,
+     * and the cut leaves room for the note itself.
      *
      * @param array<string, list<string>> $errors
      * @return array<string, list<string>>
      */
     private static function capped(array $errors): array
     {
-        if (count($errors) <= self::MAX_FIELDS && strlen(serialize($errors)) <= self::MAX_BYTES) {
+        $sizes = [];
+        foreach ($errors as $field => $messages) {
+            // A numeric field name arrives as an int key.
+            $sizes[] = strlen((string) $field) + array_sum(array_map('strlen', $messages));
+        }
+        if (count($errors) <= self::MAX_FIELDS && array_sum($sizes) <= self::MAX_BYTES) {
             return $errors;
         }
 
+        $noteRoom = strlen(self::TRUNCATED_FIELD) + strlen(self::note(PHP_INT_MAX, PHP_INT_MAX));
         $kept = [];
         $bytes = 0;
         foreach ($errors as $field => $messages) {
-            $size = strlen($field) + array_sum(array_map('strlen', $messages));
-            if ($kept !== [] && (count($kept) >= self::MAX_FIELDS - 1 || $bytes + $size > self::MAX_BYTES)) {
+            $size = $sizes[count($kept)];
+            if ($kept !== [] && (count($kept) >= self::MAX_FIELDS - 1 || $bytes + $size > self::MAX_BYTES - $noteRoom)) {
                 break;
             }
             $kept[$field] = $messages;
             $bytes += $size;
         }
-        $dropped = count($errors) - count($kept);
-        $kept[self::TRUNCATED_FIELD] = [sprintf('Validation stopped reporting after %d failed fields; %d more were not reported.', count($kept), $dropped)];
+        $reported = count($kept);
+        // A field the payload itself named _truncated keeps its messages; the note joins them.
+        $kept[self::TRUNCATED_FIELD] = [...($kept[self::TRUNCATED_FIELD] ?? []), self::note($reported, count($errors) - $reported)];
 
         return $kept;
+    }
+
+    private static function note(int $reported, int $dropped): string
+    {
+        return sprintf('Validation stopped reporting after %d failed fields; %d more were not reported.', $reported, $dropped);
     }
 }

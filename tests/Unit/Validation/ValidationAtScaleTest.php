@@ -44,6 +44,56 @@ final class ValidationAtScaleTest extends TestCase
     }
 
     #[Test]
+    public function a_list_within_both_limits_is_left_as_it_is_whatever_serialize_says(): void
+    {
+        $errors = ['a' => [str_repeat('m', PayloadValidationException::MAX_BYTES - 1)]];
+
+        self::assertSame($errors, (new PayloadValidationException($errors))->getErrors());
+    }
+
+    #[Test]
+    public function numeric_field_names_are_measured_not_refused(): void
+    {
+        $errors = [];
+        for ($i = 0; $i < 1_200; $i++) {
+            $errors[(string) $i] = ['This value should not be blank.'];
+        }
+
+        $kept = (new PayloadValidationException($errors))->getErrors();
+
+        self::assertCount(PayloadValidationException::MAX_FIELDS, $kept);
+        self::assertSame(['This value should not be blank.'], $kept[0] ?? null);
+    }
+
+    #[Test]
+    public function the_note_fits_inside_the_byte_limit(): void
+    {
+        $long = str_repeat('m', PayloadValidationException::MAX_BYTES - 200);
+        $kept = (new PayloadValidationException(['a' => [$long], 'b' => [$long]]))->getErrors();
+
+        $bytes = 0;
+        foreach ($kept as $field => $messages) {
+            $bytes += strlen((string) $field) + array_sum(array_map('strlen', $messages));
+        }
+        self::assertSame(['a', PayloadValidationException::TRUNCATED_FIELD], array_keys($kept));
+        self::assertLessThanOrEqual(PayloadValidationException::MAX_BYTES, $bytes);
+    }
+
+    #[Test]
+    public function a_field_named_like_the_note_keeps_its_own_messages(): void
+    {
+        $errors = [PayloadValidationException::TRUNCATED_FIELD => ['bad']];
+        for ($i = 0; $i < 1_000; $i++) {
+            $errors["f$i"] = ['bad'];
+        }
+
+        $note = (new PayloadValidationException($errors))->getErrors()[PayloadValidationException::TRUNCATED_FIELD] ?? [];
+
+        self::assertSame('bad', $note[0] ?? null);
+        self::assertStringContainsString('after 999 failed fields; 2 more were not reported', $note[1] ?? '');
+    }
+
+    #[Test]
     public function a_small_error_list_is_left_as_it_is(): void
     {
         $errors = ['name' => ['This value should not be blank.'], 'email' => ['This value is not a valid email address.']];
