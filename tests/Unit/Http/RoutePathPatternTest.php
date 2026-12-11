@@ -58,6 +58,24 @@ final class RoutePathPatternTest extends TestCase
         self::assertSame(0, preg_match($compiled['regex'], '/files/aXxml'), 'the dot is a dot');
     }
 
+    #[Test]
+    public function a_requirement_naming_its_own_group_does_not_collide(): void
+    {
+        $compiled = RoutePathPattern::compile('/{locale}/posts/{id}', ['locale' => '(?P<p1>en|uk)']);
+
+        self::assertSame(1, preg_match($compiled['regex'], '/uk/posts/42', $m));
+        self::assertSame(['locale' => 'uk', 'id' => '42'], RoutePathPattern::values($compiled['groups'], $m));
+    }
+
+    #[Test]
+    public function literal_text_that_looks_like_a_token_stays_literal(): void
+    {
+        $compiled = RoutePathPattern::compile('/__SEMITEXA_PLACEHOLDER_0__/{id}', []);
+
+        self::assertSame(1, preg_match($compiled['regex'], '/__SEMITEXA_PLACEHOLDER_0__/42', $m));
+        self::assertSame(['id' => '42'], RoutePathPattern::values($compiled['groups'], $m));
+    }
+
     private function postPayload(): object
     {
         return new #[\Semitexa\Core\Attribute\AsPublicPayload(path: '/{locale}/posts/{id}', requirements: ['locale' => '(en|uk)'])] class {

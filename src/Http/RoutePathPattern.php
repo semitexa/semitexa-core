@@ -26,27 +26,45 @@ final class RoutePathPattern
      */
     public static function compile(string $path, array $requirements): array
     {
-        $groups = [];
-        $tokens = [];
-        $tokenised = preg_replace_callback(
-            '/\{([^}]+)\}/',
-            static function (array $m) use (&$groups, &$tokens, $requirements): string {
-                $name = $m[1];
-                $group = 'p' . count($groups);
-                $groups[$group] = $name;
-                $requirement = $requirements[$name] ?? self::DEFAULT_REQUIREMENT;
-                $token = '__SEMITEXA_PLACEHOLDER_' . count($tokens) . '__';
-                $tokens[$token] = '(?P<' . $group . '>' . (is_string($requirement) ? $requirement : self::DEFAULT_REQUIREMENT) . ')';
-
-                return $token;
-            },
-            $path,
-        );
-        if (!is_string($tokenised)) {
+        $prefix = self::groupPrefix($requirements);
+        $parts = preg_split('/\{([^}]+)\}/', $path, -1, PREG_SPLIT_DELIM_CAPTURE);
+        if ($parts === false) {
             return ['regex' => '#^$#', 'groups' => []];
         }
 
-        return ['regex' => '#^' . strtr(preg_quote($tokenised, '#'), $tokens) . '$#', 'groups' => $groups];
+        // Literal text and placeholders alternate: quote the one, capture the
+        // other, so nothing in the literal path can become a group.
+        $regex = '';
+        $groups = [];
+        foreach ($parts as $index => $part) {
+            if ($index % 2 === 0) {
+                $regex .= preg_quote($part, '#');
+                continue;
+            }
+            $group = $prefix . count($groups);
+            $groups[$group] = $part;
+            $requirement = $requirements[$part] ?? self::DEFAULT_REQUIREMENT;
+            $regex .= '(?P<' . $group . '>' . (is_string($requirement) ? $requirement : self::DEFAULT_REQUIREMENT) . ')';
+        }
+
+        return ['regex' => '#^' . $regex . '$#', 'groups' => $groups];
+    }
+
+    /**
+     * A group name prefix no requirement contains, so a requirement naming its
+     * own group (`(?P<p1>en|uk)`) never collides with a generated one.
+     *
+     * @param array<array-key, mixed> $requirements
+     */
+    private static function groupPrefix(array $requirements): string
+    {
+        $prefix = 'p';
+        $text = implode("\n", array_filter($requirements, is_string(...)));
+        while (str_contains($text, $prefix)) {
+            $prefix .= '_';
+        }
+
+        return $prefix;
     }
 
     /**
