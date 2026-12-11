@@ -243,9 +243,10 @@ final class ResponseRenderer
             // projector has to drop them too, or an API body carries the
             // renderer's own bookkeeping. Stripped here rather than never added,
             // so the HTML path keeps exactly the context it always had.
-            $json = json_encode(self::withoutInternalKeys($context), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            // An unencodable value throws (a reported 500 naming the key), never an empty 200.
+            $json = JsonBody::encode(self::withoutInternalKeys($context), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             if (method_exists($resDto, 'setContent')) {
-                $resDto->setContent($json ?: '');
+                $resDto->setContent($json);
             }
         }
 
@@ -348,8 +349,7 @@ final class ResponseRenderer
      */
     private function renderText(object $resDto, array $context): object
     {
-        $text = $context['text'] ?? json_encode($context, JSON_PRETTY_PRINT);
-        $text = is_string($text) ? $text : (json_encode($context, JSON_PRETTY_PRINT) ?: '');
+        $text = is_string($context['text'] ?? null) ? $context['text'] : JsonBody::encode($context, JSON_PRETTY_PRINT);
         if (method_exists($resDto, 'setContent')) {
             $resDto->setContent($text);
         }
