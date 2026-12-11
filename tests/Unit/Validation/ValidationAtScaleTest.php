@@ -23,7 +23,7 @@ final class ValidationAtScaleTest extends TestCase
     public function two_hundred_thousand_bad_items_validate_fast_and_answer_bounded(): void
     {
         $started = microtime(true);
-        $errors = $this->validator()->run(array_fill(0, 200_000, 'x'));
+        $errors = self::validateItems(array_fill(0, 200_000, 'x'));
         $invalid = new PayloadValidationException($errors);
         $elapsed = microtime(true) - $started;
 
@@ -54,15 +54,15 @@ final class ValidationAtScaleTest extends TestCase
     #[Test]
     public function numeric_field_names_are_measured_not_refused(): void
     {
-        $errors = [];
-        for ($i = 0; $i < 1_200; $i++) {
-            $errors[(string) $i] = ['This value should not be blank.'];
-        }
+        // The contract is field NAME => messages; PHP turns the names '0'..'1199'
+        // into int keys at run time, which is the case this test exists for.
+        /** @var array<string, list<string>> $errors */
+        $errors = json_decode((string) json_encode(array_fill(0, 1_200, ['This value should not be blank.']), JSON_FORCE_OBJECT), true);
 
         $kept = (new PayloadValidationException($errors))->getErrors();
 
         self::assertCount(PayloadValidationException::MAX_FIELDS, $kept);
-        self::assertSame(['This value should not be blank.'], $kept[0] ?? null);
+        self::assertSame(['This value should not be blank.'], $kept[array_key_first($kept)] ?? null);
     }
 
     #[Test]
@@ -126,9 +126,13 @@ final class ValidationAtScaleTest extends TestCase
         self::assertSame($errors, (new PayloadValidationException($errors))->getErrors());
     }
 
-    private function validator(): object
+    /**
+     * @param list<string> $items
+     * @return array<string, list<string>>
+     */
+    private static function validateItems(array $items): array
     {
-        return new class {
+        $validator = new class {
             use CollectionValidationTrait;
 
             /**
@@ -145,5 +149,7 @@ final class ValidationAtScaleTest extends TestCase
                 return $errors;
             }
         };
+
+        return $validator->run($items);
     }
 }
