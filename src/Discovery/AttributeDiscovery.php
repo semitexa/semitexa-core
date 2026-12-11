@@ -44,6 +44,8 @@ class AttributeDiscovery
     private array $resolvedResponseAttrs = [];
     /** @var array<string, string> */
     private array $responseClassAliases = [];
+    /** @var array<string, string> payload => the payload that won its route without declaring overrides */
+    private array $shadowedBy = [];
     private bool $initialized = false;
     /** Set for the duration of initialize() so a contributor cannot re-enter it. */
     private bool $initializing = false;
@@ -240,6 +242,7 @@ class AttributeDiscovery
                 }
             }
             if (!$hasRoute) {
+                isset($this->shadowedBy[$payloadClass]) && throw new ConfigurationException(RouteOverrideChain::shadowedHandlerMessage($payloadClass, $this->shadowedBy[$payloadClass]));
                 $missing[] = $payloadClass;
             }
         }
@@ -269,6 +272,7 @@ class AttributeDiscovery
         $this->httpRequests = [];
         $this->resolvedResponseAttrs = [];
         $this->responseClassAliases = [];
+        $this->shadowedBy = [];
     }
 
     private function discoverPayloadsAndRoutes(BootDiagnostics $diagnostics): void
@@ -278,10 +282,9 @@ class AttributeDiscovery
         // Process responses before finalizing requests.
         $this->processResponseAttributes($diagnostics);
 
-        // Group requests by route and apply the override chain, then register
-        // the winning candidate of each route.
+        // One winner per route by the override chain, then register it.
         $byRoute = $this->groupRouteCandidatesByOverride($requestMeta, $diagnostics);
-        $this->registerResolvedRoutes($byRoute);
+        $this->registerResolvedRoutes($byRoute, $diagnostics);
     }
 
     /**
@@ -392,20 +395,18 @@ class AttributeDiscovery
     }
 
     /**
-     * Pick the override-chain winner of each route bucket and register it on the
-     * request map + route registry (running the framework-reserved-path and SSE
-     * boot guards on the routed candidate).
+     * Register each route's elected winner ({@see RouteOverrideChain::elect()}); reports become boot diagnostics.
      *
      * @param array<string, list<RouteCandidate>> $byRoute
      */
-    private function registerResolvedRoutes(array $byRoute): void
+    private function registerResolvedRoutes(array $byRoute, BootDiagnostics $diagnostics): void
     {
-        foreach ($byRoute as $candidates) {
-            $selected = RouteOverrideChain::select($candidates);
-            if ($selected === null) {
-                continue;
-            }
-
+        $election = RouteOverrideChain::elect($byRoute);
+        $this->shadowedBy = $election['shadowedBy'];
+        foreach ($election['reports'] as $report) {
+            $diagnostics->skip('AttributeDiscovery', $report);
+        }
+        foreach ($election['winners'] as $selected) {
             $this->registerRoute($selected);
         }
     }
