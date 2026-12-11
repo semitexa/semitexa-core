@@ -22,13 +22,12 @@ final class ValidatorCall
      */
     public static function apply(callable $validator, array &$errors, string $path, mixed $value): void
     {
-        $out = $errors;
-        try {
-            $validator($out, $path, $value);
-        } finally {
-            // Also on a throw: what the validator appended before it failed stays, as before.
-            /** @var array<string, list<string>> $out */
-            $errors = $out;
-        }
+        // The list itself, by reference. A copy taken per call ($out = $errors)
+        // was separated by the validator's first append, so validating n bad
+        // items copied 1 + 2 + ... + n entries: 64,000 took 34 s (2026-12-11).
+        // Through an alias: the same array, and PHPStan, which reads what a
+        // callable leaves in a reference as mixed, keeps the declared type.
+        $list = &$errors;
+        $validator($list, $path, $value);
     }
 }

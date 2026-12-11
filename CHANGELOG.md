@@ -11,6 +11,8 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - Boot refuses two payloads that would compete for one request: the same route declared twice from one source level (two packages, or two project files) without `overrides`, and the same path in one tenant scope with method sets that intersect (`GET` and `GET,POST`). Until now one of them was silently never reached. A project or module payload still replaces a package's on the same route, and the boot now says so. Paths of the same shape with different parameter names (`/x/{id}` and `/x/{slug}`) are reported, not refused. A handler whose payload lost its route that way gets an error naming the winner.
 
 ### Fixed
+- Validating many bad items is linear again. Every composing validator copied the whole error list per item, so 64,000 bad list items took 34 s; they now take 0.04 s.
+- A 422 from payload validation holds at most 1,000 fields and 256 KB of field names and messages. The first error always stays, and a `_truncated` entry says how many more were not reported.
 - A route requirement holding its own regex group no longer shifts later path parameters. With `requirements: ['locale' => '(en|uk)']` on `/{locale}/posts/{id}`, `/uk/posts/42` hydrated `id` as `uk`. Parameters are now captured as named groups, and the router and the hydrator build the regex in one place.
 
 ## 2026.12.11.0646 — 2026-12-11
