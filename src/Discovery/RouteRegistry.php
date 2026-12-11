@@ -102,7 +102,7 @@ class RouteRegistry
         if (str_contains($path, '{')) {
             /** @var array<string, mixed> $requirements */
             $requirements = is_array($route['requirements'] ?? null) ? $route['requirements'] : [];
-            $regex = self::compilePattern($path, $requirements);
+            $regex = \Semitexa\Core\Http\RoutePathPattern::compile($path, $requirements)['regex'];
             $this->patternIndex[] = [
                 'route' => $route,
                 'regex' => $regex,
@@ -361,38 +361,6 @@ class RouteRegistry
     public function setTenantContextProvider(\Closure $provider): void
     {
         $this->tenantContextProvider = $provider;
-    }
-
-    /**
-     * Compile a route path pattern into a regex string.
-     *
-     * @param array<string, mixed> $requirements
-     */
-    private static function compilePattern(string $path, array $requirements): string
-    {
-        $placeholders = [];
-        $tempPath = preg_replace_callback(
-            '/\{([^}]+)\}/',
-            static function (array $m) use (&$placeholders, $requirements): string {
-                $placeholder = '__PLACEHOLDER_' . count($placeholders) . '__';
-                $paramName = (string) $m[1];
-                $requirement = $requirements[$paramName] ?? '[^/]+';
-                $placeholders[$placeholder] = '(' . (is_string($requirement) ? $requirement : '[^/]+') . ')';
-                return $placeholder;
-            },
-            $path
-        );
-        if (!is_string($tempPath)) {
-            return '#^$#';
-        }
-
-        $pattern = preg_quote($tempPath, '#');
-
-        foreach ($placeholders as $placeholder => $regex) {
-            $pattern = str_replace($placeholder, $regex, $pattern);
-        }
-
-        return '#^' . $pattern . '$#';
     }
 
     private function currentTenantContext(): ?\Semitexa\Core\Tenant\TenantContextInterface
