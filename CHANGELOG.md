@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.11.2245 — 2026-12-11
 
 ### Changed
 - Boot refuses two payloads that would compete for one request: the same route declared twice from one source level (two packages, or two project files) without `overrides`, and the same path in one tenant scope with method sets that intersect (`GET` and `GET,POST`). Until now one of them was silently never reached. A project or module payload still replaces a package's on the same route, and the boot now says so. Paths of the same shape with different parameter names (`/x/{id}` and `/x/{slug}`) are reported, not refused. A handler whose payload lost its route that way gets an error naming the winner.
