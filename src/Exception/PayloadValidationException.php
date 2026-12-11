@@ -51,7 +51,8 @@ class PayloadValidationException extends ValidationException
 
     /**
      * A request with 200,000 bad list items must not get a 200,000-field
-     * answer. The first error always stays; past either limit the rest is
+     * answer. The first error always stays (its first message cut to fit when
+     * it alone would pass the byte limit); past either limit the rest is
      * dropped and one note says how many fields were not reported. Bytes are
      * field names plus messages, the same measure for the check and the cut,
      * and the cut leaves room for the note itself.
@@ -77,6 +78,12 @@ class PayloadValidationException extends ValidationException
             $size = $sizes[count($kept)];
             if ($kept !== [] && (count($kept) >= self::MAX_FIELDS - 1 || $bytes + $size > self::MAX_BYTES - $noteRoom)) {
                 break;
+            }
+            if ($kept === [] && $size > self::MAX_BYTES - $noteRoom) {
+                // The first error stays, but not past the limit: its first
+                // message is cut to what fits beside the note (UTF-8 kept whole).
+                $messages = [mb_strcut($messages[0] ?? '', 0, max(0, self::MAX_BYTES - $noteRoom - strlen((string) $field)), 'UTF-8')];
+                $size = strlen((string) $field) + strlen($messages[0]);
             }
             $kept[$field] = $messages;
             $bytes += $size;

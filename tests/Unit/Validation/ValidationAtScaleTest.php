@@ -80,6 +80,31 @@ final class ValidationAtScaleTest extends TestCase
     }
 
     #[Test]
+    public function a_first_error_too_long_for_the_note_is_cut_to_fit(): void
+    {
+        $long = str_repeat('m', 262_140);
+        $kept = (new PayloadValidationException(['a' => [$long, 'second'], 'b' => [$long]]))->getErrors();
+
+        $bytes = 0;
+        foreach ($kept as $field => $messages) {
+            $bytes += strlen((string) $field) + array_sum(array_map('strlen', $messages));
+        }
+        self::assertSame(['a', PayloadValidationException::TRUNCATED_FIELD], array_keys($kept));
+        self::assertStringStartsWith('mmmm', $kept['a'][0] ?? '', 'the first error stays');
+        self::assertLessThanOrEqual(PayloadValidationException::MAX_BYTES, $bytes);
+    }
+
+    #[Test]
+    public function a_cut_first_message_stays_valid_utf8(): void
+    {
+        $long = str_repeat('я', 140_000);
+        $kept = (new PayloadValidationException(['a' => [$long], 'b' => ['x']]))->getErrors();
+
+        self::assertTrue(mb_check_encoding($kept['a'][0] ?? 'missing' . "\xff", 'UTF-8'));
+        self::assertNotSame('', $kept['a'][0] ?? '');
+    }
+
+    #[Test]
     public function a_field_named_like_the_note_keeps_its_own_messages(): void
     {
         $errors = [PayloadValidationException::TRUNCATED_FIELD => ['bad']];
