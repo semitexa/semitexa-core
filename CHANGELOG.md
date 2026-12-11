@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+- A route requirement holding its own regex group no longer shifts later path parameters. With `requirements: ['locale' => '(en|uk)']` on `/{locale}/posts/{id}`, `/uk/posts/42` hydrated `id` as `uk`. Parameters are now captured as named groups, and the router and the hydrator build the regex in one place.
+
 ## 2026.12.11.0646 — 2026-12-11
 
 ### Changed

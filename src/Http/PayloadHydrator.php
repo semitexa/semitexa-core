@@ -107,19 +107,19 @@ class PayloadHydrator
     }
 
     /**
-     * Per payload class: the compiled path regex and param name => group index,
+     * Per payload class: the compiled path regex and group name => param name,
      * or false when the class declares no parameterised route. A pure function
      * of the class's route attribute, which cannot change inside a worker, so
      * it is built once instead of re-reading the attribute on every request.
      *
-     * @var array<class-string, array{0: string, 1: array<string, int>}|false>
+     * @var array<class-string, array{0: string, 1: array<string, string>}|false>
      */
     #[WorkerState('Path-parameter plan keyed by payload class; derived from code only.')]
     private static array $pathParamPlans = [];
 
     /**
      * @param class-string $class
-     * @return array{0: string, 1: array<string, int>}|false
+     * @return array{0: string, 1: array<string, string>}|false
      */
     private static function buildPathParamPlan(string $class): array|false
     {
@@ -147,30 +147,9 @@ class PayloadHydrator
             return false;
         }
 
-        if (!preg_match_all('/\{([^}]+)\}/', $routePattern, $paramMatches)) {
-            return false;
-        }
+        $compiled = RoutePathPattern::compile($routePattern, $requirements);
 
-        $pathParams = [];
-        foreach ($paramMatches[1] as $index => $paramName) {
-            $pathParams[$paramName] = $index;
-        }
-
-        $regexPattern = preg_quote($routePattern, '#');
-        $regexPattern = preg_replace_callback(
-            '#\\\{([^}]+)\\\}#',
-            static function (array $m) use ($requirements): string {
-                $paramName = $m[1];
-                $requirement = $requirements[$paramName] ?? '[^/]+';
-                return '(' . (is_string($requirement) ? $requirement : '[^/]+') . ')';
-            },
-            $regexPattern
-        );
-        if (!is_string($regexPattern)) {
-            return false;
-        }
-
-        return ['#^' . $regexPattern . '$#', $pathParams];
+        return [$compiled['regex'], $compiled['groups']];
     }
 
     /**
@@ -193,15 +172,7 @@ class PayloadHydrator
 
         // Match against the raw path, decode only captured values: an encoded
         // slash (%2F) inside a segment must not influence segment splitting.
-        $params = [];
-        foreach ($pathParams as $paramName => $groupIndex) {
-            $captureIndex = $groupIndex + 1;
-            if (isset($matches[$captureIndex])) {
-                $params[$paramName] = rawurldecode($matches[$captureIndex]);
-            }
-        }
-
-        return $params;
+        return array_map(rawurldecode(...), RoutePathPattern::values($pathParams, $matches));
     }
 
     /**
