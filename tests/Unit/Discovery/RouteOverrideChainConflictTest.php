@@ -87,11 +87,47 @@ final class RouteOverrideChainConflictTest extends TestCase
     public function different_tenant_scopes_may_share_a_route(): void
     {
         $conflicts = RouteOverrideChain::crossBucketConflicts([
-            "/\0GET\0tenant:museum" => $this->candidate('Museum\\Home', '/', ['GET']),
-            "/\0GET,POST\0tenant:shop" => $this->candidate('Shop\\Home', '/', ['GET', 'POST']),
+            "/\0GET\0museum" => $this->candidate('Museum\\Home', '/', ['GET'], scopes: ['museum']),
+            "/\0GET,POST\0shop" => $this->candidate('Shop\\Home', '/', ['GET', 'POST'], scopes: ['shop']),
         ]);
 
         self::assertSame(['refuse' => [], 'report' => []], $conflicts);
+    }
+
+    #[Test]
+    public function overlapping_tenant_sets_compete_for_the_shared_tenant(): void
+    {
+        $conflicts = RouteOverrideChain::crossBucketConflicts([
+            "/items\0GET\0a,b" => $this->candidate('Alpha\\Items', '/items', ['GET'], scopes: ['a', 'b']),
+            "/items\0GET,POST\0b,c" => $this->candidate('Beta\\Items', '/items', ['GET', 'POST'], scopes: ['b', 'c']),
+        ]);
+
+        self::assertCount(1, $conflicts['refuse']);
+        self::assertStringContainsString('Alpha\\Items', $conflicts['refuse'][0]);
+    }
+
+    #[Test]
+    public function a_scoped_route_beside_a_shared_one_is_the_tenant_fallback(): void
+    {
+        $conflicts = RouteOverrideChain::crossBucketConflicts([
+            "/\0GET\0shared" => $this->candidate('App\\Home', '/', ['GET']),
+            "/\0GET,POST\0museum" => $this->candidate('Museum\\Home', '/', ['GET', 'POST'], scopes: ['museum']),
+        ]);
+
+        self::assertSame(['refuse' => [], 'report' => []], $conflicts);
+    }
+
+    #[Test]
+    public function a_shadowed_payload_names_the_routes_final_owner(): void
+    {
+        $election = RouteOverrideChain::elect(["/items\0GET\0shared" => [
+            $this->candidate('Vendor\\Items', '/items', ['GET'], priority: 1),
+            $this->candidate('Project\\Items', '/items', ['GET'], priority: 10),
+            $this->candidate('Module\\Items', '/items', ['GET'], priority: 20),
+        ]]);
+
+        self::assertSame(['Module\\Items'], array_column($election['winners'], 'class'));
+        self::assertSame(['Vendor\\Items' => 'Module\\Items', 'Project\\Items' => 'Module\\Items'], $election['shadowedBy']);
     }
 
     #[Test]
@@ -109,9 +145,10 @@ final class RouteOverrideChainConflictTest extends TestCase
 
     /**
      * @param list<string> $methods
+     * @param list<string> $scopes
      * @return array{class: string, file: string, priority: int, overrides: ?string, resolved: array<string, mixed>, module: string, tenantScopes: list<string>}
      */
-    private function candidate(string $class, string $path, array $methods, int $priority = 10, ?string $overrides = null): array
+    private function candidate(string $class, string $path, array $methods, int $priority = 10, ?string $overrides = null, array $scopes = []): array
     {
         return [
             'class' => $class,
@@ -120,7 +157,7 @@ final class RouteOverrideChainConflictTest extends TestCase
             'overrides' => $overrides,
             'resolved' => ['path' => $path, 'methods' => $methods],
             'module' => 'project',
-            'tenantScopes' => [],
+            'tenantScopes' => $scopes,
         ];
     }
 }

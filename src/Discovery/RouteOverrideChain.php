@@ -129,7 +129,9 @@ final class RouteOverrideChain
                 continue;
             }
             foreach ($shadowed as $pair) {
-                $shadowedBy[$pair['shadowed']['class']] = $pair['winner']['class'];
+                // The route's final owner, not the candidate that first replaced
+                // this one: it may have lost the route in turn.
+                $shadowedBy[$pair['shadowed']['class']] = $selected['class'];
                 $reports[] = "{$pair['winner']['class']} ({$pair['winner']['file']}) replaces {$pair['shadowed']['class']} ({$pair['shadowed']['file']}) on the same route without declaring overrides: {$pair['shadowed']['class']} is never reached.";
             }
             $winners[$key] = $selected;
@@ -147,14 +149,15 @@ final class RouteOverrideChain
     public static function shadowedHandlerMessage(string $class, string $winner): string
     {
         return "{$class} has a handler but never gets a request: {$winner} declares the same route from a higher source level and wins it. "
-            . "Make {$winner} declare overrides: {$class}::class, or give one of them another path or methods.";
+            . "Bind that handler to {$winner} instead, or make {$winner} extend {$class} (and declare overrides: {$class}::class), "
+            . "or give one of them another path or methods.";
     }
 
     /**
      * Winners of DIFFERENT buckets that still compete for one request: the same
      * path in the same tenant scope with method sets that intersect (GET and
-     * GET,POST). The router reaches only the first registered, so the other
-     * is refused here. Paths of the same shape with different parameter names
+     * GET,POST) for a tenant that can reach both. The router reaches only the
+     * first registered, so the other is refused here. Paths of the same shape with different parameter names
      * (/x/{id} and /x/{slug}) are returned as reports, not refused: a
      * requirement can still tell them apart.
      *
@@ -170,8 +173,7 @@ final class RouteOverrideChain
             }
             $path = is_string($winner['resolved']['path'] ?? null) ? $winner['resolved']['path'] : '';
             $methods = self::methods($winner['resolved']);
-            $scope = substr($key, (int) strrpos($key, "\0") + 1);
-            $routes[] = ['path' => $path, 'shape' => (string) preg_replace('/\{[^}]+\}/', '{}', $path), 'methods' => $methods, 'scope' => $scope, 'winner' => $winner];
+            $routes[] = ['path' => $path, 'shape' => (string) preg_replace('/\{[^}]+\}/', '{}', $path), 'methods' => $methods, 'winner' => $winner];
         }
 
         $refuse = [];
@@ -182,7 +184,7 @@ final class RouteOverrideChain
                 $a = $routes[$i];
                 $b = $routes[$j];
                 $common = array_values(array_intersect($a['methods'], $b['methods']));
-                if ($a['scope'] !== $b['scope'] || $common === [] || $a['shape'] !== $b['shape']) {
+                if ($common === [] || $a['shape'] !== $b['shape'] || !self::scopesOverlap($a['winner']['tenantScopes'], $b['winner']['tenantScopes'])) {
                     continue;
                 }
                 $pair = "{$a['winner']['class']} ({$a['winner']['file']}) and {$b['winner']['class']} ({$b['winner']['file']})";
@@ -195,6 +197,24 @@ final class RouteOverrideChain
         }
 
         return ['refuse' => $refuse, 'report' => $report];
+    }
+
+    /**
+     * Whether one tenant can reach both routes. Two shared routes compete; two
+     * scoped ones compete when some tenant is in both sets (a,b and b,c share
+     * b). A scoped route beside a shared one does not: the router prefers the
+     * scoped one for its tenants and falls back to the shared one for the rest.
+     *
+     * @param list<string> $a
+     * @param list<string> $b
+     */
+    private static function scopesOverlap(array $a, array $b): bool
+    {
+        if ($a === [] || $b === []) {
+            return $a === $b;
+        }
+
+        return array_intersect($a, $b) !== [];
     }
 
     /**
