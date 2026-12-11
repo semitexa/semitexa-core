@@ -7,6 +7,9 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ## Unreleased
 
+### Changed
+- Boot refuses two payloads that would compete for one request: the same route declared twice from one source level (two packages, or two project files) without `overrides`, and the same path in one tenant scope with method sets that intersect (`GET` and `GET,POST`). Until now one of them was silently never reached. A project or module payload still replaces a package's on the same route, and the boot now says so. Paths of the same shape with different parameter names (`/x/{id}` and `/x/{slug}`) are reported, not refused. A handler whose payload lost its route that way gets an error naming the winner.
+
 ### Fixed
 - A route requirement holding its own regex group no longer shifts later path parameters. With `requirements: ['locale' => '(en|uk)']` on `/{locale}/posts/{id}`, `/uk/posts/42` hydrated `id` as `uk`. Parameters are now captured as named groups, and the router and the hydrator build the regex in one place.
 
