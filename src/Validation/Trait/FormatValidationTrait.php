@@ -16,7 +16,8 @@ namespace Semitexa\Core\Validation\Trait;
  *    legacy {@see EmailValidationTrait}. Suited to user-facing forms.
  *  - {@see validateRfcEmail()} — `filter_var(FILTER_VALIDATE_EMAIL)`,
  *    closer to RFC 5321 + 5322 addr-spec.
- *  - {@see validateUrl()}      — `filter_var(FILTER_VALIDATE_URL)`.
+ *  - {@see validateUrl()}      — `filter_var(FILTER_VALIDATE_URL)`, and
+ *    the scheme is http or https unless the caller names others.
  *  - {@see validateUuid()}     — RFC 4122 textual form, versions 1–8,
  *    case-insensitive.
  *  - {@see validateUlid()}     — canonical 26-char Crockford Base32,
@@ -72,14 +73,20 @@ trait FormatValidationTrait
     }
 
     /**
+     * An absolute URL whose scheme is in `$schemes`: http and https unless the
+     * caller names others. `filter_var` alone accepted `javascript://%0Aalert(1)`,
+     * `data:` and `file:`, and a stored URL is later rendered as a link.
+     *
      * @param array<string, list<string>> $errors
+     * @param list<string> $schemes lowercase scheme names, e.g. ['https', 'ftp']
      */
-    protected function validateUrl(array &$errors, string $field, ?string $value): void
+    protected function validateUrl(array &$errors, string $field, ?string $value, array $schemes = ['http', 'https']): void
     {
         if ($value === null) {
             return;
         }
-        if (filter_var($value, FILTER_VALIDATE_URL) === false) {
+        $scheme = strtolower((string) parse_url($value, PHP_URL_SCHEME));
+        if (filter_var($value, FILTER_VALIDATE_URL) === false || !in_array($scheme, $schemes, true)) {
             $errors[$field] = $errors[$field] ?? [];
             $errors[$field][] = 'This value should be a valid URL.';
         }

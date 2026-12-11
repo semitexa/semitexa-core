@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Changed
+- `validateUrl()` accepts only http and https URLs by default. It accepted any scheme `filter_var` does, so `javascript://%0Aalert(1)`, `data:` and `file:` URLs passed and were later rendered as links. A caller that needs other schemes names them: `$this->validateUrl($errors, 'mirror', $this->mirror, ['https', 'ftp'])`.
+
 ## 2026.12.11.2245 — 2026-12-11
 
 ### Changed

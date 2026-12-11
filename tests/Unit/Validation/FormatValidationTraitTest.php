@@ -68,6 +68,22 @@ final class FormatValidationTraitTest extends TestCase
         yield 'no scheme'   => ['example.com', false];
         yield 'just text'   => ['hello world', false];
         yield 'spaces'      => ['http://example .com', false];
+        // filter_var accepts all of these; a stored URL is rendered as a link.
+        yield 'javascript'  => ['javascript://%0Aalert(1)', false];
+        yield 'data'        => ['data://text/plain,hi', false];
+        yield 'file'        => ['file:///etc/passwd', false];
+        yield 'ftp by default' => ['ftp://example.com/a', false];
+        yield 'upper HTTPS' => ['HTTPS://example.com', true];
+    }
+
+    public function test_url_accepts_the_schemes_the_caller_names(): void
+    {
+        $errors = [];
+        self::host()->url($errors, 'f', 'ftp://example.com/a', ['ftp']);
+        self::assertSame([], $errors);
+
+        self::host()->url($errors, 'f', 'https://example.com', ['ftp']);
+        self::assertSame(['f' => ['This value should be a valid URL.']], $errors, 'naming schemes replaces the default');
     }
 
     /** @dataProvider urls */
@@ -277,7 +293,8 @@ final class FormatValidationTraitTest extends TestCase
             /** @param array<string, list<string>> $errors */
             public function rfcEmail(array &$errors, string $f, ?string $v): void { $this->validateRfcEmail($errors, $f, $v); }
             /** @param array<string, list<string>> $errors */
-            public function url(array &$errors, string $f, ?string $v): void      { $this->validateUrl($errors, $f, $v); }
+            /** @param list<string> $schemes */
+            public function url(array &$errors, string $f, ?string $v, array $schemes = ['http', 'https']): void { $this->validateUrl($errors, $f, $v, $schemes); }
             /** @param array<string, list<string>> $errors */
             public function uuid(array &$errors, string $f, ?string $v): void     { $this->validateUuid($errors, $f, $v); }
             /** @param array<string, list<string>> $errors */
