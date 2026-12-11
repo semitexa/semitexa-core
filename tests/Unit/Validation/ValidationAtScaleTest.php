@@ -95,6 +95,18 @@ final class ValidationAtScaleTest extends TestCase
     }
 
     #[Test]
+    public function a_lone_oversized_error_says_it_was_cut_not_that_fields_were_dropped(): void
+    {
+        $kept = (new PayloadValidationException(['a' => [str_repeat('x', 300_000)]]))->getErrors();
+
+        self::assertSame(['a', PayloadValidationException::TRUNCATED_FIELD], array_keys($kept));
+        self::assertSame(
+            ['Every failed field is reported. The first message was cut to fit the response limit.'],
+            $kept[PayloadValidationException::TRUNCATED_FIELD] ?? null,
+        );
+    }
+
+    #[Test]
     public function a_cut_first_message_stays_valid_utf8(): void
     {
         $long = str_repeat('я', 140_000);

@@ -71,7 +71,8 @@ class PayloadValidationException extends ValidationException
             return $errors;
         }
 
-        $noteRoom = strlen(self::TRUNCATED_FIELD) + strlen(self::note(PHP_INT_MAX, PHP_INT_MAX));
+        $noteRoom = strlen(self::TRUNCATED_FIELD) + strlen(self::note(PHP_INT_MAX, PHP_INT_MAX, true));
+        $cut = false;
         $kept = [];
         $bytes = 0;
         foreach ($errors as $field => $messages) {
@@ -84,19 +85,24 @@ class PayloadValidationException extends ValidationException
                 // message is cut to what fits beside the note (UTF-8 kept whole).
                 $messages = [mb_strcut($messages[0] ?? '', 0, max(0, self::MAX_BYTES - $noteRoom - strlen((string) $field)), 'UTF-8')];
                 $size = strlen((string) $field) + strlen($messages[0]);
+                $cut = true;
             }
             $kept[$field] = $messages;
             $bytes += $size;
         }
         $reported = count($kept);
         // A field the payload itself named _truncated keeps its messages; the note joins them.
-        $kept[self::TRUNCATED_FIELD] = [...($kept[self::TRUNCATED_FIELD] ?? []), self::note($reported, count($errors) - $reported)];
+        $kept[self::TRUNCATED_FIELD] = [...($kept[self::TRUNCATED_FIELD] ?? []), self::note($reported, count($errors) - $reported, $cut)];
 
         return $kept;
     }
 
-    private static function note(int $reported, int $dropped): string
+    private static function note(int $reported, int $dropped, bool $cut): string
     {
-        return sprintf('Validation stopped reporting after %d failed fields; %d more were not reported.', $reported, $dropped);
+        $note = $dropped > 0
+            ? sprintf('Validation stopped reporting after %d failed fields; %d more were not reported.', $reported, $dropped)
+            : 'Every failed field is reported.';
+
+        return $cut ? $note . ' The first message was cut to fit the response limit.' : $note;
     }
 }
