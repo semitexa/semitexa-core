@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.11.0646 — 2026-12-11
 
 ### Changed
 - core declares a conflict on `semitexa/locale` older than 2026.07.07.1936. core's locale phase calls `LocaleBootstrapper::getEffectiveConfig()`, `LocaleContextStore::getSupportedLocales()` and the bootstrapper's `packProvider:` argument (`LocalePackProviderInterface`), which an older locale lacks; composer now refuses that pair instead of failing on the first localized request.
