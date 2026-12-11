@@ -37,6 +37,45 @@ class PayloadValidationException extends ValidationException
      */
     public function __construct(array $errors, public readonly ?object $payload = null)
     {
-        parent::__construct($errors);
+        parent::__construct(self::capped($errors));
+    }
+
+    /** At most this many entries in the 422, the cut-short note included. */
+    public const int MAX_FIELDS = 1000;
+
+    /** At most this many bytes of field names plus messages in the 422. */
+    public const int MAX_BYTES = 262_144;
+
+    /** The field that says the list was cut short. */
+    public const string TRUNCATED_FIELD = '_truncated';
+
+    /**
+     * A request with 200,000 bad list items must not get a 200,000-field
+     * answer. The first error always stays; past either limit the rest is
+     * dropped and one entry says how many fields were not reported.
+     *
+     * @param array<string, list<string>> $errors
+     * @return array<string, list<string>>
+     */
+    private static function capped(array $errors): array
+    {
+        if (count($errors) <= self::MAX_FIELDS && strlen(serialize($errors)) <= self::MAX_BYTES) {
+            return $errors;
+        }
+
+        $kept = [];
+        $bytes = 0;
+        foreach ($errors as $field => $messages) {
+            $size = strlen($field) + array_sum(array_map('strlen', $messages));
+            if ($kept !== [] && (count($kept) >= self::MAX_FIELDS - 1 || $bytes + $size > self::MAX_BYTES)) {
+                break;
+            }
+            $kept[$field] = $messages;
+            $bytes += $size;
+        }
+        $dropped = count($errors) - count($kept);
+        $kept[self::TRUNCATED_FIELD] = [sprintf('Validation stopped reporting after %d failed fields; %d more were not reported.', count($kept), $dropped)];
+
+        return $kept;
     }
 }
