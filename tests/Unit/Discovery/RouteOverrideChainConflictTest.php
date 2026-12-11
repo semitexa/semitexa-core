@@ -131,6 +131,19 @@ final class RouteOverrideChainConflictTest extends TestCase
     }
 
     #[Test]
+    public function an_implicit_replacement_takes_the_route_from_the_whole_override_chain(): void
+    {
+        $election = RouteOverrideChain::elect(["/items\0GET\0shared" => [
+            $this->candidate('Vendor\\Items', '/items', ['GET'], priority: 1),
+            $this->candidate('Project\\Items', '/items', ['GET'], priority: 10, overrides: 'Vendor\\Items'),
+            $this->candidate('Module\\Items', '/items', ['GET'], priority: 20),
+        ]]);
+
+        self::assertSame(['Module\\Items'], array_column($election['winners'], 'class'));
+        self::assertSame(['Vendor\\Items' => 'Module\\Items', 'Project\\Items' => 'Module\\Items'], $election['shadowedBy']);
+    }
+
+    #[Test]
     public function paths_of_one_shape_are_reported_not_refused(): void
     {
         $conflicts = RouteOverrideChain::crossBucketConflicts([

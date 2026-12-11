@@ -77,6 +77,10 @@ final class RouteOverrideChain
         usort($candidates, static fn (array $a, array $b): int => $a['priority'] <=> $b['priority']);
 
         $head = null;
+        // The current head's chain: the head and every payload it overrides,
+        // directly or through the payloads it overrides. An implicit
+        // replacement takes the route from all of them.
+        $chain = [];
         foreach ($candidates as $c) {
             $overrides = $c['overrides'];
             if ($overrides === null || $overrides === '') {
@@ -87,9 +91,12 @@ final class RouteOverrideChain
                             "Only one would ever be reached. Give one of them overrides: {$head['class']}::class, or change its path or methods."
                         );
                     }
-                    $shadowed[] = ['winner' => $c, 'shadowed' => $head];
+                    foreach ($chain as $member) {
+                        $shadowed[] = ['winner' => $c, 'shadowed' => $member];
+                    }
                 }
                 $head = $c;
+                $chain = [$c];
                 continue;
             }
             if ($head === null) {
@@ -106,6 +113,7 @@ final class RouteOverrideChain
                 );
             }
             $head = $c;
+            $chain[] = $c;
         }
         return $head;
     }
