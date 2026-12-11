@@ -8,7 +8,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Changed
-- core declares a conflict on `semitexa/locale` older than 2026.07.07.1936. core's locale phase calls `LocaleBootstrapper::getEffectiveConfig()`, `LocaleContextStore::getSupportedLocales()`, `CookieLocaleResolver::DEFAULT_COOKIE_NAME` and the bootstrapper's `packProvider:` argument, which an older locale lacks; composer now refuses that pair instead of failing on the first localized request.
+- core declares a conflict on `semitexa/locale` older than 2026.07.07.1936. core's locale phase calls `LocaleBootstrapper::getEffectiveConfig()`, `LocaleContextStore::getSupportedLocales()` and the bootstrapper's `packProvider:` argument (`LocalePackProviderInterface`), which an older locale lacks; composer now refuses that pair instead of failing on the first localized request.
 - `lint:templates` no longer asks for a CSRF field in a POST form whose Twig action holds another site's URL when the form, or the submit button whose `formaction` it is, says a bare `data-csrf-external` (no value). The marker is the author's word; the lint does not check where the action points. A token there would go to that site. An action that begins with a path, and a marker in a tag with a `{% %}` block, are still checked.
 
 ## 2026.12.10.1734 — 2026-12-10
