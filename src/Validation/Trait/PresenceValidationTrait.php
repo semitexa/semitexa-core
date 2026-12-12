@@ -59,6 +59,11 @@ trait PresenceValidationTrait
 
     /**
      * Rejects null, '', whitespace-only strings, and empty arrays.
+     * Whitespace is Unicode's: a no-break space (U+00A0), an ideographic
+     * space (U+3000) and the other space separators are blank too, as
+     * trim() alone would let a pasted U+00A0 through as a name.
+     * A text field that must be filled wants this check: validateRequired()
+     * only refuses null, which a non-nullable string never is.
      * Non-string/non-array scalars (int, float, bool) are accepted —
      * "blank" only makes sense for textual or list inputs.
      *
@@ -72,7 +77,7 @@ trait PresenceValidationTrait
             return;
         }
 
-        if (is_string($value) && trim($value) === '') {
+        if (is_string($value) && self::isBlankText($value)) {
             $errors[$field] = $errors[$field] ?? [];
             $errors[$field][] = 'This value should not be blank.';
             return;
@@ -95,7 +100,7 @@ trait PresenceValidationTrait
         if ($value === null) {
             return;
         }
-        if (is_string($value) && trim($value) === '') {
+        if (is_string($value) && self::isBlankText($value)) {
             return;
         }
         if (is_array($value) && $value === []) {
@@ -126,5 +131,15 @@ trait PresenceValidationTrait
             $errors[$field] = $errors[$field] ?? [];
             $errors[$field][] = 'This value should be null.';
         }
+    }
+
+    /** Only whitespace, Unicode's included (validateNotBlank and validateBlank read it alike). */
+    private static function isBlankText(string $value): bool
+    {
+        if (trim($value) === '') {
+            return true;
+        }
+        // Not valid UTF-8: preg_match gives false, and the value counts as text.
+        return preg_match('/^[\s\p{Z}]+$/Du', $value) === 1;
     }
 }
