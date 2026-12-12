@@ -28,7 +28,7 @@ use InvalidArgumentException;
  *  - The value compared is the user's, so it is read strictly: a date
  *    (`2030-01-01`, midnight in PHP's default timezone) or an RFC 3339
  *    datetime with its offset (`2030-01-01T10:00:00+02:00`, `...Z`,
- *    fractional seconds allowed), and it must name a real day and time.
+ *    fractional seconds of any length, kept to the microsecond), and it must name a real day and time.
  *    `tomorrow`, `+1 year`, `next monday`, `@1893456000` and `2030-02-31`
  *    add 'This value should be a valid datetime.' instead of being compared.
  *  - {@see validatePast()} / {@see validateFuture()} accept an injected
@@ -286,7 +286,7 @@ trait DateTimeValidationTrait
         if ($value instanceof DateTimeInterface) {
             return $value;
         }
-        if (preg_match('/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/D', $value, $m) !== 1) {
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/D', $value, $m) !== 1) {
             return null;
         }
         try {

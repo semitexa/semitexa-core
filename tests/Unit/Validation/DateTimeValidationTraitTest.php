@@ -134,7 +134,7 @@ final class DateTimeValidationTraitTest extends TestCase
     public function test_a_date_and_an_rfc3339_datetime_are_compared(): void
     {
         $now = new DateTimeImmutable('2026-06-01T00:00:00+00:00');
-        foreach (['2030-01-01', '2030-01-01T10:00:00+02:00', '2030-01-01T10:00:00Z', '2030-01-01T10:00:00.250-05:00', '2030-01-01T10:00:00+23:59'] as $value) {
+        foreach (['2030-01-01', '2030-01-01T10:00:00+02:00', '2030-01-01T10:00:00Z', '2030-01-01T10:00:00.250-05:00', '2030-01-01T10:00:00+23:59', '2030-01-01T10:00:00.2500000Z', '2030-01-01T10:00:00.123456789+02:00'] as $value) {
             $errors = [];
             self::host()->future($errors, 'f', $value, $now);
             self::assertSame([], $errors, $value);
