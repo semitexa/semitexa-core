@@ -9,6 +9,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Changed
 - `validateUrl()` accepts only http and https URLs by default. It accepted any scheme `filter_var` does, so `javascript://%0Aalert(1)`, `data:` and `file:` URLs passed and were later rendered as links. A caller that needs other schemes names them: `$this->validateUrl($errors, 'mirror', $this->mirror, ['https', 'ftp'])`.
+- A blank (`''`) or `null` value for a non-nullable `int` or `float` payload field is a 422 naming the field, in every hydration mode, as `' '` and `'abc'` already were. It became `0`: a form whose quantity was left empty ordered zero items. A nullable field (`?int`) still takes a blank as `null`, an absent field keeps its default, and a `bool` still reads a blank as `false` (an unticked checkbox). A query parameter sent empty (`?page=`) to an `int` setter is refused the same way: make the setter `?int` if a blank should mean "not given".
 
 ## 2026.12.11.2245 — 2026-12-11
 
