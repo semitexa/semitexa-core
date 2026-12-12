@@ -120,7 +120,7 @@ final class DateTimeValidationTraitTest extends TestCase
     public function test_relative_and_impossible_user_values_are_not_compared(): void
     {
         $now = new DateTimeImmutable('2026-06-01T00:00:00+00:00');
-        foreach (['tomorrow', '+1 year', 'next monday', '@1893456000', '2030-02-31', '2030-01-01T24:00:00+00:00', '2030-01-01 10:00:00', '2030-01-01T10:00:00', ' 2030-01-01', "2030-01-01\n"] as $value) {
+        foreach (['tomorrow', '+1 year', 'next monday', '@1893456000', '2030-02-31', '2030-01-01T24:00:00+00:00', '2030-01-01 10:00:00', '2030-01-01T10:00:00', ' 2030-01-01', "2030-01-01\n", '2030-01-01T10:00:00+24:00', '2030-01-01T10:00:00+05:60'] as $value) {
             $errors = [];
             self::host()->future($errors, 'f', $value, $now);
             self::assertSame(['f' => ['This value should be a valid datetime.']], $errors, var_export($value, true));
@@ -134,7 +134,7 @@ final class DateTimeValidationTraitTest extends TestCase
     public function test_a_date_and_an_rfc3339_datetime_are_compared(): void
     {
         $now = new DateTimeImmutable('2026-06-01T00:00:00+00:00');
-        foreach (['2030-01-01', '2030-01-01T10:00:00+02:00', '2030-01-01T10:00:00Z', '2030-01-01T10:00:00.250-05:00'] as $value) {
+        foreach (['2030-01-01', '2030-01-01T10:00:00+02:00', '2030-01-01T10:00:00Z', '2030-01-01T10:00:00.250-05:00', '2030-01-01T10:00:00+23:59'] as $value) {
             $errors = [];
             self::host()->future($errors, 'f', $value, $now);
             self::assertSame([], $errors, $value);
