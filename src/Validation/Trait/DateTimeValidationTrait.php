@@ -23,9 +23,14 @@ use InvalidArgumentException;
  *    matches the original input. This catches `2025-02-30` (parses as
  *    "2025-03-02" but does not round-trip) and other implicit corrections.
  *  - Threshold inputs to {@see validateBefore()} / {@see validateAfter()}
- *    are developer-supplied. An unparseable threshold throws
- *    {@see InvalidArgumentException}; an unparseable value adds a
- *    validation error.
+ *    are developer-supplied and may be relative (`'+1 day'`). An
+ *    unparseable threshold throws {@see InvalidArgumentException}.
+ *  - The value compared is the user's, so it is read strictly: a date
+ *    (`2030-01-01`, midnight in PHP's default timezone) or an RFC 3339
+ *    datetime with its offset (`2030-01-01T10:00:00+02:00`, `...Z`,
+ *    fractional seconds allowed), and it must name a real day and time.
+ *    `tomorrow`, `+1 year`, `next monday`, `@1893456000` and `2030-02-31`
+ *    add 'This value should be a valid datetime.' instead of being compared.
  *  - {@see validatePast()} / {@see validateFuture()} accept an injected
  *    `$now` for deterministic testing; passing `null` resolves to
  *    `new DateTimeImmutable()`.
@@ -271,15 +276,29 @@ trait DateTimeValidationTrait
         }
     }
 
+    /**
+     * A user value is read only in the two shapes the class doc names: PHP's
+     * own parser would take 'tomorrow' or '@1893456000' and roll 2030-02-31
+     * over to March, so a comparison would pass on a value no form sends.
+     */
     private function coerceUserDateTime(DateTimeInterface|string $value): ?DateTimeInterface
     {
         if ($value instanceof DateTimeInterface) {
             return $value;
         }
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2}))?$/D', $value, $m) !== 1) {
+            return null;
+        }
         try {
-            return new DateTimeImmutable($value);
+            $parsed = new DateTimeImmutable(isset($m[2]) ? $value : $m[1] . ' 00:00:00');
         } catch (Exception) {
             return null;
         }
+        // The parser rolls an impossible day or time over (02-31 to 03-03, 24:00 to the next day): it must read back as written.
+        if ($parsed->format('Y-m-d') !== $m[1] || (isset($m[2]) && $parsed->format('H:i:s') !== $m[2])) {
+            return null;
+        }
+
+        return $parsed;
     }
 }
