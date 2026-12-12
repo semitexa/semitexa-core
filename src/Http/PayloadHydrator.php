@@ -317,8 +317,17 @@ class PayloadHydrator
     private static function castToType(mixed $value, string $type, string $fieldName = '', bool $strict = false): mixed
     {
         if ($value === null || $value === '') {
+            // A blank or null number under a non-nullable int or float is a
+            // 422 naming the field, as ' ' and 'abc' are: it became 0, and a
+            // form left empty ordered zero items or paid zero. A nullable
+            // field took null before it got here; an absent field keeps its
+            // default (no setter runs). A bool keeps checkbox semantics: an
+            // unticked or empty box is false.
+            if (self::isNumericType($type)) {
+                throw new TypeMismatchException($fieldName, $type, $value);
+            }
+
             return match ($type) {
-                'int', 'float' => 0,
                 'bool' => false,
                 'string' => '',
                 'array' => [],
