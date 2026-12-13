@@ -108,7 +108,13 @@ final class EventListenerRegistry
         }
 
         foreach ($this->listenersByEvent as $eventClass => $list) {
-            usort($this->listenersByEvent[$eventClass], fn($a, $b) => ($a['priority'] <=> $b['priority']));
+            // A tie is broken by class name: discovery order follows the class
+            // map and the filesystem, so it differed between machines, workers
+            // and autoload states, and so did which tied listener ran first.
+            usort(
+                $this->listenersByEvent[$eventClass],
+                static fn (array $a, array $b): int => ($a['priority'] <=> $b['priority']) ?: strcmp($a['class'], $b['class']),
+            );
         }
         $this->built = true;
     }

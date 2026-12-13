@@ -65,7 +65,19 @@ final class ProjectListenerLocationTest extends TestCase
     {
         $registry = new EventListenerRegistry($this->discoveryReturning([self::DOCUMENTED, self::OLDER]), new ModuleRegistry());
 
-        self::assertSame([self::DOCUMENTED, self::OLDER], array_column($registry->getListeners(ProjectListenerProbeEvent::class), 'class'));
+        // Tied at priority 0: listed by class name (…\Application\Event\… before …\Application\Handler\…).
+        self::assertSame([self::OLDER, self::DOCUMENTED], array_column($registry->getListeners(ProjectListenerProbeEvent::class), 'class'));
+    }
+
+    #[Test]
+    public function tied_listeners_run_in_class_name_order_whatever_order_discovery_finds_them(): void
+    {
+        $ordered = [self::OLDER, self::DOCUMENTED];
+        foreach ([[self::DOCUMENTED, self::OLDER], [self::OLDER, self::DOCUMENTED]] as $found) {
+            $registry = new EventListenerRegistry($this->discoveryReturning($found), new ModuleRegistry());
+
+            self::assertSame($ordered, array_column($registry->getListeners(ProjectListenerProbeEvent::class), 'class'));
+        }
     }
 
     #[Test]
@@ -87,7 +99,7 @@ final class ProjectListenerLocationTest extends TestCase
         $diagnostics = BootDiagnostics::begin();
         $registry = new EventListenerRegistry($this->discoveryReturning([self::DOCUMENTED, self::OLDER]), new ModuleRegistry());
 
-        self::assertSame([self::DOCUMENTED, self::OLDER], array_column($registry->getListeners(ProjectListenerProbeEvent::class), 'class'));
+        self::assertSame([self::OLDER, self::DOCUMENTED], array_column($registry->getListeners(ProjectListenerProbeEvent::class), 'class'));
         self::assertSame([], $this->registryWarnings($diagnostics));
     }
 
