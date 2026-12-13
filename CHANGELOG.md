@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.13.1727 — 2026-12-13
 
 ### Changed
 - `validateNotBlank()` counts a string of only Unicode whitespace as blank: a no-break space (U+00A0, what a paste from a web page often carries), an ideographic space and the other space separators, not only what `trim()` strips. A name of one U+00A0 passed. `validateBlank()`, the conditional validators (`validateSometimes()` skips a blank value; `validateRequiredIf()`, `validateProhibitedIf()`, `validateRequiredWith()`, `validateRequiredWithout()`) and the setter-time `requireNotBlank()` read blank the same way, from one definition (`Semitexa\Core\Validation\BlankText`). For a text field that must be filled, use `validateNotBlank()`: `validateRequired()` refuses only `null`, which a non-nullable `string` never is.
