@@ -18,6 +18,11 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   map and the filesystem, so two machines or two workers could run tied
   listeners in a different order.
 
+- `queue:work` no longer declares `--timeout`. The option was documented as a
+  worker timeout but never read, and a job attempt has no time limit, so a
+  worker started with `--timeout=30` ran without one. Passing it is now an
+  error naming the unknown option. Remove it from supervisor commands.
+
 ### Security
 
 - A payload setter whose parameter is marked `#[\SensitiveParameter]` no longer

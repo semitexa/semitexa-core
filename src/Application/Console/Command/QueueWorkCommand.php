@@ -8,7 +8,6 @@ use Semitexa\Core\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
 use Symfony\Component\Console\Input\InputInterface;
-use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 
@@ -20,8 +19,9 @@ class QueueWorkCommand extends Command
         $this->setName('queue:work')
             ->setDescription('Run a queue worker (processes queued listeners and handlers enqueued with execution: queued)')
             ->addArgument('transport', InputArgument::OPTIONAL, 'Transport: nats or in-memory (default from EVENTS_ASYNC)', null)
-            ->addArgument('queue', InputArgument::OPTIONAL, 'Queue name (default from EVENTS_QUEUE_DEFAULT)', null)
-            ->addOption('timeout', 't', InputOption::VALUE_OPTIONAL, 'Worker timeout in seconds', null);
+            ->addArgument('queue', InputArgument::OPTIONAL, 'Queue name (default from EVENTS_QUEUE_DEFAULT)', null);
+        // No --timeout: it was declared and documented but never read, and a job
+        // attempt has no time limit. An unknown option is refused, not ignored.
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
