@@ -132,7 +132,9 @@ class RequestFactory
             }
 
             if ($entry instanceof UploadedFile) {
-                $out[$field] = $entry;
+                if ($entry->errorCode !== UPLOAD_ERR_NO_FILE) {
+                    $out[$field] = $entry;
+                }
                 continue;
             }
 
@@ -143,28 +145,44 @@ class RequestFactory
             // Already a list of UploadedFile — accept as-is.
             if (array_is_list($entry) && self::isUploadedFileList($entry)) {
                 /** @var list<UploadedFile> $entry */
-                $out[$field] = $entry;
+                $sent = array_values(array_filter($entry, static fn (UploadedFile $f): bool => $f->errorCode !== UPLOAD_ERR_NO_FILE));
+                if ($sent !== []) {
+                    $out[$field] = $sent;
+                }
                 continue;
             }
 
             // Shape 2: single-file scalar entry from Swoole.
+            // An empty file input arrives as an entry with UPLOAD_ERR_NO_FILE: nothing
+            // was sent, so the field is absent, as it is for an empty text input left
+            // out of the form. A ?UploadedFile setter used to get an object here.
             if (isset($entry['name']) && !is_array($entry['name'])) {
-                /** @var array<string, mixed> $entry */
-                $out[$field] = UploadedFile::fromSwooleEntry($field, $entry);
+                if (!self::isNoFile($entry)) {
+                    /** @var array<string, mixed> $entry */
+                    $out[$field] = UploadedFile::fromSwooleEntry($field, $entry);
+                }
                 continue;
             }
 
             // Shape 3a: list of single-file entries.
             if (array_is_list($entry)) {
                 $list = [];
+                $fileShaped = false;
                 foreach ($entry as $sub) {
                     if (is_array($sub) && isset($sub['name']) && !is_array($sub['name'])) {
-                        /** @var array<string, mixed> $sub */
-                        $list[] = UploadedFile::fromSwooleEntry($field, $sub);
+                        $fileShaped = true;
+                        if (!self::isNoFile($sub)) {
+                            /** @var array<string, mixed> $sub */
+                            $list[] = UploadedFile::fromSwooleEntry($field, $sub);
+                        }
                     }
                 }
                 if ($list !== []) {
                     $out[$field] = $list;
+                    continue;
+                }
+                if ($fileShaped) {
+                    // `name[]` with every input left empty: the field is absent.
                     continue;
                 }
                 // No file entries in it: a list of groups, items[0][avatar], which Shape 4 names.
@@ -195,6 +213,14 @@ class RequestFactory
         }
 
         return $out;
+    }
+
+    /** @param array<mixed> $entry */
+    private static function isNoFile(array $entry): bool
+    {
+        $error = $entry['error'] ?? UPLOAD_ERR_OK;
+
+        return is_numeric($error) && (int) $error === UPLOAD_ERR_NO_FILE;
     }
 
     private static function isStringList(mixed $value): bool
@@ -243,6 +269,9 @@ class RequestFactory
 
         $list = [];
         for ($i = 0; $i < $count; $i++) {
+            if (self::isNoFile(['error' => $errors[$i] ?? UPLOAD_ERR_OK])) {
+                continue;
+            }
             $list[] = UploadedFile::fromSwooleEntry($field, [
                 'name' => $names[$i] ?? '',
                 'type' => $types[$i] ?? '',

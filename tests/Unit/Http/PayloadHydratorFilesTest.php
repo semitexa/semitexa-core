@@ -63,6 +63,27 @@ final class PayloadHydratorFilesTest extends TestCase
         self::assertNull($dto->getDocument());
     }
 
+    /** An empty file input arrives as an UPLOAD_ERR_NO_FILE entry: nothing was sent, so the setter is not given an object. */
+    #[Test]
+    public function an_empty_file_input_leaves_a_nullable_file_setter_null(): void
+    {
+        $request = RequestFactory::fromArray([
+            'method' => 'POST',
+            'uri' => '/upload',
+            'post' => ['title' => 'Left empty'],
+            'files' => [
+                'document' => ['name' => '', 'type' => '', 'tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0],
+            ],
+        ]);
+
+        $dto = new HydratorFilesFixturePayload();
+        PayloadHydrator::hydrate($dto, $request);
+
+        self::assertNull($dto->getDocument());
+        self::assertFalse($request->hasFile('document'));
+        self::assertNull($request->getFile('document'));
+    }
+
     #[Test]
     public function two_files_or_text_under_a_single_file_field_name_the_field(): void
     {

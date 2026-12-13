@@ -23,6 +23,10 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   worker started with `--timeout=30` ran without one. Passing it is now an
   error naming the unknown option. Remove it from supervisor commands.
 
+### Fixed
+
+- An empty file input is no upload. Swoole delivers it as an entry with `UPLOAD_ERR_NO_FILE`, and it used to reach a `?UploadedFile` setter as an object, or a setter typed `UploadedFile` as a failed upload (a 422 "No file was uploaded" on a form whose file is optional). Now the field is absent, as an empty text input left out of the form is: `hasFile()` is `false`, a nullable setter stays `null`, and a `name[]` list keeps only the files that were sent. A failed upload (partial, no temp dir, cannot write) is still delivered with its error.
+
 ### Security
 
 - A payload setter whose parameter is marked `#[\SensitiveParameter]` no longer
