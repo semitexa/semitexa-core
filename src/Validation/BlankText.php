@@ -7,8 +7,9 @@ namespace Semitexa\Core\Validation;
 /**
  * The one definition of blank text the validation traits share
  * (validateNotBlank, validateBlank, validateSometimes, validateRequiredIf):
- * only whitespace, Unicode's included. A no-break space (U+00A0) and the
- * other space separators are blank, which trim() alone misses.
+ * nothing but what trim() strips (ASCII whitespace and NUL), \s, and
+ * Unicode's space separators (\p{Z}). A no-break space (U+00A0) and the
+ * other separators are blank, which trim() alone misses.
  */
 final class BlankText
 {

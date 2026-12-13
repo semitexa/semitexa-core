@@ -144,6 +144,31 @@ final class ConditionalValidationTraitTest extends TestCase
         self::assertSame(['a' => ['rule-failure-on-value']], $errors);
     }
 
+    /** An optional field: validateSometimes() skips what validateNotBlank() inside it would refuse, by one definition of blank. */
+    public function test_sometimes_skips_a_value_its_not_blank_callback_would_refuse(): void
+    {
+        $host = new class () {
+            use ConditionalValidationTrait;
+            use \Semitexa\Core\Validation\Trait\PresenceValidationTrait;
+
+            /** @return array<string, list<string>> */
+            public function optionalName(mixed $value): array
+            {
+                $errors = [];
+                $this->validateSometimes($errors, 'name', $value, function (array &$e, string $f, mixed $v): void {
+                    $this->validateNotBlank($e, $f, $v);
+                });
+
+                return $errors;
+            }
+        };
+
+        foreach ([null, '', '   ', "\u{00A0}", "\u{3000}\t"] as $blank) {
+            self::assertSame([], $host->optionalName($blank), var_export($blank, true));
+        }
+        self::assertSame([], $host->optionalName('Ann'));
+    }
+
     private static function host(): object
     {
         return new class () {
