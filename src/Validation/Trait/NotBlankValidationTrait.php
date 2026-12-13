@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Validation\Trait;
 
 use Semitexa\Core\Exception\ValidationException;
+use Semitexa\Core\Validation\BlankText;
 
 /**
  * Setter-time "must not be blank" assertion.
@@ -37,17 +38,16 @@ use Semitexa\Core\Exception\ValidationException;
 trait NotBlankValidationTrait
 {
     /**
-     * @throws ValidationException when the trimmed value is empty.
+     * @throws ValidationException when the value is only whitespace, Unicode's included ({@see BlankText}).
      */
     protected function requireNotBlank(
         string $field,
         string $value,
         string $message = 'Must not be blank.',
     ): string {
-        $trimmed = trim($value);
-        if ($trimmed === '') {
+        if (BlankText::is($value)) {
             throw new ValidationException([$field => [$message]]);
         }
-        return $trimmed;
+        return trim($value);
     }
 }

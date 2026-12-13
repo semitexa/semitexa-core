@@ -50,6 +50,8 @@ final class PresenceValidationTraitTest extends TestCase
         yield 'empty string'     => [''];
         yield 'whitespace string'=> ['  '];
         yield 'tab+newline'      => ["\t\n"];
+        yield 'no-break space'   => ["\u{00A0}"];
+        yield 'spaces of every kind' => [" \u{00A0}\u{2007}\u{202F}\u{3000}\t"];
         yield 'empty array'      => [[]];
     }
 
@@ -72,6 +74,8 @@ final class PresenceValidationTraitTest extends TestCase
         yield 'non-empty string'    => ['hello'];
         yield 'whitespace+content'  => ['  ok  '];
         yield 'zero string'         => ['0'];
+        yield 'text between no-break spaces' => ["\u{00A0}ok\u{00A0}"];
+        yield 'invalid utf-8'       => ["\xC3"];
         yield 'non-empty array'     => [['a']];
         yield 'zero int'            => [0];
         yield 'false bool'          => [false];
@@ -96,6 +100,7 @@ final class PresenceValidationTraitTest extends TestCase
         $h->blank($errors, 'b', '');
         $h->blank($errors, 'c', '   ');
         $h->blank($errors, 'd', []);
+        $h->blank($errors, 'e', "\u{00A0}\u{3000}");
 
         self::assertSame([], $errors);
     }

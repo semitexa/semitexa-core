@@ -114,16 +114,19 @@ final class ConditionalValidationTraitTest extends TestCase
         $h->applySometimes($errors, 'b', '', $cb);
         $h->applySometimes($errors, 'c', '   ', $cb);
         $h->applySometimes($errors, 'd', [], $cb);
+        $h->applySometimes($errors, 'nbsp', "\u{00A0}", $cb);
         self::assertSame([], $errors);
 
         $h->applySometimes($errors, 'e', 'present', $cb);
         $h->applySometimes($errors, 'f', 0, $cb);
         $h->applySometimes($errors, 'g', false, $cb);
+        $h->applySometimes($errors, 'h', "\xC3", $cb);
         self::assertSame(
             [
                 'e' => ['inner-error'],
                 'f' => ['inner-error'],
                 'g' => ['inner-error'],
+                'h' => ['inner-error'],
             ],
             $errors,
         );
@@ -139,6 +142,47 @@ final class ConditionalValidationTraitTest extends TestCase
 
         self::host()->applyIf($errors, 'a', 'value', true, $cb);
         self::assertSame(['a' => ['rule-failure-on-value']], $errors);
+    }
+
+    /** An optional field: validateSometimes() skips what validateNotBlank() inside it would refuse, by one definition of blank. */
+    public function test_sometimes_skips_a_value_its_not_blank_callback_would_refuse(): void
+    {
+        $host = new class () {
+            use ConditionalValidationTrait;
+            use \Semitexa\Core\Validation\Trait\PresenceValidationTrait;
+
+            public int $calls = 0;
+
+            /** @return array<string, list<string>> */
+            public function optionalName(mixed $value): array
+            {
+                $errors = [];
+                $this->validateSometimes($errors, 'name', $value, function (array &$e, string $f, mixed $v): void {
+                    $this->calls++;
+                    $this->validateNotBlank($e, $f, $v);
+                });
+
+                return $errors;
+            }
+
+            /** @return array<string, list<string>> */
+            public function requiredName(mixed $value): array
+            {
+                $errors = [];
+                $this->validateNotBlank($errors, 'name', $value);
+
+                return $errors;
+            }
+        };
+
+        foreach ([null, '', '   ', "\u{00A0}", "\u{3000}\t", "\0\u{00A0}"] as $blank) {
+            self::assertSame([], $host->optionalName($blank), var_export($blank, true));
+            // The same value on a required field is refused: the callback was skipped, not passed.
+            self::assertSame(['name' => ['This value should not be blank.']], $host->requiredName($blank), var_export($blank, true));
+        }
+        self::assertSame(0, $host->calls);
+        self::assertSame([], $host->optionalName('Ann'));
+        self::assertSame(1, $host->calls, 'text reaches the callback');
     }
 
     private static function host(): object
