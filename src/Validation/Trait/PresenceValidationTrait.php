@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Validation\Trait;
 
+use Semitexa\Core\Validation\BlankText;
+
 /**
  * Accumulator-style presence validators.
  *
@@ -77,7 +79,7 @@ trait PresenceValidationTrait
             return;
         }
 
-        if (is_string($value) && self::isBlankText($value)) {
+        if (is_string($value) && BlankText::is($value)) {
             $errors[$field] = $errors[$field] ?? [];
             $errors[$field][] = 'This value should not be blank.';
             return;
@@ -100,7 +102,7 @@ trait PresenceValidationTrait
         if ($value === null) {
             return;
         }
-        if (is_string($value) && self::isBlankText($value)) {
+        if (is_string($value) && BlankText::is($value)) {
             return;
         }
         if (is_array($value) && $value === []) {
@@ -131,15 +133,5 @@ trait PresenceValidationTrait
             $errors[$field] = $errors[$field] ?? [];
             $errors[$field][] = 'This value should be null.';
         }
-    }
-
-    /** Only whitespace, Unicode's included (validateNotBlank and validateBlank read it alike). */
-    private static function isBlankText(string $value): bool
-    {
-        if (trim($value) === '') {
-            return true;
-        }
-        // Not valid UTF-8: preg_match gives false, and the value counts as text.
-        return preg_match('/^[\s\p{Z}]+$/Du', $value) === 1;
     }
 }

@@ -114,16 +114,19 @@ final class ConditionalValidationTraitTest extends TestCase
         $h->applySometimes($errors, 'b', '', $cb);
         $h->applySometimes($errors, 'c', '   ', $cb);
         $h->applySometimes($errors, 'd', [], $cb);
+        $h->applySometimes($errors, 'nbsp', "\u{00A0}", $cb);
         self::assertSame([], $errors);
 
         $h->applySometimes($errors, 'e', 'present', $cb);
         $h->applySometimes($errors, 'f', 0, $cb);
         $h->applySometimes($errors, 'g', false, $cb);
+        $h->applySometimes($errors, 'h', "\xC3", $cb);
         self::assertSame(
             [
                 'e' => ['inner-error'],
                 'f' => ['inner-error'],
                 'g' => ['inner-error'],
+                'h' => ['inner-error'],
             ],
             $errors,
         );

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Validation\Trait;
 
+use Semitexa\Core\Validation\BlankText;
 use Semitexa\Core\Validation\ValidatorCall;
 
 /**
@@ -11,8 +12,8 @@ use Semitexa\Core\Validation\ValidatorCall;
  *
  * "Blank" matches the convention used by
  * {@see PresenceValidationTrait::validateNotBlank()}: a value is blank
- * when it is `null`, the empty string, a whitespace-only string, or the
- * empty array. Other scalar values (including `0`, `false`, `'0'`) are
+ * when it is `null`, the empty string, a string of only whitespace
+ * (Unicode's, see {@see BlankText}), or the empty array. Other scalar values (including `0`, `false`, `'0'`) are
  * **not** blank.
  *
  * Callback shape (the canonical accumulator validator):
@@ -144,7 +145,7 @@ trait ConditionalValidationTrait
         if ($value === null) {
             return true;
         }
-        if (is_string($value) && trim($value) === '') {
+        if (is_string($value) && BlankText::is($value)) {
             return true;
         }
         if (is_array($value) && $value === []) {
