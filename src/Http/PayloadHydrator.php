@@ -38,8 +38,10 @@ class PayloadHydrator
     {
         $strict = $httpRequest->strictHydration;
         $pathParams = self::extractPathParams($dto, $httpRequest);
-        $data = self::collectData($httpRequest);
+        $fromQuery = [];
+        $data = self::collectData($httpRequest, $fromQuery);
         $data = array_merge($data, $pathParams);
+        $fromQuery = array_diff_key($fromQuery, $pathParams);
 
         $reflection = new ReflectionClass($dto);
         $mismatches = [];
@@ -69,6 +71,12 @@ class PayloadHydrator
             }
 
             $param = $method->getParameters()[0];
+            // A secret never comes from the URL: query strings land in access
+            // logs, browser history and Referer headers. A parameter marked
+            // #[\SensitiveParameter] takes its value from the body only.
+            if (isset($fromQuery[$key]) && $param->getAttributes(\SensitiveParameter::class) !== []) {
+                continue;
+            }
             $type = $param->getType();
             try {
                 $typedValue = self::castValue($value, $type, $key, $strict);
@@ -184,9 +192,10 @@ class PayloadHydrator
     }
 
     /**
+     * @param array<string, true> $fromQuery filled with the keys whose value came from the query string
      * @return array<string, mixed>
      */
-    private static function collectData(Request $httpRequest): array
+    private static function collectData(Request $httpRequest, array &$fromQuery = []): array
     {
         $data = [];
 
@@ -209,6 +218,7 @@ class PayloadHydrator
         foreach ($httpRequest->query as $key => $value) {
             if (is_string($key) && !array_key_exists($key, $data)) {
                 $data[$key] = $value;
+                $fromQuery[$key] = true;
             }
         }
 
@@ -222,6 +232,7 @@ class PayloadHydrator
                 continue;
             }
             $data[$field] = $upload;
+            unset($fromQuery[$field]);
         }
 
         return $data;
