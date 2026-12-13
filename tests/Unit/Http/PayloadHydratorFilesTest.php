@@ -79,6 +79,7 @@ final class PayloadHydratorFilesTest extends TestCase
         $dto = new HydratorFilesFixturePayload();
         PayloadHydrator::hydrate($dto, $request);
 
+        self::assertSame('Left empty', $dto->getTitle());
         self::assertNull($dto->getDocument());
         self::assertFalse($request->hasFile('document'));
         self::assertNull($request->getFile('document'));
