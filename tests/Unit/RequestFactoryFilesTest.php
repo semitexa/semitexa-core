@@ -199,6 +199,47 @@ final class RequestFactoryFilesTest extends TestCase
         self::assertSame([], RequestFactory::normalizeFiles(['a' => $nested]));
     }
 
+    /** An empty file input (UPLOAD_ERR_NO_FILE) is no upload, in every shape Swoole hands files over in. */
+    #[Test]
+    public function an_empty_file_input_is_absent_in_every_shape(): void
+    {
+        $empty = ['name' => '', 'type' => '', 'tmp_name' => '', 'error' => UPLOAD_ERR_NO_FILE, 'size' => 0];
+        $tmp = $this->writeTmp('kept');
+        $sent = ['name' => 'a.txt', 'type' => 'text/plain', 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => 4];
+
+        $files = RequestFactory::normalizeFiles([
+            'single' => $empty,
+            'single_as_string_code' => ['error' => '4'] + $empty,
+            'list_all_empty' => [$empty, $empty],
+            'list_mixed' => [$empty, $sent],
+            'parallel' => ['name' => ['', 'a.txt'], 'type' => ['', 'text/plain'], 'tmp_name' => ['', $tmp], 'error' => [UPLOAD_ERR_NO_FILE, UPLOAD_ERR_OK], 'size' => [0, 4]],
+            'parallel_all_empty' => ['name' => [''], 'type' => [''], 'tmp_name' => [''], 'error' => [UPLOAD_ERR_NO_FILE], 'size' => [0]],
+            'doc' => ['avatar' => $empty],
+            'built' => new UploadedFile('built', '', '', 0, '', UPLOAD_ERR_NO_FILE),
+        ]);
+
+        self::assertSame(['list_mixed', 'parallel'], array_keys($files));
+        foreach (['list_mixed', 'parallel'] as $field) {
+            $list = $files[$field];
+            self::assertIsArray($list, $field);
+            self::assertCount(1, $list, $field);
+            self::assertSame('a.txt', $list[0]->clientFilename, $field);
+        }
+        @unlink($tmp);
+    }
+
+    /** A failed upload is not an empty input: it stays, so the payload can say what went wrong. */
+    #[Test]
+    public function a_failed_upload_is_kept_with_its_error(): void
+    {
+        $files = RequestFactory::normalizeFiles([
+            'partial' => ['name' => 'big.bin', 'type' => 'application/octet-stream', 'tmp_name' => '', 'error' => UPLOAD_ERR_PARTIAL, 'size' => 0],
+        ]);
+
+        self::assertInstanceOf(UploadedFile::class, $files['partial'] ?? null);
+        self::assertSame(UPLOAD_ERR_PARTIAL, $files['partial']->errorCode);
+    }
+
     private function writeTmp(string $bytes): string
     {
         $tmp = tempnam(sys_get_temp_dir(), 'pt-');
