@@ -19,6 +19,6 @@ final class BlankText
             return true;
         }
         // Not valid UTF-8: preg_match gives false, and the value counts as text.
-        return preg_match('/^[\s\p{Z}]+$/Du', $value) === 1;
+        return preg_match('/^[\s\p{Z}\x00]+$/Du', $value) === 1;
     }
 }

@@ -151,22 +151,38 @@ final class ConditionalValidationTraitTest extends TestCase
             use ConditionalValidationTrait;
             use \Semitexa\Core\Validation\Trait\PresenceValidationTrait;
 
+            public int $calls = 0;
+
             /** @return array<string, list<string>> */
             public function optionalName(mixed $value): array
             {
                 $errors = [];
                 $this->validateSometimes($errors, 'name', $value, function (array &$e, string $f, mixed $v): void {
+                    $this->calls++;
                     $this->validateNotBlank($e, $f, $v);
                 });
 
                 return $errors;
             }
+
+            /** @return array<string, list<string>> */
+            public function requiredName(mixed $value): array
+            {
+                $errors = [];
+                $this->validateNotBlank($errors, 'name', $value);
+
+                return $errors;
+            }
         };
 
-        foreach ([null, '', '   ', "\u{00A0}", "\u{3000}\t"] as $blank) {
+        foreach ([null, '', '   ', "\u{00A0}", "\u{3000}\t", "\0\u{00A0}"] as $blank) {
             self::assertSame([], $host->optionalName($blank), var_export($blank, true));
+            // The same value on a required field is refused: the callback was skipped, not passed.
+            self::assertSame(['name' => ['This value should not be blank.']], $host->requiredName($blank), var_export($blank, true));
         }
+        self::assertSame(0, $host->calls);
         self::assertSame([], $host->optionalName('Ann'));
+        self::assertSame(1, $host->calls, 'text reaches the callback');
     }
 
     private static function host(): object

@@ -40,6 +40,7 @@ final class NotBlankValidationTraitTest extends TestCase
         yield 'mixed whitespace'   => [" \t\n  "];
         yield 'no-break space'     => ["\u{00A0}"];
         yield 'ideographic space'  => ["\u{3000}"];
+        yield 'NUL and no-break space' => ["\0\u{00A0}"];
     }
 
     /**
