@@ -24,6 +24,15 @@ final class RoutesFixtureDiscovery extends AttributeDiscovery
         ];
     }
 
+    /** As the real one: the listed routes, in their order, the POST one with its response and handlers. */
+    public function getEnrichedRoutes(): array
+    {
+        return array_map(
+            fn (array $route): array => $route + ($route['methods'] === ['POST'] ? (array) $this->findRoute('/orders', 'POST') : []),
+            $this->getRoutes(),
+        );
+    }
+
     public function findRoute(string $path, string $method = 'GET'): ?array
     {
         if ($path === '/orders' && $method === 'POST') {
