@@ -41,7 +41,9 @@ class RoutesShowCommand extends BaseCommand
     {
         $rawId = $input->getArgument('id');
         $id = is_scalar($rawId) || $rawId instanceof \Stringable ? (string) $rawId : '';
-        $routes = $this->attributeDiscovery->getRoutes();
+        // Enriched as listed: looked up again by path, a pattern route
+        // ('/items/{slug}') matched no request path, and showed no handlers.
+        $routes = $this->attributeDiscovery->getEnrichedRoutes();
         $route = $this->findRoute($routes, $id);
 
         if ($route === null) {
@@ -104,17 +106,8 @@ class RoutesShowCommand extends BaseCommand
             $methods = ['GET'];
         }
 
-        // Enrich with handlers and response via findRoute
-        $enriched = null;
+        $enriched = $route;
         $routePath = is_string($route['path'] ?? null) ? $route['path'] : '';
-        if ($routePath !== '') {
-            foreach ($methods as $method) {
-                $enriched = $this->attributeDiscovery->findRoute($routePath, $method);
-                if ($enriched !== null) {
-                    break;
-                }
-            }
-        }
 
         $responseClass = is_string($enriched['responseClass'] ?? null) && $enriched['responseClass'] !== '' ? $enriched['responseClass'] : null;
         $handlersRaw = $enriched['handlers'] ?? [];

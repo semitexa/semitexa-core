@@ -109,6 +109,57 @@ final class RoutesCommandsTest extends TestCase
     }
 
     /**
+     * A pattern route: routes:show looked its handlers up again with
+     * findRoute(<pattern>), which matches request paths, so '/items/{slug}'
+     * found nothing and printed 'No handlers registered.' for a route that
+     * served 200 (tk-routes-show-parameterized-no-handlers).
+     */
+    #[Test]
+    public function routes_show_lists_the_handlers_and_resource_of_a_pattern_route(): void
+    {
+        $discovery = new class extends \Semitexa\Core\Discovery\AttributeDiscovery {
+            public function __construct()
+            {
+            }
+
+            public function getRoutes(): array
+            {
+                return [['path' => '/items/{slug}', 'methods' => ['GET'], 'name' => 'items.show', 'class' => RoutesFixtureListOrders::class, 'requirements' => ['slug' => '[a-z0-9-]+']]];
+            }
+
+            public function getEnrichedRoutes(): array
+            {
+                return [$this->getRoutes()[0] + ['responseClass' => RoutesFixtureOrderResource::class, 'handlers' => [['class' => RoutesFixtureCreateHandler::class]]]];
+            }
+
+            /** A pattern is no request path: the real lookup finds nothing for it. */
+            public function findRoute(string $path, string $method = 'GET'): ?array
+            {
+                return null;
+            }
+
+            public function getResolvedResponseAttributes(string $class): array
+            {
+                return ['handle' => 'shop.item'];
+            }
+        };
+        $command = new RoutesShowCommand();
+        (new \ReflectionProperty($command, 'attributeDiscovery'))->setValue($command, $discovery);
+        (new \ReflectionProperty($command, 'moduleRegistry'))->setValue($command, new RoutesFixtureModules());
+        $tester = new CommandTester($command);
+        $tester->execute(['id' => 'items.show', '--json' => true], ['decorated' => false]);
+
+        $shown = json_decode($tester->getDisplay(), true);
+        self::assertIsArray($shown, $tester->getDisplay());
+        $handlers = $shown['handlers'] ?? null;
+        $resource = $shown['resource'] ?? null;
+        self::assertIsArray($handlers);
+        self::assertIsArray($resource, 'the Resource section is there');
+        self::assertSame([RoutesFixtureCreateHandler::class], array_column($handlers, 'class'));
+        self::assertSame(RoutesFixtureOrderResource::class, $resource['class'] ?? null);
+    }
+
+    /**
      * @param array<string, mixed> $input
      * @return array<mixed>
      */
