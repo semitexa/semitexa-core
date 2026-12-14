@@ -110,6 +110,32 @@ final class AsyncJsonLoggerTest extends TestCase
         @unlink($absolutePath);
     }
 
+    /** idea-log-level-typo-reported: LOG_LEVEL=warn fell back to the default in silence. */
+    #[Test]
+    public function a_log_level_that_is_not_a_level_is_said_once_per_worker(): void
+    {
+        ProjectRoot::reset();
+        $relativePath = 'var/tmp/async-json-logger-test-' . bin2hex(random_bytes(6)) . '.log';
+        $errorLog = sys_get_temp_dir() . '/log-level-' . bin2hex(random_bytes(6)) . '.log';
+        $previousErrorLog = ini_get('error_log');
+        putenv('LOG_FILE=' . $relativePath);
+        putenv('LOG_LEVEL=warn');
+        ini_set('error_log', $errorLog);
+        try {
+            $logger = new AsyncJsonLogger();
+            $this->injectEnvironment($logger);
+            $logger->error('first');
+            $logger->error('second');
+        } finally {
+            ini_set('error_log', $previousErrorLog === false ? '' : $previousErrorLog);
+            @unlink(ProjectRoot::get() . '/' . $relativePath);
+        }
+
+        $said = (string) @file_get_contents($errorLog);
+        @unlink($errorLog);
+        self::assertSame(1, substr_count($said, "LOG_LEVEL: 'warn' is not a level (debug, info, notice, warning, error, critical)"), $said);
+    }
+
     /**
      * One invalid UTF-8 byte (a Latin-1 name, a raw path) used to discard the
      * whole entry; in the message it emptied even the fallback line.

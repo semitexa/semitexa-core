@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Changed
+- `LOG_LEVEL` set to a name that is not a level (`warn`, `trace`) is now said once per worker on stderr and by a new `system:doctor` check, `log.level`, which names the valid levels. The default is still used, as before.
+
 ## 2026.12.13.1727 — 2026-12-13
 
 ### Changed

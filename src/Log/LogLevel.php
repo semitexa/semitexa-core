@@ -35,4 +35,22 @@ final class LogLevel
     {
         return isset(self::NAME_TO_VALUE[strtolower(trim($name))]);
     }
+
+    /**
+     * What is wrong with a LOG_LEVEL value, or null when it is a level or is
+     * not set. `warn` or `trace` fell back to the default in silence, while a
+     * LOG_CHANNELS typo has been named for a while.
+     */
+    public static function problemWith(?string $raw): ?string
+    {
+        if ($raw === null || trim($raw) === '' || self::isValid($raw)) {
+            return null;
+        }
+
+        return sprintf(
+            "LOG_LEVEL: '%s' is not a level (%s); the default is used.",
+            $raw,
+            implode(', ', array_keys(self::NAME_TO_VALUE)),
+        );
+    }
 }

@@ -88,6 +88,11 @@ final class AsyncJsonLogger implements LoggerInterface
             return;
         }
         $levelName = Environment::getEnvValue('LOG_LEVEL');
+        $levelProblem = LogLevel::problemWith($levelName);
+        if ($levelProblem !== null) {
+            // Said once per worker, as a LOG_CHANNELS typo is.
+            FallbackErrorLogger::log($levelProblem);
+        }
         if ($levelName === null || $levelName === '' || !LogLevel::isValid($levelName)) {
             $levelName = $this->environment->isDev() ? 'info' : 'warning';
         }
