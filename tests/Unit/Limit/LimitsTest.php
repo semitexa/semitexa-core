@@ -58,12 +58,33 @@ final class LimitsTest extends TestCase
     #[Test]
     public function limits_keys_lists_each_key_once_with_who_declares_it(): void
     {
-        $keys = LimitKeysCommand::keys([LimitFixtureNotes::class, LimitFixtureExport::class, \stdClass::class, 'No\\Such\\Klass']);
+        $read = LimitKeysCommand::keys([LimitFixtureNotes::class, LimitFixtureExport::class, \stdClass::class, 'No\\Such\\Klass']);
 
+        self::assertSame([], $read['errors']);
         self::assertSame([
             ['key' => 'exports.run', 'summary' => 'Exports an account runs.', 'declared_by' => [LimitFixtureExport::class]],
             ['key' => 'notes.created', 'summary' => 'Notes an account creates.', 'declared_by' => [LimitFixtureNotes::class, LimitFixtureExport::class]],
-        ], $keys);
+        ], $read['keys']);
+    }
+
+    /** CodeRabbit, core#324: a bad declaration among good ones was skipped, with the rest of its class, and the command passed. */
+    #[Test]
+    public function a_bad_declaration_is_named_and_the_good_ones_beside_it_are_kept(): void
+    {
+        $read = LimitKeysCommand::keys([LimitFixtureHalfBad::class]);
+
+        self::assertSame(['notes.created', 'notes.exported'], array_column($read['keys'], 'key'));
+        self::assertCount(1, $read['errors']);
+        self::assertStringStartsWith(LimitFixtureHalfBad::class . ': ', $read['errors'][0]);
+        self::assertStringContainsString("got 'INVALID'", $read['errors'][0]);
+    }
+
+    /** CodeRabbit, core#324: '$' matched before a final newline. */
+    #[Test]
+    public function a_key_with_a_trailing_newline_is_refused(): void
+    {
+        self::assertFalse(AsLimitKey::isValidKey("notes.created\n"));
+        self::assertTrue(AsLimitKey::isValidKey('notes.created'));
     }
 
     #[Test]
@@ -76,6 +97,13 @@ final class LimitsTest extends TestCase
 
 #[AsLimitKey('notes.created', summary: 'Notes an account creates.')]
 final class LimitFixtureNotes
+{
+}
+
+#[AsLimitKey('notes.created')]
+#[AsLimitKey('INVALID')]
+#[AsLimitKey('notes.exported')]
+final class LimitFixtureHalfBad
 {
 }
 

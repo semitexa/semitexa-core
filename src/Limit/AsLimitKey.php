@@ -28,6 +28,6 @@ final readonly class AsLimitKey
 
     public static function isValidKey(string $key): bool
     {
-        return preg_match('/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/', $key) === 1 && strlen($key) <= 100;
+        return preg_match('/\A[a-z0-9]+(?:[._-][a-z0-9]+)*\z/', $key) === 1 && strlen($key) <= 100;
     }
 }

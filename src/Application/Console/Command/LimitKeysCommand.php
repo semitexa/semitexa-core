@@ -33,55 +33,66 @@ final class LimitKeysCommand extends BaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $keys = self::keys($this->classDiscovery->findClassesWithAttribute(AsLimitKey::class));
+        ['keys' => $keys, 'errors' => $errors] = self::keys($this->classDiscovery->findClassesWithAttribute(AsLimitKey::class));
+        $status = $errors === [] ? Command::SUCCESS : Command::FAILURE;
 
         if ((bool) $input->getOption('json')) {
-            $output->writeln(json_encode(['keys' => $keys], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
+            $output->writeln(json_encode(['keys' => $keys, 'errors' => $errors], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
 
-            return Command::SUCCESS;
+            return $status;
         }
-        if ($keys === []) {
+        foreach ($errors as $error) {
+            $output->writeln('<error>' . $error . '</error>');
+        }
+        if ($keys === [] && $errors === []) {
             $output->writeln('No limit keys are declared. An app declares one with #[AsLimitKey] on the class that asks LimitsInterface.');
-
-            return Command::SUCCESS;
         }
         foreach ($keys as $key) {
             $output->writeln(sprintf('%s  %s  (%s)', $key['key'], $key['summary'], implode(', ', $key['declared_by'])));
         }
 
-        return Command::SUCCESS;
+        return $status;
     }
 
     /**
-     * One row per key, sorted, with every class that declares it. A class that
-     * cannot be read is skipped, as discovery skips it.
+     * One row per key, sorted, with every class that declares it, and one
+     * error per declaration that cannot be read (a badly named key, a class
+     * that fails to load): the command fails on them rather than list part of
+     * a class's keys as all of them.
      *
      * @param iterable<string> $classes
-     * @return list<array{key: string, summary: string, declared_by: list<string>}>
+     * @return array{keys: list<array{key: string, summary: string, declared_by: list<string>}>, errors: list<string>}
      */
     public static function keys(iterable $classes): array
     {
         $rows = [];
+        $errors = [];
         foreach ($classes as $class) {
             try {
                 if (!class_exists($class)) {
                     continue;
                 }
                 $attributes = (new \ReflectionClass($class))->getAttributes(AsLimitKey::class);
-                foreach ($attributes as $attribute) {
-                    $declared = $attribute->newInstance();
-                    $rows[$declared->key] ??= ['key' => $declared->key, 'summary' => '', 'declared_by' => []];
-                    if ($rows[$declared->key]['summary'] === '') {
-                        $rows[$declared->key]['summary'] = $declared->summary;
-                    }
-                    $rows[$declared->key]['declared_by'][] = $class;
-                }
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                $errors[] = "{$class}: {$e->getMessage()}";
                 continue;
+            }
+            foreach ($attributes as $attribute) {
+                try {
+                    $declared = $attribute->newInstance();
+                } catch (\Throwable $e) {
+                    $errors[] = "{$class}: {$e->getMessage()}";
+                    continue;
+                }
+                $rows[$declared->key] ??= ['key' => $declared->key, 'summary' => '', 'declared_by' => []];
+                if ($rows[$declared->key]['summary'] === '') {
+                    $rows[$declared->key]['summary'] = $declared->summary;
+                }
+                $rows[$declared->key]['declared_by'][] = $class;
             }
         }
         ksort($rows);
 
-        return array_values($rows);
+        return ['keys' => array_values($rows), 'errors' => $errors];
     }
 }
