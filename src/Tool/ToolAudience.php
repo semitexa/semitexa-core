@@ -23,24 +23,26 @@ enum ToolAudience: string
      */
     public static function of(string $class): self
     {
-        if (!class_exists($class)) {
-            return self::Staff;
-        }
-        $ref = new \ReflectionClass($class);
-        $attributes = [...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsApp::class)];
-        if ($attributes === []) {
-            return self::Staff;
-        }
-        // Members only when every declaration says so: one that says staff,
-        // or that cannot be read, keeps the class with the staff.
-        foreach ($attributes as $attribute) {
-            try {
+        try {
+            // Loading is inside the guard too: a class whose parent cannot be
+            // loaded throws from class_exists() itself.
+            if (!class_exists($class)) {
+                return self::Staff;
+            }
+            $ref = new \ReflectionClass($class);
+            $attributes = [...$ref->getAttributes(AsTool::class), ...$ref->getAttributes(AsApp::class)];
+            if ($attributes === []) {
+                return self::Staff;
+            }
+            // Members only when every declaration says so: one that says staff,
+            // or that cannot be read, keeps the class with the staff.
+            foreach ($attributes as $attribute) {
                 if ($attribute->newInstance()->audience !== self::Members) {
                     return self::Staff;
                 }
-            } catch (\Throwable) {
-                return self::Staff;
             }
+        } catch (\Throwable) {
+            return self::Staff;
         }
 
         return self::Members;

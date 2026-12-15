@@ -39,6 +39,24 @@ final class ToolAudienceTest extends TestCase
         self::assertSame(['audience-member' => ToolAudience::Members, 'audience-staff' => ToolAudience::Staff], $byName);
     }
 
+    /** CodeRabbit, core#323: loading a class whose parent is missing throws from class_exists() itself. */
+    #[Test]
+    public function a_class_that_cannot_be_loaded_is_for_staff(): void
+    {
+        $broken = __NAMESPACE__ . '\\AudienceFixtureBrokenChild';
+        $loader = static function (string $class) use ($broken): void {
+            if ($class === $broken) {
+                eval('namespace ' . __NAMESPACE__ . '; final class AudienceFixtureBrokenChild extends AudienceFixtureMissingParent {}');
+            }
+        };
+        spl_autoload_register($loader);
+        try {
+            self::assertSame(ToolAudience::Staff, ToolAudience::of($broken));
+        } finally {
+            spl_autoload_unregister($loader);
+        }
+    }
+
     /** A class carrying two declarations is for members only when both say so. */
     #[Test]
     public function one_staff_declaration_keeps_the_class_with_the_staff(): void
