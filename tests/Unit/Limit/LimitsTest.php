@@ -79,6 +79,36 @@ final class LimitsTest extends TestCase
         self::assertStringContainsString("got 'INVALID'", $read['errors'][0]);
     }
 
+    /** Review of core#324's fix: the failure has to reach the exit code, in text and in JSON. */
+    #[Test]
+    public function limits_keys_fails_on_a_bad_declaration_in_both_forms(): void
+    {
+        foreach ([[LimitFixtureHalfBad::class], [LimitFixtureNotes::class]] as $classes) {
+            $discovery = new class ($classes) extends \Semitexa\Core\Discovery\ClassDiscovery {
+                /** @param list<string> $classes */
+                public function __construct(private array $classes) {}
+
+                public function findClassesWithAttribute(string $attributeClass): array
+                {
+                    return $this->classes;
+                }
+            };
+            $command = new LimitKeysCommand();
+            (new \ReflectionProperty(LimitKeysCommand::class, 'classDiscovery'))->setValue($command, $discovery);
+            $bad = $classes === [LimitFixtureHalfBad::class];
+
+            $text = new \Symfony\Component\Console\Tester\CommandTester($command);
+            self::assertSame($bad ? 1 : 0, $text->execute([]));
+            self::assertStringContainsString('notes.created', $text->getDisplay());
+
+            $json = new \Symfony\Component\Console\Tester\CommandTester($command);
+            self::assertSame($bad ? 1 : 0, $json->execute(['--json' => true]));
+            $decoded = json_decode($json->getDisplay(), true);
+            self::assertIsArray($decoded);
+            self::assertCount($bad ? 1 : 0, is_array($decoded['errors'] ?? null) ? $decoded['errors'] : ['missing', 'errors']);
+        }
+    }
+
     /** CodeRabbit, core#324: '$' matched before a final newline. */
     #[Test]
     public function a_key_with_a_trailing_newline_is_refused(): void
