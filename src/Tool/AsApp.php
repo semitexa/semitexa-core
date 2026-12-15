@@ -45,9 +45,14 @@ final class AsApp
         public bool|string $allowed = true,
         public array $exposeArguments = [],
         public array $argumentHints = [],
+        /** Who it is for: the site's staff (the default), or its members too. */
+        public ToolAudience $audience = ToolAudience::Staff,
     ) {
         if (trim($name) === '' || trim($title) === '' || trim($entry) === '') {
             throw new \ValueError('AsApp needs a name, a title and an entry route.');
+        }
+        if ($operatorOnly && $audience === ToolAudience::Members) {
+            throw new \ValueError(sprintf('AsApp %s is for the operator only and for members: it can be one of the two.', $name));
         }
         foreach ($exposeArguments as $argument) {
             if (preg_match('/^[a-z][a-z0-9_]*\z/', $argument) !== 1) {

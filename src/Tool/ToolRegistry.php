@@ -189,6 +189,7 @@ final class ToolRegistry
             operatorOnly: $tool->operatorOnly,
             class: $ref->getName(),
             command: $command,
+            audience: $tool->audience,
         );
     }
 

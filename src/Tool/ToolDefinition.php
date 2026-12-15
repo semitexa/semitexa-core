@@ -34,6 +34,8 @@ final readonly class ToolDefinition
         public string $class,
         /** The console command it runs, or null for a {@see ToolInterface} tool. */
         public ?string $command,
+        /** Who it is for: staff (the default) or members too. */
+        public ToolAudience $audience = ToolAudience::Staff,
     ) {}
 
     /** MCP's description: the summary, then when to use the tool and when not to. */
