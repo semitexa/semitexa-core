@@ -9,6 +9,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Added
 - Limits: `LimitsInterface::check(new LimitRequest($accountId, 'notes.created', $amount))` answers allowed, or refused with a reason for the person (`LimitDecision`). An app or tool asks before a costly action. The bundled `AllowEverythingLimits` allows everything; a product binds its own with `#[SatisfiesServiceContract(of: LimitsInterface::class)]`. The class that asks declares each key with `#[AsLimitKey('notes.created', summary: '…')]`, and `bin/semitexa limits:keys` lists them, so a product knows what it can limit. Plans, prices and quotas are left to the product.
+- Usage metrics are declared the same way: `#[AsUsageMetric('notes.created', summary: '…')]` on the class that records one. `limits:keys` lists them under the limit keys, and its `--json` output gains `metrics`, so a product knows what it can read per account.
 - `#[AsTool]` and `#[AsApp]` take an `audience`: `ToolAudience::Staff`, the default, or `ToolAudience::Members` for a tool or app the site's members may use too (a member is a signed-in person who is not on the site's staff). `ToolDefinition::$audience` carries it, and `ToolAudience::of($class)` reads it from a class. A declaration that says nothing is for staff. `operatorOnly: true` together with `audience: ToolAudience::Members` is refused. Nothing changes for existing tools and apps.
 
 ## 2026.12.15.0550 — 2026-12-15
