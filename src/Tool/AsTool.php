@@ -89,7 +89,15 @@ final class AsTool
         public bool $operatorOnly = false,
         /** Off when false. A string is resolved as an env value (`env::X::true`). */
         public bool|string $allowed = true,
+        /**
+         * Who it is for: the site's staff (the default), or its members too.
+         * A member who runs it runs it as themselves, never as the site.
+         */
+        public ToolAudience $audience = ToolAudience::Staff,
     ) {
+        if ($operatorOnly && $audience === ToolAudience::Members) {
+            throw new \ValueError(sprintf('#[AsTool] %s is for the operator only and for members: it can be one of the two.', $name ?? '(a command)'));
+        }
         $this->resolvedAllowed = self::resolveAllowed($allowed);
         $this->resolvedSurfaces = self::resolveSurfaces($surfaces);
         $this->resolvedConfirmation = $confirmation instanceof ToolConfirmation

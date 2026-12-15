@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- `#[AsTool]` and `#[AsApp]` take an `audience`: `ToolAudience::Staff`, the default, or `ToolAudience::Members` for a tool or app the site's members may use too (a member is a signed-in person who is not on the site's staff). `ToolDefinition::$audience` carries it, and `ToolAudience::of($class)` reads it from a class. A declaration that says nothing is for staff. `operatorOnly: true` together with `audience: ToolAudience::Members` is refused. Nothing changes for existing tools and apps.
+
 ## 2026.12.15.0550 — 2026-12-15
 
 ### Changed
