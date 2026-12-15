@@ -154,6 +154,34 @@ final class LimitsTest extends TestCase
         self::assertStringContainsString("Usage metrics:\nai.tokens  Model tokens an account spent.", $text->getDisplay());
     }
 
+    /** CodeRabbit, core#325: a recorder discovery could not load was missing from the list, and the command passed. */
+    #[Test]
+    public function limits_keys_fails_when_a_class_could_not_be_loaded_and_keeps_what_it_read(): void
+    {
+        $discovery = new class extends \Semitexa\Core\Discovery\ClassDiscovery {
+            public function __construct() {}
+
+            public function findClassesWithAttribute(string $attributeClass): array
+            {
+                return $attributeClass === AsUsageMetric::class ? [LimitFixtureMetrics::class] : [LimitFixtureExport::class];
+            }
+
+            public function unloadableClasses(): array
+            {
+                return ['App\\Recorder' => 'Class "App\\Base" not found'];
+            }
+        };
+        $command = new LimitKeysCommand();
+        (new \ReflectionProperty(LimitKeysCommand::class, 'classDiscovery'))->setValue($command, $discovery);
+
+        $json = new \Symfony\Component\Console\Tester\CommandTester($command);
+        self::assertSame(1, $json->execute(['--json' => true]));
+        $decoded = json_decode($json->getDisplay(), true);
+        self::assertIsArray($decoded);
+        self::assertSame(['ai.tokens', 'notes.created'], array_column(is_array($decoded['metrics'] ?? null) ? $decoded['metrics'] : [], 'metric'));
+        self::assertSame(['App\\Recorder: could not be loaded, so its limit keys and usage metrics are not listed: Class "App\\Base" not found'], $decoded['errors'] ?? null);
+    }
+
     #[Test]
     public function a_badly_named_metric_is_refused_where_it_is_declared(): void
     {

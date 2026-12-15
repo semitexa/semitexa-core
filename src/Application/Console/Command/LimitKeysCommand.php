@@ -38,6 +38,12 @@ final class LimitKeysCommand extends BaseCommand
         ['keys' => $keys, 'errors' => $keyErrors] = self::keys($this->classDiscovery->findClassesWithAttribute(AsLimitKey::class));
         ['metrics' => $metrics, 'errors' => $metricErrors] = self::metrics($this->classDiscovery->findClassesWithAttribute(AsUsageMetric::class));
         $errors = [...$keyErrors, ...$metricErrors];
+        // A class discovery could not load is in neither list, whatever it
+        // declares: the listing is then not complete, and says so the way
+        // lint:di does (CodeRabbit, core#325). The rows read are kept.
+        foreach ($this->classDiscovery->unloadableClasses() as $class => $reason) {
+            $errors[] = "{$class}: could not be loaded, so its limit keys and usage metrics are not listed: {$reason}";
+        }
         $status = $errors === [] ? Command::SUCCESS : Command::FAILURE;
 
         if ((bool) $input->getOption('json')) {
