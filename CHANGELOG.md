@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.15.0550 — 2026-12-15
 
 ### Changed
 - `LOG_LEVEL` set to a name that is not a level (`warn`, `trace`) is now said once per worker in PHP's error log (where PHP's `error_log` setting points: stderr by default, `var/log/error.log` outside dev; a rejected `LOG_SINK`, `LOG_REMOTE` or `LOG_CHANNELS` value is said there too) and by a new `system:doctor` check, `log.level`, which names the valid levels. The default is still used, as before.
