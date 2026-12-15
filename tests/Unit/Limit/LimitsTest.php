@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Core\Tests\Unit\Limit;
+
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Application\Console\Command\LimitKeysCommand;
+use Semitexa\Core\Attribute\SatisfiesServiceContract;
+use Semitexa\Core\Limit\AllowEverythingLimits;
+use Semitexa\Core\Limit\AsLimitKey;
+use Semitexa\Core\Limit\LimitDecision;
+use Semitexa\Core\Limit\LimitRequest;
+use Semitexa\Core\Limit\LimitsInterface;
+
+final class LimitsTest extends TestCase
+{
+    #[Test]
+    public function the_bundled_answer_allows_everything_and_is_the_contract_s_default(): void
+    {
+        $decision = (new AllowEverythingLimits())->check(new LimitRequest('u1', 'notes.created', 1000));
+        self::assertTrue($decision->allowed);
+        self::assertSame('', $decision->reason);
+
+        $declared = (new \ReflectionClass(AllowEverythingLimits::class))->getAttributes(SatisfiesServiceContract::class);
+        self::assertCount(1, $declared);
+        self::assertSame(LimitsInterface::class, $declared[0]->newInstance()->of);
+    }
+
+    #[Test]
+    public function a_refusal_says_why(): void
+    {
+        $refused = LimitDecision::refuse('  You have used your 50 notes this month. ');
+        self::assertFalse($refused->allowed);
+        self::assertSame('You have used your 50 notes this month.', $refused->reason);
+
+        $this->expectException(\InvalidArgumentException::class);
+        LimitDecision::refuse(' ');
+    }
+
+    #[Test]
+    public function a_request_names_a_declared_shape_of_key_and_a_positive_amount(): void
+    {
+        foreach (['notes.created', 'mail-sent', 'api_calls', 'a1.b2'] as $key) {
+            self::assertSame($key, (new LimitRequest('u1', $key))->key);
+        }
+        foreach ([['', 1], ['Notes', 1], ['notes..created', 1], ['.notes', 1], ['notes created', 1], [str_repeat('a', 101), 1], ['notes', 0], ['notes', -3]] as [$key, $amount]) {
+            try {
+                new LimitRequest('u1', $key, $amount);
+                self::fail("accepted '{$key}' x {$amount}");
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
+
+    #[Test]
+    public function limits_keys_lists_each_key_once_with_who_declares_it(): void
+    {
+        $keys = LimitKeysCommand::keys([LimitFixtureNotes::class, LimitFixtureExport::class, \stdClass::class, 'No\\Such\\Klass']);
+
+        self::assertSame([
+            ['key' => 'exports.run', 'summary' => 'Exports an account runs.', 'declared_by' => [LimitFixtureExport::class]],
+            ['key' => 'notes.created', 'summary' => 'Notes an account creates.', 'declared_by' => [LimitFixtureNotes::class, LimitFixtureExport::class]],
+        ], $keys);
+    }
+
+    #[Test]
+    public function a_badly_named_key_is_refused_where_it_is_declared(): void
+    {
+        $this->expectException(\ValueError::class);
+        new AsLimitKey('Notes Created');
+    }
+}
+
+#[AsLimitKey('notes.created', summary: 'Notes an account creates.')]
+final class LimitFixtureNotes
+{
+}
+
+#[AsLimitKey('exports.run', summary: 'Exports an account runs.')]
+#[AsLimitKey('notes.created')]
+final class LimitFixtureExport
+{
+}
