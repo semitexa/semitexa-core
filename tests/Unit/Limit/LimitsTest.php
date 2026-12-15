@@ -10,6 +10,7 @@ use Semitexa\Core\Application\Console\Command\LimitKeysCommand;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
 use Semitexa\Core\Limit\AllowEverythingLimits;
 use Semitexa\Core\Limit\AsLimitKey;
+use Semitexa\Core\Limit\AsUsageMetric;
 use Semitexa\Core\Limit\LimitDecision;
 use Semitexa\Core\Limit\LimitRequest;
 use Semitexa\Core\Limit\LimitsInterface;
@@ -117,6 +118,49 @@ final class LimitsTest extends TestCase
         self::assertTrue(AsLimitKey::isValidKey('notes.created'));
     }
 
+    /** tk-osbase-limits-and-usage: the list prints every limit key AND usage metric the installed apps declare. */
+    #[Test]
+    public function limits_keys_lists_the_usage_metrics_beside_the_keys(): void
+    {
+        $read = LimitKeysCommand::metrics([LimitFixtureNotes::class, LimitFixtureMetrics::class, LimitFixtureBadMetric::class]);
+
+        self::assertSame([
+            ['metric' => 'ai.tokens', 'summary' => 'Model tokens an account spent.', 'declared_by' => [LimitFixtureMetrics::class]],
+            ['metric' => 'notes.created', 'summary' => 'Notes an account created.', 'declared_by' => [LimitFixtureNotes::class, LimitFixtureMetrics::class]],
+        ], $read['metrics']);
+        self::assertCount(1, $read['errors']);
+        self::assertStringContainsString("got 'Bad Metric'", $read['errors'][0]);
+
+        $discovery = new class extends \Semitexa\Core\Discovery\ClassDiscovery {
+            public function __construct() {}
+
+            public function findClassesWithAttribute(string $attributeClass): array
+            {
+                return $attributeClass === AsUsageMetric::class ? [LimitFixtureMetrics::class] : [LimitFixtureExport::class];
+            }
+        };
+        $command = new LimitKeysCommand();
+        (new \ReflectionProperty(LimitKeysCommand::class, 'classDiscovery'))->setValue($command, $discovery);
+
+        $json = new \Symfony\Component\Console\Tester\CommandTester($command);
+        self::assertSame(0, $json->execute(['--json' => true]));
+        $decoded = json_decode($json->getDisplay(), true);
+        self::assertIsArray($decoded);
+        self::assertSame(['exports.run', 'notes.created'], array_column(is_array($decoded['keys'] ?? null) ? $decoded['keys'] : [], 'key'));
+        self::assertSame(['ai.tokens', 'notes.created'], array_column(is_array($decoded['metrics'] ?? null) ? $decoded['metrics'] : [], 'metric'));
+
+        $text = new \Symfony\Component\Console\Tester\CommandTester($command);
+        self::assertSame(0, $text->execute([]));
+        self::assertStringContainsString("Usage metrics:\nai.tokens  Model tokens an account spent.", $text->getDisplay());
+    }
+
+    #[Test]
+    public function a_badly_named_metric_is_refused_where_it_is_declared(): void
+    {
+        $this->expectException(\ValueError::class);
+        new AsUsageMetric('Notes Created');
+    }
+
     #[Test]
     public function a_badly_named_key_is_refused_where_it_is_declared(): void
     {
@@ -126,6 +170,7 @@ final class LimitsTest extends TestCase
 }
 
 #[AsLimitKey('notes.created', summary: 'Notes an account creates.')]
+#[AsUsageMetric('notes.created', summary: 'Notes an account created.')]
 final class LimitFixtureNotes
 {
 }
@@ -140,5 +185,16 @@ final class LimitFixtureHalfBad
 #[AsLimitKey('exports.run', summary: 'Exports an account runs.')]
 #[AsLimitKey('notes.created')]
 final class LimitFixtureExport
+{
+}
+
+#[AsUsageMetric('ai.tokens', summary: 'Model tokens an account spent.')]
+#[AsUsageMetric('notes.created')]
+final class LimitFixtureMetrics
+{
+}
+
+#[AsUsageMetric('Bad Metric')]
+final class LimitFixtureBadMetric
 {
 }
