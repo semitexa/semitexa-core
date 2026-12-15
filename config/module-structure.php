@@ -36,6 +36,7 @@ return new LocalModuleStructureExtension(
     topLevelDirectories: [
         'Server',
         'Tool',
+        'Limit',
     ],
     pathRules: [
         'Server' => new ModuleStructureRule(
@@ -57,6 +58,13 @@ return new LocalModuleStructureExtension(
             excludedFilePatterns: ['/(Helper|Helpers|Util|Utils|Manager|Managers|Misc|Common)\.php$/'],
             mode: ModuleStructureRule::MODE_LEAF_FILES_ONLY,
             rationale: 'semitexa-core-only: the tool vocabulary (#[AsTool], ToolRegistry, ToolDefinition, ToolInterface, ToolResult, ToolCall, the policy enums). Leaf: no subdirectories.',
+        ),
+        'Limit' => new ModuleStructureRule(
+            path: 'Limit',
+            allowedFilePatterns: ['/^[A-Z][A-Za-z0-9_]*\.php$/'],
+            excludedFilePatterns: ['/(Helper|Helpers|Util|Utils|Manager|Managers|Misc|Common)\.php$/'],
+            mode: ModuleStructureRule::MODE_LEAF_FILES_ONLY,
+            rationale: 'semitexa-core-only: the limits question (LimitsInterface, LimitRequest, LimitDecision, #[AsLimitKey], the allow-everything default). Leaf: no subdirectories.',
         ),
     ],
     reason: 'semitexa-core hosts the framework server/lifecycle subsystem at src/Server/, which is core-only public API predating the structure spec.',
