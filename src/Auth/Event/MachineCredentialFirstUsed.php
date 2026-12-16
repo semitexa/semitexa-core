@@ -13,16 +13,60 @@ use Semitexa\Core\Attribute\AsEvent;
  *
  * Dispatched by the package that keeps credentials (semitexa/api); the one
  * that keeps accounts listens. Never carries the secret.
+ *
+ * Accessors and defaults, not readonly properties: a Queued listener receives
+ * the event rebuilt by PayloadSerializer, which reads get*() and writes set*()
+ * on an instance made without arguments.
  */
 #[AsEvent]
-final readonly class MachineCredentialFirstUsed
+final class MachineCredentialFirstUsed
 {
     public function __construct(
-        public string $credentialId,
+        private string $credentialId = '',
         /** The account it acts as; null for a credential that acts as nobody. */
-        public ?string $accountId,
-        public ?string $tenantId,
+        private ?string $accountId = null,
+        private ?string $tenantId = null,
         /** The name it was given, as the account listing shows it. */
-        public string $name,
+        private string $name = '',
     ) {}
+
+    public function getCredentialId(): string
+    {
+        return $this->credentialId;
+    }
+
+    public function setCredentialId(string $credentialId): void
+    {
+        $this->credentialId = $credentialId;
+    }
+
+    public function getAccountId(): ?string
+    {
+        return $this->accountId;
+    }
+
+    public function setAccountId(?string $accountId): void
+    {
+        $this->accountId = $accountId;
+    }
+
+    public function getTenantId(): ?string
+    {
+        return $this->tenantId;
+    }
+
+    public function setTenantId(?string $tenantId): void
+    {
+        $this->tenantId = $tenantId;
+    }
+
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
 }
