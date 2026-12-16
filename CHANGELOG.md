@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.16.0831 — 2026-12-16
 
 ### Added
 - Limits: `LimitsInterface::check(new LimitRequest($accountId, 'notes.created', $amount))` answers allowed, or refused with a reason for the person (`LimitDecision`). An app or tool asks before a costly action. The bundled `AllowEverythingLimits` allows everything; a product binds its own with `#[SatisfiesServiceContract(of: LimitsInterface::class)]`. The class that asks declares each key with `#[AsLimitKey('notes.created', summary: '…')]`, and `bin/semitexa limits:keys` lists them, so a product knows what it can limit. Plans, prices and quotas are left to the product.
