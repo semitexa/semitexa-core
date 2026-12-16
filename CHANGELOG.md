@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- `Semitexa\Core\Auth\ActsForAccountInterface`: a caller that is not a person but acts as one account (a personal access token an account issued for its own agent) names that account with `actingAccountId()`. The caller stays a service subject and gains no session; code that scopes rows by owner binds this id, never the credential's own.
+- Events `MachineCredentialIssued`, `MachineCredentialRevoked` and `MachineCredentialFirstUsed` (in `Semitexa\Core\Auth\Event`): the package that keeps credentials dispatches them and the one that keeps accounts journals them. Each carries the credential id, the account it acts as (or null), the tenant and the name it was given, never the secret.
+
 ## 2026.12.16.0831 — 2026-12-16
 
 ### Added
