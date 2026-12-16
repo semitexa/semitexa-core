@@ -40,7 +40,12 @@ final class MachineCredentialEventsTest extends TestCase
     #[Test]
     public function a_credential_that_acts_as_nobody_keeps_its_nulls(): void
     {
-        $rebuilt = PayloadSerializer::hydrate(new MachineCredentialRevoked(), PayloadSerializer::toArray(new MachineCredentialRevoked('cred-2', null, null, 'deploy bot')));
+        $payload = PayloadSerializer::toArray(new MachineCredentialRevoked('cred-2', null, null, 'deploy bot'));
+        // The nulls are in the payload, not left out (review, semitexa-core#326).
+        self::assertSame(['credentialId' => 'cred-2', 'accountId' => null, 'tenantId' => null, 'name' => 'deploy bot'], $payload);
+
+        // And they replace what an instance held, not only fill an empty one.
+        $rebuilt = PayloadSerializer::hydrate(new MachineCredentialRevoked('x', 'acct-9', 'clinic', 'old'), $payload);
 
         self::assertInstanceOf(MachineCredentialRevoked::class, $rebuilt);
         self::assertSame(['cred-2', null, null, 'deploy bot'], [$rebuilt->getCredentialId(), $rebuilt->getAccountId(), $rebuilt->getTenantId(), $rebuilt->getName()]);
