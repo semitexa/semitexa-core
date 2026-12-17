@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.17.1551 — 2026-12-17
 
 ### Added
 - `Semitexa\Core\Auth\ActsForAccountInterface`: a caller that is not a person but acts as one account (a personal access token an account issued for its own agent) names that account with `actingAccountId()`. The caller stays a service subject and gains no session; code that scopes rows by owner binds this id, never the credential's own.
