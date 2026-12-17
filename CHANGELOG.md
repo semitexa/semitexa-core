@@ -10,6 +10,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ### Added
 - `Semitexa\Core\Auth\ActsForAccountInterface`: a caller that is not a person but acts as one account (a personal access token an account issued for its own agent) names that account with `actingAccountId()`. The caller stays a service subject and gains no session; code that scopes rows by owner binds this id, never the credential's own.
 - Events `MachineCredentialIssued`, `MachineCredentialRevoked` and `MachineCredentialFirstUsed` (in `Semitexa\Core\Auth\Event`): the package that keeps credentials dispatches them and the one that keeps accounts journals them. Each carries the credential id, the account it acts as (or null), the tenant and the name it was given, never the secret.
+- Event `UserPasswordReset` (in `Semitexa\Core\Auth\Event`): an account's password was set by someone who did not prove the old one (an operator, or a reset link). The package that keeps accounts dispatches it once the password is saved; the one that keeps personal access tokens revokes the account's tokens on it. A password the account changes itself is not a reset.
 
 ## 2026.12.16.0831 — 2026-12-16
 
