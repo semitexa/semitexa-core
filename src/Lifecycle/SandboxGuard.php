@@ -45,8 +45,14 @@ final class SandboxGuard
     /** The reason a preview process gives: it is inside the sandbox from start to end. */
     public const PREVIEW = 'preview';
 
-    /** A preview worker lives for days: the ledger keeps the newest entries, not all of them. */
+    /**
+     * A preview worker lives for days: outside any scope its ledger keeps the newest entries,
+     * and droppedCount() says how many went. Inside a scope (a replay) nothing is dropped: that
+     * ledger is the run's evidence (core#329).
+     */
     public const LEDGER_LIMIT = 500;
+
+    private static int $dropped = 0;
 
     private static bool $active = false;
 
@@ -76,6 +82,7 @@ final class SandboxGuard
         if (self::$depth === 0) {
             self::$reason = $reason;
             self::$withheld = [];
+            self::$dropped = 0;
         }
 
         self::$depth++;
@@ -148,7 +155,8 @@ final class SandboxGuard
             'detail' => $detail,
             'at' => gmdate('c'),
         ];
-        if (count(self::$withheld) > self::LEDGER_LIMIT) {
+        if (self::$depth === 0 && count(self::$withheld) > self::LEDGER_LIMIT) {
+            self::$dropped += count(self::$withheld) - self::LEDGER_LIMIT;
             self::$withheld = array_slice(self::$withheld, -self::LEDGER_LIMIT);
         }
     }
@@ -163,6 +171,12 @@ final class SandboxGuard
         return self::$withheld;
     }
 
+    /** How many of the oldest entries the ledger let go since the last enter() or reset(). */
+    public static function droppedCount(): int
+    {
+        return self::$dropped;
+    }
+
     /** For tests and for a worker that must not inherit another run's state. */
     public static function reset(): void
     {
@@ -170,5 +184,6 @@ final class SandboxGuard
         self::$depth = 0;
         self::$reason = '';
         self::$withheld = [];
+        self::$dropped = 0;
     }
 }
