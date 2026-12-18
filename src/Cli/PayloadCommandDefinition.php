@@ -300,10 +300,40 @@ final class PayloadCommandDefinition
             $chain[] = $class;
         }
         $properties = [];
+        /** @var array<string, string> $visible the key of the non-private declaration each name has so far */
+        $visible = [];
         foreach (array_reverse($chain) as $class) {
             foreach ($class->getProperties() as $property) {
-                if ($property->getDeclaringClass()->getName() === $class->getName() && !$property->isStatic()) {
-                    $properties[self::key($property)] = $property;
+                if ($property->getDeclaringClass()->getName() !== $class->getName()) {
+                    continue;
+                }
+                if ($property->isStatic()) {
+                    // Refused, not skipped: a static field is no input of one command run,
+                    // and dropping its attribute would turn a prompt into an option (core#328).
+                    foreach ([CommandArgument::class, CommandOption::class, CommandPrompt::class] as $attribute) {
+                        if ($property->getAttributes($attribute) !== []) {
+                            throw new InvalidPayloadCommandException(sprintf(
+                                '%s::$%s carries #[%s] but is static: the console fills one instance per run. Make it an instance property.',
+                                $ref->getName(),
+                                $property->getName(),
+                                (new \ReflectionClass($attribute))->getShortName(),
+                            ));
+                        }
+                    }
+                    continue;
+                }
+                $key = self::key($property);
+                $name = $property->getName();
+                if (!$property->isPrivate() && isset($visible[$name])) {
+                    // A redeclared protected/public property is ONE property: the child's
+                    // declaration takes the parent's place, which is not left behind as an
+                    // orphan (core#328). A parent's private one stays its own declaration.
+                    $properties = self::replaceKey($properties, $visible[$name], $key, $property);
+                } else {
+                    $properties[$key] = $property;
+                }
+                if (!$property->isPrivate()) {
+                    $visible[$name] = $key;
                 }
             }
         }
@@ -339,6 +369,24 @@ final class PayloadCommandDefinition
         $seen = $ref->getProperty($field);
 
         return $seen->isStatic() || ($seen->isPrivate() && $seen->getDeclaringClass()->getName() !== $declaring->getName()) ? null : $seen;
+    }
+
+    /**
+     * @param array<string, \ReflectionProperty> $properties
+     * @return array<string, \ReflectionProperty>
+     */
+    private static function replaceKey(array $properties, string $old, string $new, \ReflectionProperty $property): array
+    {
+        $replaced = [];
+        foreach ($properties as $key => $value) {
+            if ($key === $old) {
+                $replaced[$new] = $property;
+            } else {
+                $replaced[$key] = $value;
+            }
+        }
+
+        return $replaced;
     }
 
     private static function key(\ReflectionProperty $property): string

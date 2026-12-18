@@ -79,6 +79,7 @@ final class PayloadCommandDefinitionTest extends TestCase
         yield '--help' => [HelpFieldFixture::class, HelpFieldFixture::class . '::$help would be --help, which the console keeps for itself. Rename the field.'];
         yield '--no-ansi, a negation Symfony keeps' => [NoAnsiFixture::class, NoAnsiFixture::class . '::$noAnsi would be --no-ansi, which the console keeps for itself. Rename the field.'];
         yield 'a shortcut with its dash' => [DashShortcutFixture::class, DashShortcutFixture::class . "::\$query asks for the shortcut '-q': a shortcut is one letter, written without its dash."];
+        yield 'a static prompt' => [StaticPromptFixture::class, StaticPromptFixture::class . '::$password carries #[CommandPrompt] but is static: the console fills one instance per run. Make it an instance property.'];
         yield 'shortcut aliases' => [AliasShortcutFixture::class, AliasShortcutFixture::class . "::\$query asks for the shortcut 'x|q': a shortcut is one letter, written without its dash."];
     }
 
@@ -126,6 +127,19 @@ final class PayloadCommandDefinitionTest extends TestCase
         self::assertSame('Password', $password->question);
         self::assertSame(['team'], array_keys($definition->inputDefinition()->getOptions()), 'the password is never on argv');
         self::assertSame(['role'], array_keys($definition->inputDefinition()->getArguments()));
+    }
+
+    /** Review, core#328: a redeclared protected property is one field, not a parent orphan. */
+    #[Test]
+    public function a_redeclared_protected_property_is_one_field(): void
+    {
+        $definition = PayloadCommandDefinition::of(RedeclaringFixture::class);
+
+        self::assertSame([['name', 'argument', 'The new name']], array_map(
+            static fn (PayloadCommandField $f): array => [$f->field, $f->source, $f->description],
+            $definition->fields,
+        ), 'the child\'s declaration decides');
+        self::assertSame(['name'], array_keys($definition->inputDefinition()->getArguments()));
     }
 
     /** @return iterable<string, array{class-string, string}> */
@@ -378,4 +392,30 @@ final class ShadowingFixture extends InheritedParentFixture
     private string $password = '';
 
     public function own(): string { return $this->password; }
+}
+
+#[AsCommand(name: 'x:static-prompt')]
+final class StaticPromptFixture
+{
+    #[CommandPrompt('Password')]
+    public static string $password = '';
+
+    public function setPassword(string $password): void { self::$password = $password; }
+}
+
+abstract class RedeclaredParentFixture
+{
+    #[CommandArgument('The old name')]
+    protected string $name = '';
+
+    public function setName(string $name): void { $this->name = $name; }
+}
+
+#[AsCommand(name: 'x:redeclaring')]
+final class RedeclaringFixture extends RedeclaredParentFixture
+{
+    #[CommandArgument('The new name')]
+    protected string $name = '';
+
+    public function name(): string { return $this->name; }
 }
