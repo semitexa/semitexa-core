@@ -259,6 +259,15 @@ readonly class Environment
         return $this->appEnv === 'dev';
     }
 
+    /**
+     * A Cloud preview (APP_ENV=preview): never prod, never dev. Dev surfaces stay closed, and
+     * nothing leaves the process (SandboxGuard).
+     */
+    public function isPreview(): bool
+    {
+        return $this->appEnv === 'preview';
+    }
+
     public function isDebug(): bool
     {
         return $this->appDebug;
