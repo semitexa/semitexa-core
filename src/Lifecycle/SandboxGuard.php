@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Lifecycle;
 
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Core\Environment;
 
 /**
  * "This process is re-running something for inspection — nothing may leave it."
@@ -30,12 +31,23 @@ use Semitexa\Core\Attribute\WorkerState;
  * tried to email a customer should say so — that is a finding, and swallowing
  * it would make the sandbox lie in the other direction.
  *
+ * A PREVIEW process (APP_ENV=preview, tk-preview-mode-core) is inside it for its whole
+ * life: isActive() reads the environment itself, so no boot path can forget to enter, and
+ * no leave() can disarm it. A Cloud client's preview renders a change against seed data;
+ * a mail, a webhook or a payment call it makes is recorded here and never sent.
+ *
  * Process-global, like {@see \Semitexa\Core\Queue\QueueTransportRegistry}: a
  * replay owns its process. It is not coroutine-scoped and must not be used to
  * sandbox one request out of many being served concurrently.
  */
 final class SandboxGuard
 {
+    /** The reason a preview process gives: it is inside the sandbox from start to end. */
+    public const PREVIEW = 'preview';
+
+    /** A preview worker lives for days: the ledger keeps the newest entries, not all of them. */
+    public const LEDGER_LIMIT = 500;
+
     private static bool $active = false;
 
     /**
@@ -98,12 +110,26 @@ final class SandboxGuard
 
     public static function isActive(): bool
     {
-        return self::$active;
+        return self::$active || self::inPreview();
     }
 
+    /** The outermost scope's reason; in a preview process outside any scope, 'preview'. */
     public static function reason(): string
     {
-        return self::$reason;
+        if (self::$reason !== '') {
+            return self::$reason;
+        }
+
+        return self::inPreview() ? self::PREVIEW : '';
+    }
+
+    /**
+     * Is this a preview process (APP_ENV=preview)? Read on every call, never cached: the
+     * guarantee must not depend on something having been booted or reset in order.
+     */
+    public static function inPreview(): bool
+    {
+        return strtolower(trim((string) Environment::getEnvValue('APP_ENV', ''))) === self::PREVIEW;
     }
 
     /**
@@ -122,6 +148,9 @@ final class SandboxGuard
             'detail' => $detail,
             'at' => gmdate('c'),
         ];
+        if (count(self::$withheld) > self::LEDGER_LIMIT) {
+            self::$withheld = array_slice(self::$withheld, -self::LEDGER_LIMIT);
+        }
     }
 
     /**

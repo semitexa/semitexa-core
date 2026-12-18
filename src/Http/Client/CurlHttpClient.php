@@ -6,7 +6,9 @@ namespace Semitexa\Core\Http\Client;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
+use Semitexa\Core\Environment;
 use Semitexa\Core\Http\Exception\HttpTransportException;
+use Semitexa\Core\Lifecycle\SandboxGuard;
 use Semitexa\Core\Pipeline\RecordingAwareTracerInterface;
 use Semitexa\Core\Pipeline\RequestTracerInterface;
 use Semitexa\Core\Pipeline\SafeRequestTracer;
@@ -116,6 +118,9 @@ final class CurlHttpClient implements HttpClientInterface
 
     private function sendRetrying(HttpRequest $request, HttpCallOptions $options): HttpResponse
     {
+        // Every hop, a redirect's too: a preview must not reach the outside through a host it
+        // was allowed to call (tk-preview-mode-core).
+        self::refuseInSandbox($request);
         $policy = $options->retry;
         for ($attempt = 1; ; $attempt++) {
             $forwarded = false;
@@ -418,6 +423,45 @@ final class CurlHttpClient implements HttpClientInterface
         $dir = preg_replace('#/[^/]*$#', '/', $parts['path'] ?? '/') ?? '/';
 
         return $origin . $dir . $location;
+    }
+
+    /**
+     * Inside the sandbox (a preview process, a replay) a request is recorded and refused, never
+     * sent. The one exception: a host named in PREVIEW_ALLOWED_HOSTS, in a preview process
+     * outside any replay scope (the preview's own stub services); a replay sends nothing.
+     */
+    private static function refuseInSandbox(HttpRequest $request): void
+    {
+        if (!SandboxGuard::isActive()) {
+            return;
+        }
+        $host = strtolower((string) parse_url($request->url, PHP_URL_HOST));
+        if (SandboxGuard::depth() === 0 && SandboxGuard::inPreview() && $host !== '' && in_array($host, self::previewAllowedHosts(), true)) {
+            return;
+        }
+        SandboxGuard::withhold('http', [
+            'method' => $request->method,
+            'url' => HttpTransportException::safeUrl($request->url),
+            'reason' => SandboxGuard::reason(),
+        ]);
+
+        throw new HttpTransportException(
+            HttpTransportKind::Withheld,
+            $request->method,
+            $request->url,
+            'withheld (' . SandboxGuard::reason() . '): nothing leaves this process',
+        );
+    }
+
+    /** @return list<string> */
+    private static function previewAllowedHosts(): array
+    {
+        $hosts = array_map(
+            static fn (string $host): string => strtolower(trim($host)),
+            explode(',', (string) Environment::getEnvValue('PREVIEW_ALLOWED_HOSTS', '')),
+        );
+
+        return array_values(array_filter($hosts, static fn (string $host): bool => $host !== ''));
     }
 
     private static function origin(string $url): string
