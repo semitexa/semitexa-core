@@ -234,7 +234,10 @@ final class PayloadCommandDefinition
             throw new InvalidPayloadCommandException("{$ref->getName()}::\${$field} asks for the shortcut '{$o->shortcut}': a shortcut is one letter, written without its dash.");
         }
 
-        return new PayloadCommandField($field, PayloadCommandField::OPTION, $name, $setter, $typeName, $required && $typeName !== 'bool', $enum, $o->description ?? '', null, false, $o?->shortcut);
+        // Read here, where the setter's own property is resolved (a parent's private one too).
+        $hasDefault = $property === null || $property->hasDefaultValue();
+
+        return new PayloadCommandField($field, PayloadCommandField::OPTION, $name, $setter, $typeName, $required && $typeName !== 'bool', $enum, $o->description ?? '', null, false, $o?->shortcut, $hasDefault);
     }
 
     /**

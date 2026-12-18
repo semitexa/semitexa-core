@@ -23,6 +23,8 @@ final class PayloadCommandField
      * @param string $type the setter's parameter type: int, float, string, bool, array, or a backed enum's class
      * @param class-string<\BackedEnum>|null $enum the enum the value must be one of, when the type is one
      * @param string|null $shortcut the option's one letter, from #[CommandOption]
+     * @param bool $hasDefault false when the property behind the setter declares no default, so
+     *     a field not given would leave it uninitialized
      */
     public function __construct(
         public readonly string $field,
@@ -36,6 +38,7 @@ final class PayloadCommandField
         public readonly ?string $question = null,
         public readonly bool $hidden = false,
         public readonly ?string $shortcut = null,
+        public readonly bool $hasDefault = true,
     ) {
     }
 

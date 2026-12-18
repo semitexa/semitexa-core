@@ -57,8 +57,12 @@ final class PayloadCommandInput
             if ($raw === null) {
                 // A flag with no default and not given is off, not an uninitialized property
                 // that validate() or the handler then fails on (review, core#331).
-                if ($field->isFlag() && self::uninitialized($ref, $dto, $field)) {
-                    $ref->getMethod($field->setter)->invoke($dto, false);
+                if ($field->isFlag() && !$field->hasDefault) {
+                    try {
+                        $ref->getMethod($field->setter)->invoke($dto, false);
+                    } catch (ValidationException $e) {
+                        $errors = self::merge($errors, $definition, $e->getErrors());
+                    }
                     continue;
                 }
                 if ($field->required) {
@@ -157,17 +161,6 @@ final class PayloadCommandInput
         }
 
         return $errors;
-    }
-
-    /** @param \ReflectionClass<object> $ref */
-    private static function uninitialized(\ReflectionClass $ref, object $dto, PayloadCommandField $field): bool
-    {
-        if (!$ref->hasProperty($field->field)) {
-            return false;
-        }
-        $property = $ref->getProperty($field->field);
-
-        return !$property->isStatic() && !$property->isInitialized($dto);
     }
 
     private static function shown(mixed $value): string

@@ -172,6 +172,27 @@ final class PayloadCommandInputTest extends TestCase
         self::assertSame([1234, true], [$dto->pin, $dto->archived]);
     }
 
+    /**
+     * Review, core#331: a parent's private flag with no default is set off too, and a setter that
+     * refuses false is an input error naming the flag.
+     */
+    #[Test]
+    public function an_inherited_private_flag_is_set_off_and_its_setter_may_refuse_it(): void
+    {
+        $definition = PayloadCommandDefinition::of(ChildFlagFixture::class);
+        $dto = PayloadCommandInput::hydrate($definition, new ArrayInput([], $definition->inputDefinition()));
+        self::assertInstanceOf(ChildFlagFixture::class, $dto);
+        self::assertFalse($dto->confirmed());
+
+        $refusing = PayloadCommandDefinition::of(RefusesOffFixture::class);
+        try {
+            PayloadCommandInput::hydrate($refusing, new ArrayInput([], $refusing->inputDefinition()));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            self::assertSame(['--agree' => ['must be given']], $e->errors());
+        }
+    }
+
     /** Review, core#331: an int-backed enum takes the int an input built in code holds; '01' is not 1. */
     #[Test]
     public function an_int_backed_enum_takes_its_value_as_int_or_exact_string(): void
@@ -367,5 +388,39 @@ final class EdgeFixture implements ValidatablePayloadInterface
     {
         // PHP turns the key '0' into the int 0, whatever the contract says: the case under test.
         return $this->archived ? [] : ['0' => ['row 0 is wrong']]; // @phpstan-ignore return.type
+    }
+}
+
+abstract class ParentFlagFixture
+{
+    private bool $confirmed;
+
+    public function setConfirmed(bool $confirmed): void
+    {
+        $this->confirmed = $confirmed;
+    }
+
+    public function confirmed(): bool
+    {
+        return $this->confirmed;
+    }
+}
+
+#[AsCommand(name: 'fixture:child-flag')]
+final class ChildFlagFixture extends ParentFlagFixture
+{
+}
+
+#[AsCommand(name: 'fixture:refuses-off')]
+final class RefusesOffFixture
+{
+    public bool $agree;
+
+    public function setAgree(bool $agree): void
+    {
+        if (!$agree) {
+            throw new ValidationException(['agree' => ['must be given']]);
+        }
+        $this->agree = $agree;
     }
 }
