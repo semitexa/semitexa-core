@@ -186,8 +186,11 @@ final class PreviewSandboxTest extends TestCase
     #[Test]
     public function worker_start_does_not_promote_a_project_grant(): void
     {
-        $saved = getenv('PREVIEW_PROMOTION_PROBE');
-        Environment::promoteFileValues(['PREVIEW_ALLOWED_HOSTS' => '127.0.0.1', 'PREVIEW_PROMOTION_PROBE' => 'copied']);
+        $key = 'PREVIEW_PROMOTION_PROBE';
+        $saved = ['env' => getenv($key), '_ENV' => $_ENV[$key] ?? null, '_SERVER' => $_SERVER[$key] ?? null];
+        putenv($key);
+        unset($_ENV[$key], $_SERVER[$key]);
+        Environment::promoteFileValues(['PREVIEW_ALLOWED_HOSTS' => '127.0.0.1', $key => 'copied']);
         try {
             self::assertSame('copied', getenv('PREVIEW_PROMOTION_PROBE'), 'other keys are promoted');
             self::assertFalse(getenv('PREVIEW_ALLOWED_HOSTS'), 'the grant is not');
@@ -197,8 +200,18 @@ final class PreviewSandboxTest extends TestCase
         } catch (HttpTransportException $e) {
             self::assertSame(HttpTransportKind::Withheld, $e->kind);
         } finally {
-            putenv($saved === false ? 'PREVIEW_PROMOTION_PROBE' : 'PREVIEW_PROMOTION_PROBE=' . $saved);
-            unset($_ENV['PREVIEW_PROMOTION_PROBE'], $_SERVER['PREVIEW_PROMOTION_PROBE']);
+            // Every store back as it was, present or not (review, core#330).
+            putenv($saved['env'] === false ? $key : $key . '=' . $saved['env']);
+            if ($saved['_ENV'] === null) {
+                $_ENV = array_diff_key($_ENV, [$key => true]);
+            } else {
+                $_ENV[$key] = $saved['_ENV'];
+            }
+            if ($saved['_SERVER'] === null) {
+                $_SERVER = array_diff_key($_SERVER, [$key => true]);
+            } else {
+                $_SERVER[$key] = $saved['_SERVER'];
+            }
         }
     }
 
