@@ -306,9 +306,26 @@ readonly class Environment
      */
     public static function syncEnvFromFiles(): void
     {
-        $env = self::loadEnv();
+        self::promoteFileValues(self::loadEnv());
+    }
+
+    /**
+     * Keys only whoever starts the process may set, never a project file: a preview's egress
+     * grant must not come from the project it sandboxes (review, core#330).
+     */
+    public const OPERATOR_ONLY_KEYS = ['PREVIEW_ALLOWED_HOSTS'];
+
+    /**
+     * Copy env-file values into the process environment, leaving what is already set and the
+     * operator-only keys alone.
+     *
+     * @internal public for its test; call syncEnvFromFiles()
+     * @param array<string, string> $env
+     */
+    public static function promoteFileValues(array $env): void
+    {
         foreach ($env as $key => $value) {
-            if (getenv($key) !== false) {
+            if (getenv($key) !== false || in_array($key, self::OPERATOR_ONLY_KEYS, true)) {
                 continue; // Preserve container/system env (e.g. DB_PORT=3306 in Docker)
             }
             putenv("$key=$value");

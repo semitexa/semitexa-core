@@ -452,14 +452,17 @@ final class CurlHttpClient implements HttpClientInterface
             $request->url,
             $hop === 0
                 ? 'withheld (' . SandboxGuard::reason() . '): nothing was sent'
-                // Not "nothing was sent": the hops before this redirect were (core#329).
-                : 'withheld (' . SandboxGuard::reason() . ') at redirect ' . $hop . ': the ' . $hop . ' request(s) before it were sent',
+                // Not "nothing was sent": the hops before this redirect were (core#329), each
+                // perhaps more than once with retries, so no count of requests is promised.
+                : 'withheld (' . SandboxGuard::reason() . ') after ' . $hop . ' redirect(s): the requests before it were sent',
         );
     }
 
     /**
-     * The process environment only, never the project's .env (core#329): the grant is the
-     * operator's who starts the preview, and a project's configuration must not open egress.
+     * The process environment only, never the project's .env (core#329), which
+     * Environment::syncEnvFromFiles() does not promote for this key either (core#330): the
+     * grant is the operator's who starts the preview, and a project's configuration must not
+     * open egress.
      *
      * @return list<string>
      */

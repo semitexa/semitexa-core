@@ -182,6 +182,26 @@ final class PreviewSandboxTest extends TestCase
         }
     }
 
+    /** Review, core#330: worker start copies .env into the process env, but never the grant. */
+    #[Test]
+    public function worker_start_does_not_promote_a_project_grant(): void
+    {
+        $saved = getenv('PREVIEW_PROMOTION_PROBE');
+        Environment::promoteFileValues(['PREVIEW_ALLOWED_HOSTS' => '127.0.0.1', 'PREVIEW_PROMOTION_PROBE' => 'copied']);
+        try {
+            self::assertSame('copied', getenv('PREVIEW_PROMOTION_PROBE'), 'other keys are promoted');
+            self::assertFalse(getenv('PREVIEW_ALLOWED_HOSTS'), 'the grant is not');
+
+            (new CurlHttpClient())->send(new HttpRequest('GET', 'http://127.0.0.1:1/'));
+            self::fail('a promoted project grant opened egress');
+        } catch (HttpTransportException $e) {
+            self::assertSame(HttpTransportKind::Withheld, $e->kind);
+        } finally {
+            putenv($saved === false ? 'PREVIEW_PROMOTION_PROBE' : 'PREVIEW_PROMOTION_PROBE=' . $saved);
+            unset($_ENV['PREVIEW_PROMOTION_PROBE'], $_SERVER['PREVIEW_PROMOTION_PROBE']);
+        }
+    }
+
     /** Review, core#329: a refusal after a redirect says the earlier hop was sent. */
     #[Test]
     public function a_refusal_after_a_redirect_says_what_was_already_sent(): void
@@ -199,7 +219,7 @@ final class PreviewSandboxTest extends TestCase
             self::fail('the redirect to an outside host was followed');
         } catch (HttpTransportException $e) {
             self::assertSame(HttpTransportKind::Withheld, $e->kind);
-            self::assertSame('GET https://outside.example/collect failed (withheld): withheld (preview) at redirect 1: the 1 request(s) before it were sent', $e->getMessage());
+            self::assertSame('GET https://outside.example/collect failed (withheld): withheld (preview) after 1 redirect(s): the requests before it were sent', $e->getMessage());
             self::assertSame(['method' => 'GET', 'origin' => 'https://outside.example', 'reason' => 'preview', 'after_redirects' => 1], SandboxGuard::withheldCalls()[0]['detail'] ?? null);
         } finally {
             proc_terminate($server);
