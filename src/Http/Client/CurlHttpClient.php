@@ -6,7 +6,6 @@ namespace Semitexa\Core\Http\Client;
 
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\SatisfiesServiceContract;
-use Semitexa\Core\Environment;
 use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Core\Lifecycle\SandboxGuard;
 use Semitexa\Core\Pipeline\RecordingAwareTracerInterface;
@@ -104,7 +103,7 @@ final class CurlHttpClient implements HttpClientInterface
     private function sendFollowing(HttpRequest $request, HttpCallOptions $options): HttpResponse
     {
         for ($hop = 0; ; $hop++) {
-            $response = $this->sendRetrying($request, $options);
+            $response = $this->sendRetrying($request, $options, $hop);
             $location = $response->header('Location');
             if (!$options->followRedirects || $location === null || !in_array($response->status, [301, 302, 303, 307, 308], true)) {
                 return $response;
@@ -116,11 +115,11 @@ final class CurlHttpClient implements HttpClientInterface
         }
     }
 
-    private function sendRetrying(HttpRequest $request, HttpCallOptions $options): HttpResponse
+    private function sendRetrying(HttpRequest $request, HttpCallOptions $options, int $hop = 0): HttpResponse
     {
         // Every hop, a redirect's too: a preview must not reach the outside through a host it
         // was allowed to call (tk-preview-mode-core).
-        self::refuseInSandbox($request);
+        self::refuseInSandbox($request, $hop);
         $policy = $options->retry;
         for ($attempt = 1; ; $attempt++) {
             $forwarded = false;
@@ -430,7 +429,7 @@ final class CurlHttpClient implements HttpClientInterface
      * sent. The one exception: a host named in PREVIEW_ALLOWED_HOSTS, in a preview process
      * outside any replay scope (the preview's own stub services); a replay sends nothing.
      */
-    private static function refuseInSandbox(HttpRequest $request): void
+    private static function refuseInSandbox(HttpRequest $request, int $hop): void
     {
         if (!SandboxGuard::isActive()) {
             return;
@@ -439,29 +438,50 @@ final class CurlHttpClient implements HttpClientInterface
         if (SandboxGuard::depth() === 0 && SandboxGuard::inPreview() && $host !== '' && in_array($host, self::previewAllowedHosts(), true)) {
             return;
         }
+        // The destination only: scheme, host, port. A path can carry an identifier or a
+        // credential no mask recognises, and the ledger is read by whoever asks (core#329).
         SandboxGuard::withhold('http', [
             'method' => $request->method,
-            'url' => HttpTransportException::safeUrl($request->url),
+            'origin' => self::destination($request->url),
             'reason' => SandboxGuard::reason(),
-        ]);
+        ] + ($hop > 0 ? ['after_redirects' => $hop] : []));
 
         throw new HttpTransportException(
             HttpTransportKind::Withheld,
             $request->method,
             $request->url,
-            'withheld (' . SandboxGuard::reason() . '): nothing leaves this process',
+            $hop === 0
+                ? 'withheld (' . SandboxGuard::reason() . '): nothing was sent'
+                // Not "nothing was sent": the hops before this redirect were (core#329).
+                : 'withheld (' . SandboxGuard::reason() . ') at redirect ' . $hop . ': the ' . $hop . ' request(s) before it were sent',
         );
     }
 
-    /** @return list<string> */
+    /**
+     * The process environment only, never the project's .env (core#329): the grant is the
+     * operator's who starts the preview, and a project's configuration must not open egress.
+     *
+     * @return list<string>
+     */
     private static function previewAllowedHosts(): array
     {
+        $configured = getenv('PREVIEW_ALLOWED_HOSTS');
         $hosts = array_map(
             static fn (string $host): string => strtolower(trim($host)),
-            explode(',', (string) Environment::getEnvValue('PREVIEW_ALLOWED_HOSTS', '')),
+            explode(',', is_string($configured) ? $configured : ''),
         );
 
         return array_values(array_filter($hosts, static fn (string $host): bool => $host !== ''));
+    }
+
+    private static function destination(string $url): string
+    {
+        $parts = parse_url($url);
+        if (!is_array($parts) || !isset($parts['host'])) {
+            return '(unparseable url)';
+        }
+
+        return strtolower($parts['scheme'] ?? 'http') . '://' . strtolower($parts['host']) . (isset($parts['port']) ? ':' . $parts['port'] : '');
     }
 
     private static function origin(string $url): string
