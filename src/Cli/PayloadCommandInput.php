@@ -1,0 +1,150 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Core\Cli;
+
+use Semitexa\Core\Contract\ValidatablePayloadInterface;
+use Semitexa\Core\Exception\ValidationException;
+use Semitexa\Core\Http\Exception\TypeMismatchException;
+use Semitexa\Core\Http\PayloadHydrator;
+use Symfony\Component\Console\Input\InputInterface;
+
+/**
+ * Fills an #[AsCommand] Payload DTO from what the console read (tk-console-payload-contract-design,
+ * step S2): each field's value through its setter, cast as a strict HTTP request is cast
+ * (PayloadHydrator::castStrict), a backed enum taking one of its values. A field not given keeps
+ * the DTO's default; a required one not given is an error. A #[CommandPrompt] is asked only
+ * through a prompter, which only a terminal has.
+ *
+ * Every field at fault is reported at once, then validate() runs on a payload whose fields all
+ * took their values, as RouteExecutor runs it. Any error ends the run with INVALID (2); what the
+ * handler then throws is the command's own failure (1).
+ *
+ * Not yet @api: part of the console-on-payload proof (step S9 decides).
+ */
+final class PayloadCommandInput
+{
+    /** The exit code of a run whose input made no valid payload. */
+    public const INVALID = 2;
+
+    /**
+     * @throws PayloadCommandInputException when a field is missing, badly typed or invalid
+     * @throws InvalidPayloadCommandException when the DTO cannot be built with no arguments
+     */
+    public static function hydrate(PayloadCommandDefinition $definition, InputInterface $input, ?PayloadCommandPrompter $prompter = null): object
+    {
+        $ref = new \ReflectionClass($definition->payloadClass);
+        $constructor = $ref->getConstructor();
+        if ($constructor !== null && $constructor->getNumberOfRequiredParameters() > 0) {
+            throw new InvalidPayloadCommandException("{$definition->payloadClass}'s constructor takes arguments: the console fills a payload through its setters, so it builds one with none.");
+        }
+        $dto = $ref->newInstance();
+
+        /** @var array<string, list<string>> $errors */
+        $errors = [];
+        foreach ($definition->fields as $field) {
+            $name = self::nameOf($field);
+            $raw = self::raw($field, $input, $prompter);
+            if ($raw === null) {
+                if ($field->required) {
+                    $errors[$name][] = $field->source === PayloadCommandField::PROMPT && $prompter === null
+                        ? 'is asked on a terminal, and this run has none: run it in one.'
+                        : 'is required.';
+                }
+                continue;
+            }
+            $setter = $ref->getMethod($field->setter);
+            try {
+                $value = $field->enum !== null
+                    ? self::enumCase($field, $raw)
+                    : PayloadHydrator::castStrict($raw, $setter->getParameters()[0]->getType(), $field->field);
+            } catch (TypeMismatchException $e) {
+                $errors[$name][] = sprintf('expected %s, got %s.', $e->expectedType, self::shown($e->receivedValue));
+                continue;
+            }
+            try {
+                $setter->invoke($dto, $value);
+            } catch (ValidationException $e) {
+                $errors = self::merge($errors, $definition, $e->getErrors());
+            }
+        }
+
+        if ($errors === [] && $dto instanceof ValidatablePayloadInterface) {
+            try {
+                $errors = self::merge($errors, $definition, $dto->validate());
+            } catch (ValidationException $e) {
+                $errors = self::merge($errors, $definition, $e->getErrors());
+            }
+        }
+        $errors = array_filter($errors);
+        if ($errors !== []) {
+            throw new PayloadCommandInputException($errors);
+        }
+
+        return $dto;
+    }
+
+    /** How the console names a field: --option, or the argument's or prompt's name. */
+    public static function nameOf(PayloadCommandField $field): string
+    {
+        return $field->source === PayloadCommandField::OPTION ? '--' . $field->inputName : $field->inputName;
+    }
+
+    /** What was given for the field, or null when nothing was: the DTO then keeps its default. */
+    private static function raw(PayloadCommandField $field, InputInterface $input, ?PayloadCommandPrompter $prompter): mixed
+    {
+        $value = match ($field->source) {
+            PayloadCommandField::ARGUMENT => $input->getArgument($field->inputName),
+            PayloadCommandField::OPTION => $input->getOption($field->inputName),
+            default => $prompter?->ask($field),
+        };
+        // An unset flag, an empty list and an empty answer are "not given", never false, [] or ''.
+        if ($value === false || $value === [] || $value === '') {
+            return null;
+        }
+
+        return $value;
+    }
+
+    /** @throws TypeMismatchException when $raw is none of the enum's values */
+    private static function enumCase(PayloadCommandField $field, mixed $raw): \BackedEnum
+    {
+        /** @var class-string<\BackedEnum> $enum */
+        $enum = $field->enum;
+        $values = [];
+        foreach ($enum::cases() as $case) {
+            if (is_string($raw) && (string) $case->value === $raw) {
+                return $case;
+            }
+            $values[] = (string) $case->value;
+        }
+
+        throw new TypeMismatchException($field->field, 'one of: ' . implode(', ', $values), $raw);
+    }
+
+    /**
+     * @param array<string, list<string>> $errors
+     * @param array<string, list<string>> $more keyed by field, as setters and validate() key them
+     * @return array<string, list<string>>
+     */
+    private static function merge(array $errors, PayloadCommandDefinition $definition, array $more): array
+    {
+        foreach ($more as $key => $messages) {
+            $field = $definition->field($key);
+            $name = $field === null ? $key : self::nameOf($field);
+            $errors[$name] = [...($errors[$name] ?? []), ...$messages];
+        }
+
+        return $errors;
+    }
+
+    private static function shown(mixed $value): string
+    {
+        if (is_array($value)) {
+            return 'a list';
+        }
+
+        return is_scalar($value) ? "'" . $value . "'" : get_debug_type($value);
+    }
+}
