@@ -20,6 +20,11 @@ declare(strict_types=1);
  *     ToolInterface, ToolResult, ToolCall): the tools any surface offers an
  *     agent, MCP's vocabulary. Core owns it so semitexa/mcp and semitexa/llm
  *     both read it without one depending on the other (09.12).
+ *   - Cli/ — console commands on Payload DTOs (tk-console-payload-contract-design,
+ *     approved 16.12): how the console reads an #[AsCommand] Payload DTO (its
+ *     definition, input, result and progress). Console/ keeps the Symfony
+ *     kernel, whose rule allows Application.php, BaseCommand.php and Runtime/
+ *     only; this is the contract that kernel will run (18.12).
  */
 
 use Semitexa\Dev\Application\Service\Ai\Verify\Structure\LocalModuleStructureExtension;
@@ -37,6 +42,7 @@ return new LocalModuleStructureExtension(
         'Server',
         'Tool',
         'Limit',
+        'Cli',
     ],
     pathRules: [
         'Server' => new ModuleStructureRule(
@@ -65,6 +71,13 @@ return new LocalModuleStructureExtension(
             excludedFilePatterns: ['/(Helper|Helpers|Util|Utils|Manager|Managers|Misc|Common)\.php$/'],
             mode: ModuleStructureRule::MODE_LEAF_FILES_ONLY,
             rationale: 'semitexa-core-only: the limits question (LimitsInterface, LimitRequest, LimitDecision, #[AsLimitKey], the allow-everything default). Leaf: no subdirectories.',
+        ),
+        'Cli' => new ModuleStructureRule(
+            path: 'Cli',
+            allowedFilePatterns: ['/^[A-Z][A-Za-z0-9_]*\.php$/'],
+            excludedFilePatterns: ['/(Helper|Helpers|Util|Utils|Manager|Managers|Misc|Common)\.php$/'],
+            mode: ModuleStructureRule::MODE_LEAF_FILES_ONLY,
+            rationale: 'semitexa-core-only: console commands on Payload DTOs (PayloadCommandDefinition, its fields, what refuses a DTO the console cannot read). Executable commands still live under Application/Console/Command/. Leaf: no subdirectories.',
         ),
     ],
     reason: 'semitexa-core hosts the framework server/lifecycle subsystem at src/Server/, which is core-only public API predating the structure spec.',
