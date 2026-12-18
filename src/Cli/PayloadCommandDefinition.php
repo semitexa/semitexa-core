@@ -223,10 +223,10 @@ final class PayloadCommandDefinition
         if ($prompt !== null) {
             $p = $prompt->newInstance();
 
-            return new PayloadCommandField($field, PayloadCommandField::PROMPT, $name, $setter, $typeName, $required, $enum, '', $p->question, $p->hidden);
+            return new PayloadCommandField($field, PayloadCommandField::PROMPT, $name, $setter, $typeName, $required, $enum, '', $p->question, $p->hidden, propertyClass: $property?->getDeclaringClass()->getName());
         }
         if ($argument !== null) {
-            return new PayloadCommandField($field, PayloadCommandField::ARGUMENT, $name, $setter, $typeName, $required, $enum, $argument->newInstance()->description);
+            return new PayloadCommandField($field, PayloadCommandField::ARGUMENT, $name, $setter, $typeName, $required, $enum, $argument->newInstance()->description, propertyClass: $property?->getDeclaringClass()->getName());
         }
 
         $o = $option?->newInstance();

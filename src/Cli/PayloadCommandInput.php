@@ -55,11 +55,15 @@ final class PayloadCommandInput
                 continue;
             }
             if ($raw === null) {
+                // What the constructor set, a promoted default too, is kept, for every kind of
+                // field: it is the DTO's own default. A null a required field cannot take is no
+                // value (review, core#331).
+                $property = $field->propertyClass !== null ? new \ReflectionProperty($field->propertyClass, $field->field) : null;
+                $initialized = $property !== null && $property->isInitialized($dto);
+                $kept = $initialized && $property->getValue($dto) !== null;
                 // A flag with no default and not given is off, not an uninitialized property
                 // that validate() or the handler then fails on (review, core#331).
-                // What the constructor set, a promoted default too, is kept (review, core#331).
-                if ($field->isFlag() && $field->propertyClass !== null
-                    && !(new \ReflectionProperty($field->propertyClass, $field->field))->isInitialized($dto)) {
+                if ($field->isFlag() && $field->propertyClass !== null && !$initialized) {
                     try {
                         $ref->getMethod($field->setter)->invoke($dto, false);
                     } catch (ValidationException $e) {
@@ -67,7 +71,7 @@ final class PayloadCommandInput
                     }
                     continue;
                 }
-                if ($field->required) {
+                if ($field->required && !$kept) {
                     $errors[$name][] = $field->source === PayloadCommandField::PROMPT && $prompter === null
                         ? 'is asked on a terminal, and this run has none: run it in one.'
                         : 'is required.';
@@ -89,7 +93,10 @@ final class PayloadCommandInput
             try {
                 $setter->invoke($dto, $value);
             } catch (ValidationException $e) {
-                $errors = self::merge($errors, $definition, $e->getErrors());
+                // A setter's message may quote the value: a hidden one's never shows (review, core#331).
+                $errors = $field->hidden
+                    ? self::merge($errors, $definition, [$field->field => ['is invalid.']])
+                    : self::merge($errors, $definition, $e->getErrors());
             }
         }
 
@@ -98,6 +105,13 @@ final class PayloadCommandInput
                 $errors = self::merge($errors, $definition, $dto->validate());
             } catch (ValidationException $e) {
                 $errors = self::merge($errors, $definition, $e->getErrors());
+            }
+            // validate() may quote a value too: a hidden field's messages are replaced; it ran
+            // only with no error before, so nothing else is touched (review, core#331).
+            foreach ($definition->fields as $field) {
+                if ($field->hidden && isset($errors[$name = self::nameOf($field)])) {
+                    $errors[$name] = ['is invalid.'];
+                }
             }
         }
         // A field named with no message is still a refusal, as HTTP takes it (review, core#331).

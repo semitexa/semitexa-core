@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Semitexa\Core\Cli;
 
 use Symfony\Component\Console\Helper\QuestionHelper;
+use Symfony\Component\Console\Output\ConsoleSectionOutput;
+use Symfony\Component\Console\Output\StreamOutput;
+use Symfony\Component\Console\Terminal;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\StreamableInputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -46,14 +49,44 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
     public function ask(PayloadCommandField $field): string
     {
         $question = new Question(($field->question ?? $field->field) . ': ');
+        // Kept as typed, hidden or not: only the Enter that ended the line is dropped below.
+        $question->setTrimmable(false);
+        $output = $this->output;
+        $restore = null;
         if ($field->hidden) {
-            // Never shown, not even when the terminal cannot hide it; kept as typed.
+            // Never shown, not even when the terminal cannot hide it.
             $question->setHidden(true);
             $question->setHiddenFallback(false);
-            $question->setTrimmable(false);
+            // A section keeps what it is given and redraws it: Symfony adds the answer to it,
+            // so a hidden one is asked on the plain stream instead (review, core#331).
+            if ($output instanceof ConsoleSectionOutput) {
+                $output = new StreamOutput($output->getStream(), $output->getVerbosity(), $output->isDecorated(), $output->getFormatter());
+            }
+            // Symfony turns echo back on only after a read that returns: a closed input (Ctrl-D)
+            // throws first and would leave the terminal blind (review, core#331).
+            if (Terminal::hasSttyAvailable() && is_string($state = shell_exec('stty -g 2>/dev/null')) && trim($state) !== '') {
+                $restore = trim($state);
+            }
         }
-        $answer = $this->helper->ask($this->input, $this->output, $question);
+        try {
+            $answer = $this->helper->ask($this->input, $output, $question);
+        } catch (\Throwable $e) {
+            if ($restore !== null) {
+                shell_exec('stty ' . escapeshellarg($restore) . ' 2>/dev/null || stty sane');
+            }
+            throw $e;
+        }
 
-        return is_scalar($answer) ? (string) $answer : '';
+        return is_scalar($answer) ? self::withoutLineEnd((string) $answer) : '';
+    }
+
+    /** The answer without the newline that ended it, which an untrimmed read keeps (review, core#331). */
+    public static function withoutLineEnd(string $answer): string
+    {
+        if (str_ends_with($answer, "\r\n")) {
+            return substr($answer, 0, -2);
+        }
+
+        return str_ends_with($answer, "\n") ? substr($answer, 0, -1) : $answer;
     }
 }

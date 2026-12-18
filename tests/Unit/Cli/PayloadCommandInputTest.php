@@ -20,7 +20,12 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Exception\ValidationException;
 use Symfony\Component\Console\Exception\RuntimeException as ConsoleRuntimeException;
 use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Helper\QuestionHelper;
+use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\BufferedOutput;
+use Symfony\Component\Console\Output\ConsoleSectionOutput;
+use Symfony\Component\Console\Output\OutputInterface;
+use Symfony\Component\Console\Question\Question;
 
 /** The console fills an #[AsCommand] payload as a strict request fills it (tk-console-payload-contract-design, S2). */
 final class PayloadCommandInputTest extends TestCase
@@ -128,6 +133,77 @@ final class PayloadCommandInputTest extends TestCase
         self::assertNull(TerminalPayloadCommandPrompter::forTerminal($input, $output), 'a memory stream is no terminal');
         $input->setInteractive(false);
         self::assertNull(TerminalPayloadCommandPrompter::forTerminal($input, $output), '--no-interaction has none');
+    }
+
+    /** Review, core#331: an answer is kept as typed, spaces too; only the Enter that ended it goes. */
+    #[Test]
+    public function a_visible_answer_keeps_its_spaces_and_loses_only_the_line_end(): void
+    {
+        $input = new ArrayInput([]);
+        $stream = fopen('php://memory', 'r+');
+        self::assertIsResource($stream);
+        fwrite($stream, " blue \n");
+        rewind($stream);
+        $input->setStream($stream);
+        $field = PayloadCommandDefinition::of(InputFixture::class)->field('colour');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+
+        self::assertSame(' blue ', (new TerminalPayloadCommandPrompter($input, new BufferedOutput()))->ask($field));
+        self::assertSame(['a', 'a', 'a', "a\n", ' a '], array_map(
+            TerminalPayloadCommandPrompter::withoutLineEnd(...),
+            ["a\r\n", "a\n", 'a', "a\n\n", ' a '],
+        ));
+    }
+
+    /** Review, core#331: a hidden answer is never asked on a section, which keeps and redraws it. */
+    #[Test]
+    public function a_hidden_answer_is_asked_on_the_plain_stream_not_a_section(): void
+    {
+        $helper = new class extends QuestionHelper {
+            public ?string $askedOn = null;
+
+            public function ask(InputInterface $input, OutputInterface $output, Question $question): mixed
+            {
+                $this->askedOn = $output::class;
+
+                return "s3 cret\n";
+            }
+        };
+        $sections = [];
+        $stream = fopen('php://memory', 'r+');
+        self::assertIsResource($stream);
+        $section = new ConsoleSectionOutput($stream, $sections, OutputInterface::VERBOSITY_NORMAL, false, new \Symfony\Component\Console\Formatter\OutputFormatter());
+        $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+
+        self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $section, $helper))->ask($field));
+        self::assertSame(\Symfony\Component\Console\Output\StreamOutput::class, $helper->askedOn);
+    }
+
+    /** Review, core#331: what a setter or validate() says about a hidden field may quote it; it is replaced. */
+    #[Test]
+    public function a_hidden_field_refused_by_its_setter_or_validate_is_not_quoted(): void
+    {
+        $definition = PayloadCommandDefinition::of(HiddenRefusalFixture::class);
+        foreach (['ab', 'abcdef'] as $secret) {
+            try {
+                PayloadCommandInput::hydrate($definition, new ArrayInput([], $definition->inputDefinition()), $this->answering(['token' => $secret]));
+                self::fail('accepted');
+            } catch (PayloadCommandInputException $e) {
+                self::assertSame(['token' => ['is invalid.']], $e->errors(), $secret);
+            }
+        }
+    }
+
+    /** Review, core#331: a value the constructor set is kept for a prompt too, with no terminal. */
+    #[Test]
+    public function a_prompt_the_constructor_set_is_kept_without_a_terminal(): void
+    {
+        $definition = PayloadCommandDefinition::of(ConstructedPromptFixture::class);
+        $dto = PayloadCommandInput::hydrate($definition, new ArrayInput([], $definition->inputDefinition()));
+
+        self::assertInstanceOf(ConstructedPromptFixture::class, $dto);
+        self::assertSame('abc', $dto->token());
     }
 
     /** Review, core#331: a hidden answer the cast refuses never reaches the message. */
@@ -493,5 +569,47 @@ final class EmptyRefusalFixture implements ValidatablePayloadInterface
     public function validate(): array
     {
         return ['general' => []];
+    }
+}
+
+#[AsCommand(name: 'fixture:hidden-refusal')]
+final class HiddenRefusalFixture implements ValidatablePayloadInterface
+{
+    #[CommandPrompt('Token', hidden: true)]
+    private string $token = '';
+
+    public function setToken(string $token): void
+    {
+        if (strlen($token) < 3) {
+            throw new ValidationException(['token' => ["'{$token}' is too short."]]);
+        }
+        $this->token = $token;
+    }
+
+    public function validate(): array
+    {
+        return ['token' => ["'{$this->token}' is not a known token."]];
+    }
+}
+
+#[AsCommand(name: 'fixture:constructed-prompt')]
+final class ConstructedPromptFixture
+{
+    #[CommandPrompt('Token')]
+    private string $token;
+
+    public function __construct()
+    {
+        $this->token = 'abc';
+    }
+
+    public function setToken(string $token): void
+    {
+        $this->token = $token;
+    }
+
+    public function token(): string
+    {
+        return $this->token;
     }
 }
