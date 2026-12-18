@@ -18,6 +18,7 @@ use Semitexa\Core\Cli\PayloadCommandPrompter;
 use Semitexa\Core\Cli\TerminalPayloadCommandPrompter;
 use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Exception\ValidationException;
+use Symfony\Component\Console\Exception\RuntimeException as ConsoleRuntimeException;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
@@ -127,6 +128,81 @@ final class PayloadCommandInputTest extends TestCase
         self::assertNull(TerminalPayloadCommandPrompter::forTerminal($input, $output), 'a memory stream is no terminal');
         $input->setInteractive(false);
         self::assertNull(TerminalPayloadCommandPrompter::forTerminal($input, $output), '--no-interaction has none');
+    }
+
+    /** Review, core#331: a hidden answer the cast refuses never reaches the message. */
+    #[Test]
+    public function a_refused_hidden_answer_is_not_repeated(): void
+    {
+        $e = $this->refusedEdge(['--archived' => true], $this->answering(['pin' => 's3cret']));
+
+        self::assertSame(['pin' => ['expected int.']], $e->errors());
+        self::assertSame("Invalid input:\n  pin: expected int.", $e->getMessage());
+    }
+
+    /** Review, core#331: a terminal that cannot ask (no way to hide, input closed) is an input error. */
+    #[Test]
+    public function a_prompt_the_terminal_cannot_ask_is_an_input_error_naming_it(): void
+    {
+        $failing = new class implements PayloadCommandPrompter {
+            public function ask(PayloadCommandField $field): string
+            {
+                throw new ConsoleRuntimeException('Unable to hide the response.');
+            }
+        };
+
+        $e = $this->refusedEdge(['--archived' => true], $failing);
+
+        self::assertSame(['pin' => ['could not be asked on this terminal: Unable to hide the response.']], $e->errors());
+        self::assertSame(2, $e->exitCode());
+    }
+
+    /**
+     * Review, core#331: a flag with no default, not given, is off (validate() reads it), and an
+     * error keyed "0" comes back as the int key 0 and is still named.
+     */
+    #[Test]
+    public function a_flag_without_a_default_is_off_and_an_int_error_key_is_named(): void
+    {
+        $e = $this->refusedEdge([], $this->answering(['pin' => '1234']));
+        self::assertSame(['0' => ['row 0 is wrong']], $e->errors());
+
+        $dto = $this->hydrateEdge(['--archived' => true], $this->answering(['pin' => '1234']));
+        self::assertInstanceOf(EdgeFixture::class, $dto);
+        self::assertSame([1234, true], [$dto->pin, $dto->archived]);
+    }
+
+    /** Review, core#331: an int-backed enum takes the int an input built in code holds; '01' is not 1. */
+    #[Test]
+    public function an_int_backed_enum_takes_its_value_as_int_or_exact_string(): void
+    {
+        foreach ([2, '2'] as $given) {
+            $dto = $this->hydrateEdge(['--archived' => true, '--number' => $given], $this->answering(['pin' => '1']));
+            self::assertInstanceOf(EdgeFixture::class, $dto);
+            self::assertSame(InputNumber::Two, $dto->number);
+        }
+
+        $e = $this->refusedEdge(['--archived' => true, '--number' => '01'], $this->answering(['pin' => '1']));
+        self::assertSame(['--number' => ["expected one of: 1, 2, got '01'."]], $e->errors());
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private function hydrateEdge(array $parameters, ?PayloadCommandPrompter $prompter): object
+    {
+        $definition = PayloadCommandDefinition::of(EdgeFixture::class);
+
+        return PayloadCommandInput::hydrate($definition, new ArrayInput($parameters, $definition->inputDefinition()), $prompter);
+    }
+
+    /** @param array<string, mixed> $parameters */
+    private function refusedEdge(array $parameters, ?PayloadCommandPrompter $prompter): PayloadCommandInputException
+    {
+        try {
+            $this->hydrateEdge($parameters, $prompter);
+        } catch (PayloadCommandInputException $e) {
+            return $e;
+        }
+        self::fail('accepted');
     }
 
     /** @param array<string, mixed> $parameters */
@@ -253,5 +329,43 @@ final class ConstructorFixture
     // The very mistake under test: phpstan refuses it too, the console says why at run time.
     public function __construct(public string $value) // @phpstan-ignore semitexa.injectionViaConstructor
     {
+    }
+}
+
+enum InputNumber: int
+{
+    case One = 1;
+    case Two = 2;
+}
+
+#[AsCommand(name: 'fixture:edge')]
+final class EdgeFixture implements ValidatablePayloadInterface
+{
+    #[CommandPrompt(question: 'PIN')]
+    public ?int $pin = null;
+
+    public bool $archived;
+
+    public ?InputNumber $number = null;
+
+    public function setPin(int $pin): void
+    {
+        $this->pin = $pin;
+    }
+
+    public function setArchived(bool $archived): void
+    {
+        $this->archived = $archived;
+    }
+
+    public function setNumber(?InputNumber $number): void
+    {
+        $this->number = $number;
+    }
+
+    public function validate(): array
+    {
+        // PHP turns the key '0' into the int 0, whatever the contract says: the case under test.
+        return $this->archived ? [] : ['0' => ['row 0 is wrong']]; // @phpstan-ignore return.type
     }
 }

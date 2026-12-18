@@ -8,6 +8,7 @@ use Semitexa\Core\Contract\ValidatablePayloadInterface;
 use Semitexa\Core\Exception\ValidationException;
 use Semitexa\Core\Http\Exception\TypeMismatchException;
 use Semitexa\Core\Http\PayloadHydrator;
+use Symfony\Component\Console\Exception\RuntimeException as ConsoleRuntimeException;
 use Symfony\Component\Console\Input\InputInterface;
 
 /**
@@ -45,8 +46,21 @@ final class PayloadCommandInput
         $errors = [];
         foreach ($definition->fields as $field) {
             $name = self::nameOf($field);
-            $raw = self::raw($field, $input, $prompter);
+            try {
+                $raw = self::raw($field, $input, $prompter);
+            } catch (ConsoleRuntimeException $e) {
+                // The terminal could not ask it (no way to hide the answer, input closed): an
+                // input error naming the field, never the generic failure (review, core#331).
+                $errors[$name][] = 'could not be asked on this terminal: ' . $e->getMessage();
+                continue;
+            }
             if ($raw === null) {
+                // A flag with no default and not given is off, not an uninitialized property
+                // that validate() or the handler then fails on (review, core#331).
+                if ($field->isFlag() && self::uninitialized($ref, $dto, $field)) {
+                    $ref->getMethod($field->setter)->invoke($dto, false);
+                    continue;
+                }
                 if ($field->required) {
                     $errors[$name][] = $field->source === PayloadCommandField::PROMPT && $prompter === null
                         ? 'is asked on a terminal, and this run has none: run it in one.'
@@ -60,7 +74,10 @@ final class PayloadCommandInput
                     ? self::enumCase($field, $raw)
                     : PayloadHydrator::castStrict($raw, $setter->getParameters()[0]->getType(), $field->field);
             } catch (TypeMismatchException $e) {
-                $errors[$name][] = sprintf('expected %s, got %s.', $e->expectedType, self::shown($e->receivedValue));
+                // A hidden answer is a secret: it never reaches the message (review, core#331).
+                $errors[$name][] = $field->hidden
+                    ? sprintf('expected %s.', $e->expectedType)
+                    : sprintf('expected %s, got %s.', $e->expectedType, self::shown($e->receivedValue));
                 continue;
             }
             try {
@@ -114,7 +131,8 @@ final class PayloadCommandInput
         $enum = $field->enum;
         $values = [];
         foreach ($enum::cases() as $case) {
-            if (is_string($raw) && (string) $case->value === $raw) {
+            // A string as argv gives it, or the int an input built in code holds; '01' is not 1.
+            if ((is_string($raw) || is_int($raw)) && (string) $case->value === (string) $raw) {
                 return $case;
             }
             $values[] = (string) $case->value;
@@ -131,12 +149,25 @@ final class PayloadCommandInput
     private static function merge(array $errors, PayloadCommandDefinition $definition, array $more): array
     {
         foreach ($more as $key => $messages) {
+            // A field named "0" comes back as the int key 0 (review, core#331).
+            $key = (string) $key;
             $field = $definition->field($key);
             $name = $field === null ? $key : self::nameOf($field);
             $errors[$name] = [...($errors[$name] ?? []), ...$messages];
         }
 
         return $errors;
+    }
+
+    /** @param \ReflectionClass<object> $ref */
+    private static function uninitialized(\ReflectionClass $ref, object $dto, PayloadCommandField $field): bool
+    {
+        if (!$ref->hasProperty($field->field)) {
+            return false;
+        }
+        $property = $ref->getProperty($field->field);
+
+        return !$property->isStatic() && !$property->isInitialized($dto);
     }
 
     private static function shown(mixed $value): string
