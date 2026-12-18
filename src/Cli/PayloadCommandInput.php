@@ -67,7 +67,8 @@ final class PayloadCommandInput
                     try {
                         $ref->getMethod($field->setter)->invoke($dto, false);
                     } catch (ValidationException $e) {
-                        $errors = self::merge($errors, $definition, $e->getErrors());
+                        // A refusal naming nothing still refuses, on this flag (review, core#331).
+                        $errors = self::merge($errors, $definition, $e->getErrors() === [] ? [$field->field => ['is invalid.']] : $e->getErrors());
                     }
                     continue;
                 }

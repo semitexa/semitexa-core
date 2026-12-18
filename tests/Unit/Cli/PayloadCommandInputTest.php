@@ -99,9 +99,36 @@ final class PayloadCommandInputTest extends TestCase
     #[Test]
     public function validate_waits_for_every_field_to_take_its_value(): void
     {
-        $e = $this->refused(['name' => 'ada', '--count' => 'eleven'], $this->answering(['secret' => 's']));
+        $definition = PayloadCommandDefinition::of(SentinelFixture::class);
+        try {
+            PayloadCommandInput::hydrate($definition, new ArrayInput(['--count' => 'eleven'], $definition->inputDefinition()));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            // validate() always refuses, so its absence shows it did not run on a half-filled payload (review, core#331).
+            self::assertSame(['--count' => ["expected int, got 'eleven'."]], $e->errors());
+        }
+        try {
+            PayloadCommandInput::hydrate($definition, new ArrayInput(['--count' => '3'], $definition->inputDefinition()));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            self::assertSame(['validate' => ['was called.']], $e->errors(), 'and it does run once every field has its value');
+        }
+    }
 
-        self::assertSame(['--count' => ["expected int, got 'eleven'."]], $e->errors(), 'validate() did not run on a half-filled payload');
+    /** Review, core#331: a flag left off whose setter refuses false with no message still refuses. */
+    #[Test]
+    public function a_flag_left_off_and_refused_with_no_message_refuses(): void
+    {
+        $definition = PayloadCommandDefinition::of(MustAgreeFixture::class);
+        try {
+            PayloadCommandInput::hydrate($definition, new ArrayInput([], $definition->inputDefinition()));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            self::assertSame(['--agree' => ['is invalid.']], $e->errors());
+        }
+        $dto = PayloadCommandInput::hydrate($definition, new ArrayInput(['--agree' => true], $definition->inputDefinition()));
+        self::assertInstanceOf(MustAgreeFixture::class, $dto);
+        self::assertTrue($dto->agree);
     }
 
     #[Test]
@@ -665,5 +692,35 @@ final class CrossRefusalFixture
             throw new ValidationException([]);
         }
         $this->count = $count;
+    }
+}
+
+#[AsCommand(name: 'fixture:sentinel')]
+final class SentinelFixture implements ValidatablePayloadInterface
+{
+    private int $count = 1;
+
+    public function setCount(int $count): void
+    {
+        $this->count = $count;
+    }
+
+    public function validate(): array
+    {
+        return ['validate' => ['was called.']];
+    }
+}
+
+#[AsCommand(name: 'fixture:must-agree')]
+final class MustAgreeFixture
+{
+    public bool $agree;
+
+    public function setAgree(bool $agree): void
+    {
+        if (!$agree) {
+            throw new ValidationException([]);
+        }
+        $this->agree = $agree;
     }
 }
