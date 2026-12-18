@@ -187,7 +187,9 @@ final class PreviewSandboxTest extends TestCase
     public function worker_start_does_not_promote_a_project_grant(): void
     {
         $key = 'PREVIEW_PROMOTION_PROBE';
-        $saved = ['env' => getenv($key), '_ENV' => $_ENV[$key] ?? null, '_SERVER' => $_SERVER[$key] ?? null];
+        $saved = ['env' => getenv($key)];
+        $had = ['_ENV' => array_key_exists($key, $_ENV), '_SERVER' => array_key_exists($key, $_SERVER)];
+        $was = ['_ENV' => $_ENV[$key] ?? null, '_SERVER' => $_SERVER[$key] ?? null];
         putenv($key);
         unset($_ENV[$key], $_SERVER[$key]);
         Environment::promoteFileValues(['PREVIEW_ALLOWED_HOSTS' => '127.0.0.1', $key => 'copied']);
@@ -202,15 +204,15 @@ final class PreviewSandboxTest extends TestCase
         } finally {
             // Every store back as it was, present or not (review, core#330).
             putenv($saved['env'] === false ? $key : $key . '=' . $saved['env']);
-            if ($saved['_ENV'] === null) {
+            if (!$had['_ENV']) {
                 $_ENV = array_diff_key($_ENV, [$key => true]);
             } else {
-                $_ENV[$key] = $saved['_ENV'];
+                $_ENV[$key] = $was['_ENV'];
             }
-            if ($saved['_SERVER'] === null) {
+            if (!$had['_SERVER']) {
                 $_SERVER = array_diff_key($_SERVER, [$key => true]);
             } else {
-                $_SERVER[$key] = $saved['_SERVER'];
+                $_SERVER[$key] = $was['_SERVER'];
             }
         }
     }
