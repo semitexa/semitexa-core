@@ -77,6 +77,9 @@ final class PayloadCommandDefinitionTest extends TestCase
         yield 'a prompt for a list' => [ListPromptFixture::class, ListPromptFixture::class . '::$codes is an array and carries #[CommandPrompt]: a prompt asks for one typed value.'];
         yield '--json' => [JsonFieldFixture::class, JsonFieldFixture::class . '::$json would be --json, which the console keeps for itself. Rename the field.'];
         yield '--help' => [HelpFieldFixture::class, HelpFieldFixture::class . '::$help would be --help, which the console keeps for itself. Rename the field.'];
+        yield '--no-ansi, a negation Symfony keeps' => [NoAnsiFixture::class, NoAnsiFixture::class . '::$noAnsi would be --no-ansi, which the console keeps for itself. Rename the field.'];
+        yield 'a shortcut with its dash' => [DashShortcutFixture::class, DashShortcutFixture::class . "::\$query asks for the shortcut '-q': a shortcut is one letter, written without its dash."];
+        yield 'shortcut aliases' => [AliasShortcutFixture::class, AliasShortcutFixture::class . "::\$query asks for the shortcut 'x|q': a shortcut is one letter, written without its dash."];
     }
 
     /** @param class-string $class */
@@ -92,12 +95,29 @@ final class PayloadCommandDefinitionTest extends TestCase
         }
     }
 
+    #[Test]
+    public function a_private_property_of_a_parent_keeps_its_attribute(): void
+    {
+        $definition = PayloadCommandDefinition::of(InheritedFixture::class);
+
+        self::assertSame([
+            ['role', 'argument', true],
+            ['team', 'option', false],
+            ['password', 'prompt', true],
+        ], array_map(static fn (PayloadCommandField $f): array => [$f->field, $f->source, $f->required], $definition->fields), 'the parent\'s private #[CommandArgument] and #[CommandPrompt] hold');
+        $input = $definition->inputDefinition();
+        self::assertSame(['role'], array_keys($input->getArguments()));
+        self::assertSame(['team'], array_keys($input->getOptions()), 'the inherited prompt stays off argv');
+        self::assertSame('m', $input->getOption('team')->getShortcut(), 'and the inherited shortcut holds');
+    }
+
     /** @return iterable<string, array{class-string, string}> */
     public static function unorderable(): iterable
     {
         yield 'a list argument before another' => [ListFirstFixture::class, ListFirstFixture::class . ': the list argument $paths takes the rest of the words, so $mode cannot come after it. Make $paths the last argument.'];
         yield 'required after optional' => [RequiredAfterOptionalFixture::class, RequiredAfterOptionalFixture::class . ': the required argument $to comes after the optional $from. Declare required arguments first.'];
         yield 'a shortcut the console keeps' => [QuietShortcutFixture::class, QuietShortcutFixture::class . '::$query asks for -q, which the console keeps for --quiet. Pick another letter.'];
+        yield 'one shortcut for two options' => [SameShortcutFixture::class, SameShortcutFixture::class . '::$team asks for -t, which $tenant already has. Give one of them another letter.'];
     }
 
     /** @param class-string $class */
@@ -270,4 +290,66 @@ final class QuietShortcutFixture
     public string $query = '';
 
     public function setQuery(string $query): void { $this->query = $query; }
+}
+
+#[AsCommand(name: 'x:no-ansi')]
+final class NoAnsiFixture
+{
+    public bool $noAnsi = false;
+
+    public function setNoAnsi(bool $noAnsi): void { $this->noAnsi = $noAnsi; }
+}
+
+#[AsCommand(name: 'x:dash')]
+final class DashShortcutFixture
+{
+    #[CommandOption(shortcut: '-q')]
+    public string $query = '';
+
+    public function setQuery(string $query): void { $this->query = $query; }
+}
+
+#[AsCommand(name: 'x:alias')]
+final class AliasShortcutFixture
+{
+    #[CommandOption(shortcut: 'x|q')]
+    public string $query = '';
+
+    public function setQuery(string $query): void { $this->query = $query; }
+}
+
+#[AsCommand(name: 'x:same')]
+final class SameShortcutFixture
+{
+    #[CommandOption(shortcut: 't')]
+    public string $tenant = '';
+
+    #[CommandOption(shortcut: 't')]
+    public string $team = '';
+
+    public function setTenant(string $tenant): void { $this->tenant = $tenant; }
+    public function setTeam(string $team): void { $this->team = $team; }
+}
+
+/** Its fields are private: only the public setters reach a child. */
+abstract class InheritedParentFixture
+{
+    #[CommandArgument('Role name')]
+    private string $role;
+
+    #[CommandOption(shortcut: 'm')]
+    private string $team = '';
+
+    #[CommandPrompt('Password')]
+    private string $password;
+
+    public function setRole(string $role): void { $this->role = $role; }
+    public function setTeam(string $team): void { $this->team = $team; }
+    public function setPassword(string $password): void { $this->password = $password; }
+    public function summary(): string { return $this->role . $this->team . $this->password; }
+}
+
+#[AsCommand(name: 'x:inherited')]
+final class InheritedFixture extends InheritedParentFixture
+{
 }

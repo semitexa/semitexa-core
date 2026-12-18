@@ -67,11 +67,12 @@ final class PayloadCommandDefinition
         }
         $command = $attrs[0]->newInstance();
 
+        $properties = self::properties($ref);
         $arguments = [];
         $others = [];
         $seen = [];
         foreach ($ref->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
-            $field = self::fieldOf($ref, $method);
+            $field = self::fieldOf($ref, $method, $properties);
             if ($field === null) {
                 continue;
             }
@@ -83,7 +84,7 @@ final class PayloadCommandDefinition
             }
         }
 
-        foreach ($ref->getProperties() as $property) {
+        foreach ($properties as $property) {
             if (isset($seen[$property->getName()])) {
                 continue;
             }
@@ -100,7 +101,7 @@ final class PayloadCommandDefinition
             }
         }
 
-        $fields = [...self::inDeclarationOrder($ref, $arguments), ...$others];
+        $fields = [...self::inDeclarationOrder($properties, $arguments), ...$others];
         self::refuseReservedNames($payloadClass, $fields);
 
         return new self(
@@ -131,6 +132,7 @@ final class PayloadCommandDefinition
     public function inputDefinition(): InputDefinition
     {
         $definition = new InputDefinition();
+        $shortcuts = [];
         $optionalSeen = null;
         $listSeen = null;
         foreach ($this->fields as $field) {
@@ -154,7 +156,14 @@ final class PayloadCommandDefinition
                 $mode = $field->isFlag()
                     ? InputOption::VALUE_NONE
                     : InputOption::VALUE_REQUIRED | ($field->isList() ? InputOption::VALUE_IS_ARRAY : 0);
-                $definition->addOption(new InputOption($field->inputName, self::shortcutOf($this->payloadClass, $field), $mode, self::describe($field), null, self::choices($field)));
+                $shortcut = self::shortcutOf($this->payloadClass, $field);
+                if ($shortcut !== null) {
+                    if (isset($shortcuts[$shortcut])) {
+                        throw new InvalidPayloadCommandException("{$this->payloadClass}::\${$field->field} asks for -{$shortcut}, which \${$shortcuts[$shortcut]} already has. Give one of them another letter.");
+                    }
+                    $shortcuts[$shortcut] = $field->field;
+                }
+                $definition->addOption(new InputOption($field->inputName, $shortcut, $mode, self::describe($field), null, self::choices($field)));
             }
         }
 
@@ -165,8 +174,9 @@ final class PayloadCommandDefinition
      * The field a public method sets, or null when it is no setter of one value.
      *
      * @param \ReflectionClass<object> $ref
+     * @param array<string, \ReflectionProperty> $properties
      */
-    private static function fieldOf(\ReflectionClass $ref, \ReflectionMethod $method): ?PayloadCommandField
+    private static function fieldOf(\ReflectionClass $ref, \ReflectionMethod $method, array $properties): ?PayloadCommandField
     {
         $setter = $method->getName();
         if (!str_starts_with($setter, 'set') || strlen($setter) <= 3 || $method->isStatic()
@@ -188,7 +198,7 @@ final class PayloadCommandDefinition
             $enum = $typeName;
         }
 
-        $property = $ref->hasProperty($field) ? $ref->getProperty($field) : null;
+        $property = $properties[$field] ?? null;
         $argument = $property?->getAttributes(CommandArgument::class)[0] ?? null;
         $option = $property?->getAttributes(CommandOption::class)[0] ?? null;
         $prompt = $property?->getAttributes(CommandPrompt::class)[0] ?? null;
@@ -216,18 +226,23 @@ final class PayloadCommandDefinition
             return new PayloadCommandField($field, PayloadCommandField::ARGUMENT, $name, $setter, $typeName, $required, $enum, $argument->newInstance()->description);
         }
 
-        return new PayloadCommandField($field, PayloadCommandField::OPTION, $name, $setter, $typeName, $required && $typeName !== 'bool', $enum, $option?->newInstance()->description ?? '');
+        $o = $option?->newInstance();
+        if ($o?->shortcut !== null && preg_match('/^[A-Za-z]$/', $o->shortcut) !== 1) {
+            throw new InvalidPayloadCommandException("{$ref->getName()}::\${$field} asks for the shortcut '{$o->shortcut}': a shortcut is one letter, written without its dash.");
+        }
+
+        return new PayloadCommandField($field, PayloadCommandField::OPTION, $name, $setter, $typeName, $required && $typeName !== 'bool', $enum, $o->description ?? '', null, false, $o?->shortcut);
     }
 
     /**
-     * @param \ReflectionClass<object> $ref
+     * @param array<string, \ReflectionProperty> $properties
      * @param array<string, PayloadCommandField> $arguments
      * @return list<PayloadCommandField>
      */
-    private static function inDeclarationOrder(\ReflectionClass $ref, array $arguments): array
+    private static function inDeclarationOrder(array $properties, array $arguments): array
     {
         $ordered = [];
-        foreach ($ref->getProperties() as $property) {
+        foreach ($properties as $property) {
             if (isset($arguments[$property->getName()])) {
                 $ordered[] = $arguments[$property->getName()];
             }
@@ -243,22 +258,17 @@ final class PayloadCommandDefinition
         foreach ((new SymfonyApplication())->getDefinition()->getOptions() as $option) {
             $reserved[$option->getName()] = true;
         }
+        $global = (new SymfonyApplication())->getDefinition();
         foreach ($fields as $field) {
-            if ($field->source === PayloadCommandField::OPTION && isset($reserved[$field->inputName])) {
+            if ($field->source === PayloadCommandField::OPTION && (isset($reserved[$field->inputName]) || $global->hasNegation($field->inputName))) {
                 throw new InvalidPayloadCommandException("{$payloadClass}::\${$field->field} would be --{$field->inputName}, which the console keeps for itself. Rename the field.");
             }
         }
     }
 
-    /** @param class-string $payloadClass */
     private static function shortcutOf(string $payloadClass, PayloadCommandField $field): ?string
     {
-        if (!property_exists($payloadClass, $field->field)) {
-            return null; // a setter with no property of its name carries no #[CommandOption]
-        }
-        $property = new \ReflectionProperty($payloadClass, $field->field);
-        $option = $property->getAttributes(CommandOption::class)[0] ?? null;
-        $shortcut = $option?->newInstance()->shortcut;
+        $shortcut = $field->shortcut;
         if ($shortcut === null) {
             return null;
         }
@@ -269,6 +279,33 @@ final class PayloadCommandDefinition
         }
 
         return $shortcut;
+    }
+
+    /**
+     * Every property of the class and its ancestors, the private ones of a parent included: a
+     * public setter is inherited even when the property behind it is private, and its attribute
+     * must not be lost. Ancestors first, in declaration order; a redeclared one keeps its place
+     * and takes the child's declaration.
+     *
+     * @param \ReflectionClass<object> $ref
+     * @return array<string, \ReflectionProperty>
+     */
+    private static function properties(\ReflectionClass $ref): array
+    {
+        $chain = [];
+        for ($class = $ref; $class !== false; $class = $class->getParentClass()) {
+            $chain[] = $class;
+        }
+        $properties = [];
+        foreach (array_reverse($chain) as $class) {
+            foreach ($class->getProperties() as $property) {
+                if ($property->getDeclaringClass()->getName() === $class->getName() && !$property->isStatic()) {
+                    $properties[$property->getName()] = $property;
+                }
+            }
+        }
+
+        return $properties;
     }
 
     private static function describe(PayloadCommandField $field): string
