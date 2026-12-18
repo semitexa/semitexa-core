@@ -32,10 +32,15 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
         if (!$input->isInteractive()) {
             return null;
         }
+        // Only the process's own terminal: Symfony reads a given stream but turns echo off on
+        // STDIN, so a hidden answer read from any other TTY would be shown (review, core#331).
+        $stdin = defined('STDIN') ? STDIN : null;
         $stream = $input instanceof StreamableInputInterface ? $input->getStream() : null;
-        $stream ??= defined('STDIN') ? STDIN : null;
+        if ($stream !== null && $stream !== $stdin) {
+            return null;
+        }
 
-        return is_resource($stream) && stream_isatty($stream) ? new self($input, $output) : null;
+        return is_resource($stdin) && stream_isatty($stdin) ? new self($input, $output) : null;
     }
 
     public function ask(PayloadCommandField $field): string

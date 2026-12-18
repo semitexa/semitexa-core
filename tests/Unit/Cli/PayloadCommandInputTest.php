@@ -193,6 +193,36 @@ final class PayloadCommandInputTest extends TestCase
         }
     }
 
+    /** Review, core#331: a flag the constructor set is kept; a method-only flag is refused up front. */
+    #[Test]
+    public function a_flag_set_by_the_constructor_is_kept_and_one_with_no_property_is_refused(): void
+    {
+        $definition = PayloadCommandDefinition::of(ConstructedFlagFixture::class);
+        $dto = PayloadCommandInput::hydrate($definition, new ArrayInput([], $definition->inputDefinition()));
+        self::assertInstanceOf(ConstructedFlagFixture::class, $dto);
+        self::assertTrue($dto->force());
+
+        try {
+            PayloadCommandDefinition::of(MethodOnlyFlagFixture::class);
+            self::fail('read');
+        } catch (InvalidPayloadCommandException $e) {
+            self::assertSame(MethodOnlyFlagFixture::class . '::setForce() is a flag but writes no property $force the console can see. Declare it, so a run without --force keeps or sets its value knowingly.', $e->getMessage());
+        }
+    }
+
+    /** Review, core#331: validate() naming a field with no message still refuses, as HTTP does. */
+    #[Test]
+    public function a_validate_entry_without_a_message_still_refuses(): void
+    {
+        $definition = PayloadCommandDefinition::of(EmptyRefusalFixture::class);
+        try {
+            PayloadCommandInput::hydrate($definition, new ArrayInput([], $definition->inputDefinition()));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            self::assertSame(['general' => ['is invalid.']], $e->errors());
+        }
+    }
+
     /** Review, core#331: an int-backed enum takes the int an input built in code holds; '01' is not 1. */
     #[Test]
     public function an_int_backed_enum_takes_its_value_as_int_or_exact_string(): void
@@ -422,5 +452,46 @@ final class RefusesOffFixture
             throw new ValidationException(['agree' => ['must be given']]);
         }
         $this->agree = $agree;
+    }
+}
+
+#[AsCommand(name: 'fixture:constructed-flag')]
+final class ConstructedFlagFixture
+{
+    private bool $force;
+
+    public function __construct()
+    {
+        $this->force = true;
+    }
+
+    public function setForce(bool $force): void
+    {
+        $this->force = $force;
+    }
+
+    public function force(): bool
+    {
+        return $this->force;
+    }
+}
+
+#[AsCommand(name: 'fixture:method-only-flag')]
+final class MethodOnlyFlagFixture
+{
+    public bool $enabled = true;
+
+    public function setForce(bool $force): void
+    {
+        $this->enabled = !$force;
+    }
+}
+
+#[AsCommand(name: 'fixture:empty-refusal')]
+final class EmptyRefusalFixture implements ValidatablePayloadInterface
+{
+    public function validate(): array
+    {
+        return ['general' => []];
     }
 }

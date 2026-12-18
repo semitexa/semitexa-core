@@ -57,7 +57,9 @@ final class PayloadCommandInput
             if ($raw === null) {
                 // A flag with no default and not given is off, not an uninitialized property
                 // that validate() or the handler then fails on (review, core#331).
-                if ($field->isFlag() && !$field->hasDefault) {
+                // What the constructor set, a promoted default too, is kept (review, core#331).
+                if ($field->isFlag() && $field->propertyClass !== null
+                    && !(new \ReflectionProperty($field->propertyClass, $field->field))->isInitialized($dto)) {
                     try {
                         $ref->getMethod($field->setter)->invoke($dto, false);
                     } catch (ValidationException $e) {
@@ -98,7 +100,8 @@ final class PayloadCommandInput
                 $errors = self::merge($errors, $definition, $e->getErrors());
             }
         }
-        $errors = array_filter($errors);
+        // A field named with no message is still a refusal, as HTTP takes it (review, core#331).
+        $errors = array_map(static fn (array $messages): array => $messages === [] ? ['is invalid.'] : $messages, $errors);
         if ($errors !== []) {
             throw new PayloadCommandInputException($errors);
         }
