@@ -70,22 +70,26 @@ final class PayloadCommandDefinition
         $properties = self::properties($ref);
         $arguments = [];
         $others = [];
-        $seen = [];
+        $used = [];
         foreach ($ref->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
-            $field = self::fieldOf($ref, $method, $properties);
+            $property = self::propertyFor($ref, $method);
+            $field = self::fieldOf($ref, $method, $property);
             if ($field === null) {
                 continue;
             }
-            $seen[$field->field] = true;
-            if ($field->source === PayloadCommandField::ARGUMENT) {
-                $arguments[$field->field] = $field;
+            $key = $property === null ? null : self::key($property);
+            if ($key !== null) {
+                $used[$key] = true;
+            }
+            if ($field->source === PayloadCommandField::ARGUMENT && $key !== null) {
+                $arguments[$key] = $field;
             } else {
                 $others[] = $field;
             }
         }
 
-        foreach ($properties as $property) {
-            if (isset($seen[$property->getName()])) {
+        foreach ($properties as $key => $property) {
+            if (isset($used[$key])) {
                 continue;
             }
             foreach ([CommandArgument::class, CommandOption::class, CommandPrompt::class] as $attribute) {
@@ -174,9 +178,9 @@ final class PayloadCommandDefinition
      * The field a public method sets, or null when it is no setter of one value.
      *
      * @param \ReflectionClass<object> $ref
-     * @param array<string, \ReflectionProperty> $properties
+     * @param \ReflectionProperty|null $property the property the setter writes (see propertyFor())
      */
-    private static function fieldOf(\ReflectionClass $ref, \ReflectionMethod $method, array $properties): ?PayloadCommandField
+    private static function fieldOf(\ReflectionClass $ref, \ReflectionMethod $method, ?\ReflectionProperty $property): ?PayloadCommandField
     {
         $setter = $method->getName();
         if (!str_starts_with($setter, 'set') || strlen($setter) <= 3 || $method->isStatic()
@@ -198,7 +202,6 @@ final class PayloadCommandDefinition
             $enum = $typeName;
         }
 
-        $property = $properties[$field] ?? null;
         $argument = $property?->getAttributes(CommandArgument::class)[0] ?? null;
         $option = $property?->getAttributes(CommandOption::class)[0] ?? null;
         $prompt = $property?->getAttributes(CommandPrompt::class)[0] ?? null;
@@ -236,15 +239,15 @@ final class PayloadCommandDefinition
 
     /**
      * @param array<string, \ReflectionProperty> $properties
-     * @param array<string, PayloadCommandField> $arguments
+     * @param array<string, PayloadCommandField> $arguments keyed as properties() keys them
      * @return list<PayloadCommandField>
      */
     private static function inDeclarationOrder(array $properties, array $arguments): array
     {
         $ordered = [];
-        foreach ($properties as $property) {
-            if (isset($arguments[$property->getName()])) {
-                $ordered[] = $arguments[$property->getName()];
+        foreach (array_keys($properties) as $key) {
+            if (isset($arguments[$key])) {
+                $ordered[] = $arguments[$key];
             }
         }
 
@@ -282,10 +285,10 @@ final class PayloadCommandDefinition
     }
 
     /**
-     * Every property of the class and its ancestors, the private ones of a parent included: a
-     * public setter is inherited even when the property behind it is private, and its attribute
-     * must not be lost. Ancestors first, in declaration order; a redeclared one keeps its place
-     * and takes the child's declaration.
+     * Every property declaration of the class and its ancestors, a parent's private ones
+     * included: a public setter is inherited even when the property behind it is private, and
+     * its attribute must not be lost. Ancestors first, in declaration order, keyed Class::$name,
+     * so a child's same-named private property is a declaration of its own (review, core#328).
      *
      * @param \ReflectionClass<object> $ref
      * @return array<string, \ReflectionProperty>
@@ -300,12 +303,47 @@ final class PayloadCommandDefinition
         foreach (array_reverse($chain) as $class) {
             foreach ($class->getProperties() as $property) {
                 if ($property->getDeclaringClass()->getName() === $class->getName() && !$property->isStatic()) {
-                    $properties[$property->getName()] = $property;
+                    $properties[self::key($property)] = $property;
                 }
             }
         }
 
         return $properties;
+    }
+
+    /**
+     * The property a setter writes, as PHP resolves `$this->field` inside the class that declares
+     * the setter: that class's own private property, or else the one the DTO's class sees. A
+     * child's same-named private property is never it (review, core#328): reading the child's
+     * attributes there would turn a parent's #[CommandPrompt] into an argv option.
+     *
+     * @param \ReflectionClass<object> $ref
+     */
+    private static function propertyFor(\ReflectionClass $ref, \ReflectionMethod $setter): ?\ReflectionProperty
+    {
+        $name = $setter->getName();
+        if (!str_starts_with($name, 'set') || strlen($name) <= 3) {
+            return null;
+        }
+        $field = lcfirst(substr($name, 3));
+        $declaring = $setter->getDeclaringClass();
+        if ($declaring->hasProperty($field)) {
+            $own = $declaring->getProperty($field);
+            if ($own->isPrivate() && !$own->isStatic()) {
+                return $own;
+            }
+        }
+        if (!$ref->hasProperty($field)) {
+            return null;
+        }
+        $seen = $ref->getProperty($field);
+
+        return $seen->isStatic() || ($seen->isPrivate() && $seen->getDeclaringClass()->getName() !== $declaring->getName()) ? null : $seen;
+    }
+
+    private static function key(\ReflectionProperty $property): string
+    {
+        return $property->getDeclaringClass()->getName() . '::$' . $property->getName();
     }
 
     private static function describe(PayloadCommandField $field): string

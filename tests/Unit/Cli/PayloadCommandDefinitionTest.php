@@ -111,6 +111,23 @@ final class PayloadCommandDefinitionTest extends TestCase
         self::assertSame('m', $input->getOption('team')->getShortcut(), 'and the inherited shortcut holds');
     }
 
+    /**
+     * Review, core#328: a child's private $password of the same name is not the property the
+     * inherited setPassword() writes; the parent's #[CommandPrompt] still decides.
+     */
+    #[Test]
+    public function a_childs_same_named_private_property_does_not_hide_the_parents_prompt(): void
+    {
+        $definition = PayloadCommandDefinition::of(ShadowingFixture::class);
+
+        $password = $definition->field('password');
+        self::assertNotNull($password);
+        self::assertSame('prompt', $password->source);
+        self::assertSame('Password', $password->question);
+        self::assertSame(['team'], array_keys($definition->inputDefinition()->getOptions()), 'the password is never on argv');
+        self::assertSame(['role'], array_keys($definition->inputDefinition()->getArguments()));
+    }
+
     /** @return iterable<string, array{class-string, string}> */
     public static function unorderable(): iterable
     {
@@ -352,4 +369,13 @@ abstract class InheritedParentFixture
 #[AsCommand(name: 'x:inherited')]
 final class InheritedFixture extends InheritedParentFixture
 {
+}
+
+#[AsCommand(name: 'x:shadowing')]
+final class ShadowingFixture extends InheritedParentFixture
+{
+    /** Its own, of the same name: the inherited setPassword() never writes it. */
+    private string $password = '';
+
+    public function own(): string { return $this->password; }
 }
