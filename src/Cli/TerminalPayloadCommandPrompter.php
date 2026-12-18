@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Cli;
 
 use Symfony\Component\Console\Helper\QuestionHelper;
+use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\ConsoleSectionOutput;
 use Symfony\Component\Console\Output\StreamOutput;
 use Symfony\Component\Console\Terminal;
@@ -58,9 +59,11 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
             $question->setHidden(true);
             $question->setHiddenFallback(false);
             // A section keeps what it is given and redraws it: Symfony adds the answer to it,
-            // so a hidden one is asked on the plain stream instead (review, core#331).
-            if ($output instanceof ConsoleSectionOutput) {
-                $output = new StreamOutput($output->getStream(), $output->getVerbosity(), $output->isDecorated(), $output->getFormatter());
+            // so a hidden one is asked on the plain stream instead. Symfony asks on a console
+            // output's error output, so that is the one looked at (review, core#331).
+            $effective = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+            if ($effective instanceof ConsoleSectionOutput) {
+                $output = new StreamOutput($effective->getStream(), $effective->getVerbosity(), $effective->isDecorated(), $effective->getFormatter());
             }
             // Symfony turns echo back on only after a read that returns: a closed input (Ctrl-D)
             // throws first and would leave the terminal blind (review, core#331).

@@ -178,6 +178,13 @@ final class PayloadCommandInputTest extends TestCase
 
         self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $section, $helper))->ask($field));
         self::assertSame(\Symfony\Component\Console\Output\StreamOutput::class, $helper->askedOn);
+
+        // A console output whose error output is a section: the section Symfony would ask on.
+        $console = new \Symfony\Component\Console\Output\ConsoleOutput();
+        $console->setErrorOutput($section);
+        $helper->askedOn = null;
+        self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $console, $helper))->ask($field));
+        self::assertSame(\Symfony\Component\Console\Output\StreamOutput::class, $helper->askedOn);
     }
 
     /** Review, core#331: what a setter or validate() says about a hidden field may quote it; it is replaced. */
@@ -192,6 +199,19 @@ final class PayloadCommandInputTest extends TestCase
             } catch (PayloadCommandInputException $e) {
                 self::assertSame(['token' => ['is invalid.']], $e->errors(), $secret);
             }
+        }
+    }
+
+    /** Review, core#331: another field's setter quoting a hidden one, or refusing with no message. */
+    #[Test]
+    public function a_refusal_quoting_a_hidden_field_or_naming_nothing_is_still_safe_and_refused(): void
+    {
+        $definition = PayloadCommandDefinition::of(CrossRefusalFixture::class);
+        try {
+            PayloadCommandInput::hydrate($definition, new ArrayInput(['name' => 'same', '--count' => '11'], $definition->inputDefinition()), $this->answering(['secret' => 'same']));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            self::assertSame(['secret' => ['is invalid.'], '--count' => ['is invalid.']], $e->errors());
         }
     }
 
@@ -611,5 +631,39 @@ final class ConstructedPromptFixture
     public function token(): string
     {
         return $this->token;
+    }
+}
+
+#[AsCommand(name: 'fixture:cross-refusal')]
+final class CrossRefusalFixture
+{
+    #[CommandPrompt('Secret', hidden: true)]
+    private string $secret = '';
+
+    #[CommandArgument]
+    private string $name = '';
+
+    private int $count = 0;
+
+    public function setSecret(string $secret): void
+    {
+        $this->secret = $secret;
+    }
+
+    public function setName(string $name): void
+    {
+        // Keyed to the hidden field, whatever the order the console sets them in.
+        if ($name === 'same') {
+            throw new ValidationException(['secret' => ['must differ from ' . $name]]);
+        }
+        $this->name = $name;
+    }
+
+    public function setCount(int $count): void
+    {
+        if ($count > 10) {
+            throw new ValidationException([]);
+        }
+        $this->count = $count;
     }
 }

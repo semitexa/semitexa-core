@@ -93,8 +93,9 @@ final class PayloadCommandInput
             try {
                 $setter->invoke($dto, $value);
             } catch (ValidationException $e) {
-                // A setter's message may quote the value: a hidden one's never shows (review, core#331).
-                $errors = $field->hidden
+                // A setter's message may quote the value: a hidden one's never shows, and a refusal
+                // naming nothing still refuses, on this field (review, core#331).
+                $errors = $field->hidden || $e->getErrors() === []
                     ? self::merge($errors, $definition, [$field->field => ['is invalid.']])
                     : self::merge($errors, $definition, $e->getErrors());
             }
@@ -105,13 +106,6 @@ final class PayloadCommandInput
                 $errors = self::merge($errors, $definition, $dto->validate());
             } catch (ValidationException $e) {
                 $errors = self::merge($errors, $definition, $e->getErrors());
-            }
-            // validate() may quote a value too: a hidden field's messages are replaced; it ran
-            // only with no error before, so nothing else is touched (review, core#331).
-            foreach ($definition->fields as $field) {
-                if ($field->hidden && isset($errors[$name = self::nameOf($field)])) {
-                    $errors[$name] = ['is invalid.'];
-                }
             }
         }
         // A field named with no message is still a refusal, as HTTP takes it (review, core#331).
@@ -174,7 +168,9 @@ final class PayloadCommandInput
             $key = (string) $key;
             $field = $definition->field($key);
             $name = $field === null ? $key : self::nameOf($field);
-            $errors[$name] = [...($errors[$name] ?? []), ...$messages];
+            // Any message keyed to a hidden field may quote it, whichever setter or validate()
+            // wrote it: replaced here, where every refusal passes (review, core#331).
+            $errors[$name] = $field !== null && $field->hidden ? ['is invalid.'] : [...($errors[$name] ?? []), ...$messages];
         }
 
         return $errors;
