@@ -1,0 +1,194 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Core\Tests\Unit\Cli;
+
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Cli\HiddenAnswerReader;
+use Symfony\Component\Console\Exception\RuntimeException;
+use Symfony\Component\Console\Output\BufferedOutput;
+
+/**
+ * tk-console-hidden-prompt-terminal-state: the hidden read gives the process back its echo, signal
+ * handlers and async-signals mode however it ends, and refuses what it cannot keep hidden. The
+ * terminal is a socket pair (selectable, as a TTY is) and stty a recorder.
+ */
+#[RequiresPhpExtension('pcntl')]
+#[RequiresPhpExtension('posix')]
+final class HiddenAnswerReaderTest extends TestCase
+{
+    private const ECHO_OFF = 'speed 38400 baud; line = 0; -echo echoe echok -echonl icanon';
+
+    /** @var list<string> */
+    private array $stty = [];
+    private mixed $handler = null;
+    /** @var list<resource> the typing ends of terminals left open */
+    private array $keep = [];
+
+    protected function setUp(): void
+    {
+        $this->handler = pcntl_signal_get_handler(\SIGINT);
+        pcntl_async_signals(false);
+    }
+
+    protected function tearDown(): void
+    {
+        pcntl_signal(\SIGINT, is_int($this->handler) || is_callable($this->handler) ? $this->handler : \SIG_DFL);
+        pcntl_async_signals(false);
+        foreach ($this->keep as $typing) {
+            fclose($typing);
+        }
+    }
+
+    /** A reader over a terminal that has $typed waiting, with echo turned off as asked. */
+    public static function reading(string $typed, ?string $settings = self::ECHO_OFF, bool $signals = true): HiddenAnswerReader
+    {
+        return (new self('reader'))->reader($typed, $settings, $signals);
+    }
+
+    #[Test]
+    public function it_reads_the_line_and_gives_every_setting_back(): void
+    {
+        $previous = static function (int $signal): void {
+        };
+        pcntl_signal(\SIGINT, $previous);
+
+        $answer = $this->reader(" s3 cret \n")->read($output = new BufferedOutput(), 'Token: ');
+
+        self::assertSame(' s3 cret ', $answer, 'kept as typed, without the Enter');
+        self::assertSame("Token: \n", $output->fetch());
+        self::assertSame(['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"], $this->stty);
+        self::assertSame($previous, pcntl_signal_get_handler(\SIGINT), 'the caller\'s handler is back');
+        self::assertFalse(pcntl_async_signals(), 'the caller\'s async-signals mode is back');
+    }
+
+    #[Test]
+    public function a_closed_input_throws_and_still_gives_every_setting_back(): void
+    {
+        $previous = static function (int $signal): void {
+        };
+        pcntl_signal(\SIGINT, $previous);
+        $reader = $this->reader(null);
+
+        try {
+            $reader->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the input closed before an answer was given.', $e->getMessage());
+        }
+        self::assertSame("'saved-state' 2>/dev/null || stty sane", end($this->stty), 'echo is back on');
+        self::assertSame($previous, pcntl_signal_get_handler(\SIGINT));
+        self::assertFalse(pcntl_async_signals());
+    }
+
+    #[Test]
+    public function an_interrupt_turns_echo_back_on_before_the_callers_handler_runs(): void
+    {
+        $seen = [];
+        $previous = function (int $signal) use (&$seen): void {
+            $seen[] = [$signal, end($this->stty)];
+        };
+        pcntl_signal(\SIGINT, $previous);
+        // The signal arrives while the read waits on a terminal with nothing typed.
+        $reader = $this->reader('', interruptOn: '-a');
+
+        try {
+            $reader->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+        pcntl_signal_dispatch();
+
+        self::assertSame([[\SIGINT, "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, with echo already back on');
+        self::assertSame($previous, pcntl_signal_get_handler(\SIGINT));
+        self::assertFalse(pcntl_async_signals());
+    }
+
+    #[Test]
+    public function without_pcntl_a_hidden_answer_is_refused_before_the_terminal_is_touched(): void
+    {
+        try {
+            $this->reader("s3cret\n", signals: false)->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('a hidden answer needs the pcntl and posix extensions, so that an interrupt cannot leave the terminal without echo.', $e->getMessage());
+        }
+        self::assertSame([], $this->stty);
+    }
+
+    #[Test]
+    public function a_terminal_that_keeps_echo_on_is_not_read(): void
+    {
+        $output = new BufferedOutput();
+        try {
+            $this->reader("s3cret\n", 'speed 38400 baud; echo -echoe echok')->read($output, 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the terminal did not turn echo off, so the answer is not read.', $e->getMessage());
+        }
+        self::assertSame("\n", $output->fetch(), 'not even asked');
+        self::assertSame("'saved-state' 2>/dev/null || stty sane", end($this->stty));
+        self::assertTrue(HiddenAnswerReader::echoIsOff(self::ECHO_OFF));
+        self::assertFalse(HiddenAnswerReader::echoIsOff('-echoe echo -echonl'));
+    }
+
+    #[Test]
+    public function an_answer_a_terminal_may_have_cut_is_refused(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('the answer is 4095 bytes or longer, where a terminal may cut a line; give it another way.');
+
+        $this->reader(str_repeat('a', HiddenAnswerReader::LINE_LIMIT) . "\n")->read(new BufferedOutput(), 'Token: ');
+    }
+
+    #[Test]
+    public function unreadable_terminal_settings_refuse_the_read(): void
+    {
+        $this->expectExceptionMessage('the terminal settings could not be read, so echo could not be turned back on.');
+
+        (new HiddenAnswerReader($this->terminal("s3cret\n"), static fn (string $arguments): ?string => null, true))->read(new BufferedOutput(), 'Token: ');
+    }
+
+    /** $typed null: the other end is closed with nothing typed. */
+    private function reader(?string $typed, ?string $settings = self::ECHO_OFF, bool $signals = true, ?string $interruptOn = null): HiddenAnswerReader
+    {
+        $stty = function (string $arguments) use ($settings, $interruptOn): ?string {
+            $this->stty[] = $arguments;
+            if ($arguments === $interruptOn) {
+                posix_kill(posix_getpid(), \SIGINT);
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => $settings,
+                default => null,
+            };
+        };
+
+        return new HiddenAnswerReader($this->terminal($typed), $stty, $signals);
+    }
+
+    /** @return resource */
+    private function terminal(?string $typed)
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        [$read, $write] = $pair;
+        if ($typed !== null && $typed !== '') {
+            fwrite($write, $typed);
+        }
+        if ($typed === null) {
+            fclose($write);
+        } else {
+            // Kept open: an empty terminal waits, as a person who has not typed yet.
+            $this->keep[] = $write;
+        }
+
+        return $read;
+    }
+
+}

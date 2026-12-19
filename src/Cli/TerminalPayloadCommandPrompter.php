@@ -8,7 +8,7 @@ use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\ConsoleSectionOutput;
 use Symfony\Component\Console\Output\StreamOutput;
-use Symfony\Component\Console\Terminal;
+use Symfony\Component\Console\Exception\RuntimeException;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\StreamableInputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -27,6 +27,7 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
         private readonly InputInterface $input,
         private readonly OutputInterface $output,
         private readonly QuestionHelper $helper = new QuestionHelper(),
+        private readonly ?HiddenAnswerReader $hidden = null,
     ) {
     }
 
@@ -49,38 +50,38 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
 
     public function ask(PayloadCommandField $field): string
     {
-        $question = new Question(($field->question ?? $field->field) . ': ');
-        // Kept as typed, hidden or not: only the Enter that ended the line is dropped below.
-        $question->setTrimmable(false);
-        $output = $this->output;
-        $restore = null;
+        $prompt = ($field->question ?? $field->field) . ': ';
         if ($field->hidden) {
-            // Never shown, not even when the terminal cannot hide it.
-            $question->setHidden(true);
-            $question->setHiddenFallback(false);
-            // A section keeps what it is given and redraws it: Symfony adds the answer to it,
-            // so a hidden one is asked on the plain stream instead. Symfony asks on a console
-            // output's error output, so that is the one looked at (review, core#331).
-            $effective = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
-            if ($effective instanceof ConsoleSectionOutput) {
-                $output = new StreamOutput($effective->getStream(), $effective->getVerbosity(), $effective->isDecorated(), $effective->getFormatter());
-            }
-            // Symfony turns echo back on only after a read that returns: a closed input (Ctrl-D)
-            // throws first and would leave the terminal blind (review, core#331).
-            if (Terminal::hasSttyAvailable() && is_string($state = shell_exec('stty -g 2>/dev/null')) && trim($state) !== '') {
-                $restore = trim($state);
-            }
+            return $this->askHidden($prompt);
         }
-        try {
-            $answer = $this->helper->ask($this->input, $output, $question);
-        } catch (\Throwable $e) {
-            if ($restore !== null) {
-                shell_exec('stty ' . escapeshellarg($restore) . ' 2>/dev/null || stty sane');
-            }
-            throw $e;
-        }
+        $question = new Question($prompt);
+        // Kept as typed: only the Enter that ended the line is dropped below.
+        $question->setTrimmable(false);
+        $answer = $this->helper->ask($this->input, $this->output, $question);
 
         return is_scalar($answer) ? self::withoutLineEnd((string) $answer) : '';
+    }
+
+    /**
+     * Read by HiddenAnswerReader, on STDIN alone, which keeps the terminal's echo and the
+     * process's signal state whatever the read does (tk-console-hidden-prompt-terminal-state).
+     */
+    private function askHidden(string $prompt): string
+    {
+        // Checked again here: the input's stream may have been replaced since forTerminal(), and
+        // echo is turned off on STDIN only.
+        $stream = $this->input instanceof StreamableInputInterface ? $this->input->getStream() : null;
+        if ($stream !== null && (!defined('STDIN') || $stream !== STDIN)) {
+            throw new RuntimeException('a hidden answer is read only from the process\'s own terminal, and this input reads another stream.');
+        }
+        // Asked where Symfony would ask, a console output's error output; a section keeps and
+        // redraws what it is given, so its plain stream instead (review, core#331).
+        $output = $this->output instanceof ConsoleOutputInterface ? $this->output->getErrorOutput() : $this->output;
+        if ($output instanceof ConsoleSectionOutput) {
+            $output = new StreamOutput($output->getStream(), $output->getVerbosity(), $output->isDecorated(), $output->getFormatter());
+        }
+
+        return ($this->hidden ?? HiddenAnswerReader::forStdin())->read($output, $prompt);
     }
 
     /** The answer without the newline that ended it, which an untrimmed read keeps (review, core#331). */

@@ -1,0 +1,171 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Core\Cli;
+
+use Symfony\Component\Console\Exception\RuntimeException;
+use Symfony\Component\Console\Output\OutputInterface;
+
+/**
+ * Reads a hidden answer from the process's own terminal and gives the process back as it found
+ * it: echo, the signal handlers and the async-signals mode, whether the read returns, throws or
+ * is interrupted (tk-console-hidden-prompt-terminal-state).
+ *
+ * Symfony's hidden read leaves each of those to the code around it: a throw skips its restore, an
+ * interrupt without pcntl ends the process with echo off, and its handlers stay async after it.
+ * Here the read is refused when any of them cannot be kept: without pcntl and posix (an interrupt
+ * could not be caught to turn echo back on), when the terminal settings cannot be read, or when
+ * echo is still on after it was turned off. An answer of 4095 bytes or more is refused too: a
+ * terminal's line ends there, so it may have been cut, and a cut secret is a wrong one.
+ *
+ * Not yet @api: part of the console-on-payload proof (step S9 decides).
+ */
+final class HiddenAnswerReader
+{
+    /** The longest line a terminal hands over whole; one this long may have been cut. */
+    public const LINE_LIMIT = 4095;
+
+    private const SIGNALS = [\SIGINT, \SIGQUIT, \SIGTERM];
+
+    /** @var array<int, mixed> */
+    private array $previousHandlers = [];
+    private ?bool $previousAsync = null;
+    private ?string $savedTerminal = null;
+    private int $interruptedBy = 0;
+
+    /**
+     * @param resource $stream the terminal the answer is typed on
+     * @param \Closure(string): ?string $stty runs `stty <arguments>` on that terminal and returns what it printed
+     */
+    public function __construct(
+        private $stream,
+        private readonly \Closure $stty,
+        private readonly bool $signals,
+    ) {
+    }
+
+    public static function forStdin(): self
+    {
+        if (!defined('STDIN') || !is_resource(STDIN)) {
+            throw new RuntimeException('there is no standard input to read a hidden answer from.');
+        }
+
+        return new self(
+            STDIN,
+            static fn (string $arguments): ?string => ($out = shell_exec('stty ' . $arguments . ' 2>/dev/null')) === false ? null : $out,
+            function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && function_exists('pcntl_signal_get_handler') && function_exists('posix_kill') && function_exists('posix_getpid'),
+        );
+    }
+
+    /**
+     * @throws RuntimeException when the answer cannot be read hidden, the input closed, or the read was interrupted
+     */
+    public function read(OutputInterface $output, string $question): string
+    {
+        if (!$this->signals) {
+            throw new RuntimeException('a hidden answer needs the pcntl and posix extensions, so that an interrupt cannot leave the terminal without echo.');
+        }
+        $saved = trim((string) ($this->stty)('-g'));
+        if ($saved === '') {
+            throw new RuntimeException('the terminal settings could not be read, so echo could not be turned back on.');
+        }
+        $this->savedTerminal = $saved;
+        $this->interruptedBy = 0;
+        $this->catchInterrupts();
+        try {
+            ($this->stty)('-echo');
+            if (!self::echoIsOff((string) ($this->stty)('-a'))) {
+                throw new RuntimeException('the terminal did not turn echo off, so the answer is not read.');
+            }
+            $output->write($question);
+            $line = $this->readLine();
+        } finally {
+            $this->restore();
+            $output->writeln('');
+        }
+        // An interrupt after the line was read still goes on to the caller's handler.
+        $this->throwIfInterrupted();
+        $answer = TerminalPayloadCommandPrompter::withoutLineEnd($line);
+        if (strlen($answer) >= self::LINE_LIMIT) {
+            throw new RuntimeException(sprintf('the answer is %d bytes or longer, where a terminal may cut a line; give it another way.', self::LINE_LIMIT));
+        }
+
+        return $answer;
+    }
+
+    /** Whether `stty -a` lists echo as off: "-echo", not "-echoe" or "echo". */
+    public static function echoIsOff(string $settings): bool
+    {
+        return preg_match('/(?<![\w-])-echo(?![\w-])/', $settings) === 1;
+    }
+
+    private function readLine(): string
+    {
+        while (true) {
+            $this->throwIfInterrupted();
+            $read = [$this->stream];
+            $none = [];
+            // Polled, so an interrupt is seen between two waits, not after the line.
+            $ready = @stream_select($read, $none, $none, 0, 100_000);
+            if ($ready !== false && $ready > 0) {
+                break;
+            }
+        }
+        $this->throwIfInterrupted();
+        $line = fgets($this->stream);
+        if ($line === false) {
+            throw new RuntimeException('the input closed before an answer was given.');
+        }
+
+        return $line;
+    }
+
+    /**
+     * The signal goes on to the caller's own handler, sent again from here: one raised inside a
+     * handler is lost (PHP blocks signals while it dispatches). The default one ends the process,
+     * whose terminal is already back; one that returns leaves the read given up.
+     */
+    private function throwIfInterrupted(): void
+    {
+        if ($this->interruptedBy === 0) {
+            return;
+        }
+        $signal = $this->interruptedBy;
+        $this->interruptedBy = 0;
+        posix_kill(posix_getpid(), $signal);
+
+        throw new RuntimeException('the answer was interrupted.');
+    }
+
+    /** An interrupt turns echo back on and gives the process its own handlers and mode back, then the read gives up. */
+    private function catchInterrupts(): void
+    {
+        $this->previousAsync = pcntl_async_signals();
+        foreach (self::SIGNALS as $signal) {
+            $this->previousHandlers[$signal] = pcntl_signal_get_handler($signal);
+            pcntl_signal($signal, function (int $signal): void {
+                $this->restore();
+                $this->interruptedBy = $signal;
+            });
+        }
+        pcntl_async_signals(true);
+    }
+
+    /** Idempotent: run by an interrupt, then again by the read's own finally. */
+    private function restore(): void
+    {
+        if ($this->savedTerminal !== null) {
+            ($this->stty)(escapeshellarg($this->savedTerminal) . ' 2>/dev/null || stty sane');
+            $this->savedTerminal = null;
+        }
+        foreach ($this->previousHandlers as $signal => $handler) {
+            pcntl_signal($signal, is_int($handler) || is_callable($handler) ? $handler : \SIG_DFL);
+        }
+        $this->previousHandlers = [];
+        if ($this->previousAsync !== null) {
+            pcntl_async_signals($this->previousAsync);
+            $this->previousAsync = null;
+        }
+    }
+}
