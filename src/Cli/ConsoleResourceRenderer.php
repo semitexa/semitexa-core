@@ -28,7 +28,8 @@ final class ConsoleResourceRenderer
     /**
      * Where the notices go as text: to $errors when given, else to a ConsoleOutput's error
      * output; an output with one stream (a buffer, a file) gets them after the answer on that
-     * same stream, merged, as a caller passing one stream asked for (review, core#332).
+     * same stream, merged, as a caller passing one stream asked for (review, core#332). Which
+     * notices are shown follows $output's verbosity: quiet shows only errors.
      *
      * @return int<0, 255> the exit code the process ends with
      */
@@ -83,10 +84,15 @@ final class ConsoleResourceRenderer
         }
 
         $errors ??= $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+        // The answer stream's verbosity decides, whatever the error stream's own is (review, core#332):
+        // under --quiet only an error is shown, otherwise every notice. A stream the caller made
+        // silent stays silent.
+        $quiet = $output->getVerbosity() <= OutputInterface::VERBOSITY_QUIET;
         foreach ($resource->getNotices() as $notice) {
-            // An error is shown under --quiet as well.
-            $verbosity = $notice->level === ConsoleNoticeLevel::Error ? OutputInterface::VERBOSITY_QUIET : OutputInterface::VERBOSITY_NORMAL;
-            $errors->writeln($notice->level->value . ': ' . self::plain($notice->message), OutputInterface::OUTPUT_RAW | $verbosity);
+            if ($quiet && $notice->level !== ConsoleNoticeLevel::Error) {
+                continue;
+            }
+            $errors->writeln($notice->level->value . ': ' . self::plain($notice->message), OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
         }
     }
 

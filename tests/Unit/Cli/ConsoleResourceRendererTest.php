@@ -50,6 +50,20 @@ final class ConsoleResourceRendererTest extends TestCase
     }
 
     #[Test]
+    public function the_answer_streams_verbosity_decides_which_notices_a_given_error_stream_shows(): void
+    {
+        $resource = ConsoleResource::lines('answer')->withNotice(ConsoleNoticeLevel::Warning, 'careful')->withNotice(ConsoleNoticeLevel::Error, 'failed');
+
+        $errors = new BufferedOutput(OutputInterface::VERBOSITY_NORMAL);
+        (new ConsoleResourceRenderer())->render($resource, new BufferedOutput(OutputInterface::VERBOSITY_QUIET), json: false, errors: $errors);
+        self::assertSame("error: failed\n", $errors->fetch(), 'quiet answer: only the error, though the error stream is normal');
+
+        $errors = new BufferedOutput(OutputInterface::VERBOSITY_QUIET);
+        (new ConsoleResourceRenderer())->render($resource, new BufferedOutput(), json: false, errors: $errors);
+        self::assertSame("warning: careful\nerror: failed\n", $errors->fetch(), 'normal answer: every notice, though the error stream is quiet');
+    }
+
+    #[Test]
     public function a_c1_control_is_replaced_in_text_that_is_not_valid_utf8_too(): void
     {
         $output = new BufferedOutput();
