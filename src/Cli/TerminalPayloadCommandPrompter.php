@@ -19,6 +19,10 @@ use Symfony\Component\Console\Question\Question;
  * interactive run whose input is a TTY: a pipe, a CI job or --no-interaction get none, so a
  * secret is typed by a person or not given at all (tk-console-payload-contract-design, S2).
  *
+ * $helper asks the visible questions only. A hidden one goes to $hidden (HiddenAnswerReader on
+ * STDIN by default), never to the helper: an application that must not be asked for a secret
+ * says so with QuestionHelper::disableStty() or a non-interactive input, which both refuse it.
+ *
  * Not yet @api: part of the console-on-payload proof (step S9 decides).
  */
 final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter

@@ -7,6 +7,7 @@ namespace Semitexa\Core\Tests\Unit\Cli;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Cli\HiddenAnswerAborted;
 use Semitexa\Core\Cli\HiddenAnswerReader;
 use Symfony\Component\Console\Exception\RuntimeException;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -148,6 +149,47 @@ final class HiddenAnswerReaderTest extends TestCase
         }
 
         self::assertSame([\SIGTERM, \SIGINT], $seen);
+    }
+
+    /** Review, core#333: a caller's handler that throws stops neither the signals after it nor the abort. */
+    #[Test]
+    public function a_handler_that_throws_leaves_the_rest_handed_on_and_the_read_aborted(): void
+    {
+        $term = pcntl_signal_get_handler(\SIGTERM);
+        $seen = [];
+        $cancelled = new \LogicException('cancelled by the caller');
+        pcntl_signal(\SIGTERM, static function () use ($cancelled): void {
+            throw $cancelled;
+        });
+        pcntl_signal(\SIGINT, static function (int $signal) use (&$seen): void {
+            $seen[] = $signal;
+        });
+        $stty = static function (string $arguments): ?string {
+            if ($arguments === '-echo') {
+                posix_kill(posix_getpid(), \SIGTERM);
+            }
+            if ($arguments === '-a') {
+                posix_kill(posix_getpid(), \SIGINT);
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal(''), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (HiddenAnswerAborted $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+            self::assertSame($cancelled, $e->getPrevious());
+        } finally {
+            pcntl_signal(\SIGTERM, $term);
+        }
+
+        self::assertSame([\SIGINT], $seen);
     }
 
     /**

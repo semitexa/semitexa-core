@@ -100,13 +100,19 @@ final class HiddenAnswerReader
             // blocks signals while it dispatches). The default handler ends the process, whose
             // terminal is already back; one that returns leaves the read given up. Every one that
             // came is sent, so an ignored SIGINT does not swallow a SIGTERM before it (review, core#333).
-            foreach ($signals as $signal) {
-                posix_kill(posix_getpid(), $signal);
-            }
-            // A caller dispatching by hand gets it now, as Symfony's read handed it over during
+            // A caller dispatching by hand gets each now, as Symfony's read handed it over during
             // the read, not at some later dispatch while another question waits (review, core#333).
-            if (!pcntl_async_signals()) {
-                pcntl_signal_dispatch();
+            // A handler that throws stops neither the ones after it nor the abort: its exception is
+            // kept as the cause.
+            foreach ($signals as $signal) {
+                try {
+                    posix_kill(posix_getpid(), $signal);
+                    if (!pcntl_async_signals()) {
+                        pcntl_signal_dispatch();
+                    }
+                } catch (\Throwable $thrown) {
+                    $failure = $thrown;
+                }
             }
             $failure = new HiddenAnswerAborted('the answer was interrupted.', 0, $failure);
         }
