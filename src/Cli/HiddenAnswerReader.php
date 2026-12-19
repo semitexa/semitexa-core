@@ -26,8 +26,6 @@ final class HiddenAnswerReader
     /** The longest line a terminal hands over whole; one this long may have been cut. */
     public const LINE_LIMIT = 4095;
 
-    private const SIGNALS = [\SIGINT, \SIGQUIT, \SIGTERM];
-
     /** @var array<int, mixed> */
     private array $previousHandlers = [];
     private ?bool $previousAsync = null;
@@ -53,7 +51,8 @@ final class HiddenAnswerReader
 
         return new self(
             STDIN,
-            static fn (string $arguments): ?string => ($out = shell_exec('stty ' . $arguments . ' 2>/dev/null')) === false ? null : $out,
+            // No shell_exec (disable_functions): nothing is read, so the read is refused, never an Error.
+            static fn (string $arguments): ?string => !function_exists('shell_exec') || ($out = shell_exec('stty ' . $arguments . ' 2>/dev/null')) === false ? null : $out,
             function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && function_exists('pcntl_signal_get_handler') && function_exists('posix_kill') && function_exists('posix_getpid'),
         );
     }
@@ -73,6 +72,8 @@ final class HiddenAnswerReader
         $this->savedTerminal = $saved;
         $this->interruptedBy = 0;
         $this->catchInterrupts();
+        $failure = null;
+        $line = '';
         try {
             ($this->stty)('-echo');
             if (!self::echoIsOff((string) ($this->stty)('-a'))) {
@@ -80,12 +81,25 @@ final class HiddenAnswerReader
             }
             $output->write($question);
             $line = $this->readLine();
-        } finally {
-            $this->restore();
-            $output->writeln('');
+        } catch (\Throwable $e) {
+            $failure = $e;
         }
-        // An interrupt after the line was read still goes on to the caller's handler.
-        $this->throwIfInterrupted();
+        // Whatever happened above, an interrupt included: the terminal, the handlers and the mode
+        // are given back first, and only then does a signal go on to the caller's handler.
+        $this->restore();
+        $signal = $this->interruptedBy;
+        $this->interruptedBy = 0;
+        if ($signal !== 0) {
+            // Sent again from here, outside any handler: one raised inside a handler is lost (PHP
+            // blocks signals while it dispatches). The default handler ends the process, whose
+            // terminal is already back; one that returns leaves the read given up.
+            posix_kill(posix_getpid(), $signal);
+            $failure = new RuntimeException('the answer was interrupted.', 0, $failure);
+        }
+        $output->writeln('');
+        if ($failure !== null) {
+            throw $failure;
+        }
         $answer = TerminalPayloadCommandPrompter::withoutLineEnd($line);
         if (strlen($answer) >= self::LINE_LIMIT) {
             throw new RuntimeException(sprintf('the answer is %d bytes or longer, where a terminal may cut a line; give it another way.', self::LINE_LIMIT));
@@ -103,7 +117,7 @@ final class HiddenAnswerReader
     private function readLine(): string
     {
         while (true) {
-            $this->throwIfInterrupted();
+            $this->giveUpIfInterrupted();
             $read = [$this->stream];
             $none = [];
             // Polled, so an interrupt is seen between two waits, not after the line.
@@ -112,7 +126,7 @@ final class HiddenAnswerReader
                 break;
             }
         }
-        $this->throwIfInterrupted();
+        $this->giveUpIfInterrupted();
         $line = fgets($this->stream);
         if ($line === false) {
             throw new RuntimeException('the input closed before an answer was given.');
@@ -121,38 +135,31 @@ final class HiddenAnswerReader
         return $line;
     }
 
-    /**
-     * The signal goes on to the caller's own handler, sent again from here: one raised inside a
-     * handler is lost (PHP blocks signals while it dispatches). The default one ends the process,
-     * whose terminal is already back; one that returns leaves the read given up.
-     */
-    private function throwIfInterrupted(): void
+    private function giveUpIfInterrupted(): void
     {
-        if ($this->interruptedBy === 0) {
-            return;
+        if ($this->interruptedBy !== 0) {
+            throw new RuntimeException('the answer was interrupted.');
         }
-        $signal = $this->interruptedBy;
-        $this->interruptedBy = 0;
-        posix_kill(posix_getpid(), $signal);
-
-        throw new RuntimeException('the answer was interrupted.');
     }
 
-    /** An interrupt turns echo back on and gives the process its own handlers and mode back, then the read gives up. */
+    /**
+     * An interrupt is only noted here: the read gives up at its next step, and read() restores
+     * everything before the signal goes on. A handler that restored the terminal itself could be
+     * followed by a setup step turning echo off again (review, core#333).
+     */
     private function catchInterrupts(): void
     {
         $this->previousAsync = pcntl_async_signals();
-        foreach (self::SIGNALS as $signal) {
+        // Named here, after read()'s pcntl check: without pcntl the constants do not exist.
+        foreach ([\SIGINT, \SIGQUIT, \SIGTERM] as $signal) {
             $this->previousHandlers[$signal] = pcntl_signal_get_handler($signal);
             pcntl_signal($signal, function (int $signal): void {
-                $this->restore();
                 $this->interruptedBy = $signal;
             });
         }
         pcntl_async_signals(true);
     }
 
-    /** Idempotent: run by an interrupt, then again by the read's own finally. */
     private function restore(): void
     {
         if ($this->savedTerminal !== null) {

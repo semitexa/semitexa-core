@@ -25,19 +25,21 @@ final class HiddenAnswerReaderTest extends TestCase
     /** @var list<string> */
     private array $stty = [];
     private mixed $handler = null;
+    private bool $async = false;
     /** @var list<resource> the typing ends of terminals left open */
     private array $keep = [];
 
     protected function setUp(): void
     {
         $this->handler = pcntl_signal_get_handler(\SIGINT);
+        $this->async = pcntl_async_signals();
         pcntl_async_signals(false);
     }
 
     protected function tearDown(): void
     {
         pcntl_signal(\SIGINT, is_int($this->handler) || is_callable($this->handler) ? $this->handler : \SIG_DFL);
-        pcntl_async_signals(false);
+        pcntl_async_signals($this->async);
         foreach ($this->keep as $typing) {
             fclose($typing);
         }
@@ -108,6 +110,53 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertFalse(pcntl_async_signals());
     }
 
+    /**
+     * Review, core#333: an interrupt before echo is turned off must not be followed by echo turned
+     * off for good. The step after it still runs, so the terminal is restored after it, from the
+     * snapshot, and only then does the signal go on.
+     */
+    #[Test]
+    public function an_interrupt_before_echo_is_turned_off_still_ends_with_echo_back_on(): void
+    {
+        $seen = [];
+        pcntl_signal(\SIGINT, function (int $signal) use (&$seen): void {
+            $seen[] = $this->stty;
+        });
+
+        try {
+            $this->reader('', interruptOn: '-echo')->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+        pcntl_signal_dispatch();
+
+        self::assertSame(['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'restored last, after every step that changed it');
+        self::assertSame([['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, after the restore');
+    }
+
+    /** Review, core#333: a failure after an interrupt still sends the signal on to the caller's handler. */
+    #[Test]
+    public function an_interrupt_followed_by_a_failure_still_reaches_the_callers_handler(): void
+    {
+        $seen = 0;
+        pcntl_signal(\SIGINT, static function () use (&$seen): void {
+            ++$seen;
+        });
+
+        try {
+            // Interrupted at the echo check, which then fails: echo was not off.
+            $this->reader('', 'echo icanon', interruptOn: '-a')->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+            self::assertSame('the terminal did not turn echo off, so the answer is not read.', $e->getPrevious()?->getMessage());
+        }
+        pcntl_signal_dispatch();
+
+        self::assertSame(1, $seen);
+    }
+
     #[Test]
     public function without_pcntl_a_hidden_answer_is_refused_before_the_terminal_is_touched(): void
     {
@@ -157,10 +206,11 @@ final class HiddenAnswerReaderTest extends TestCase
     private function reader(?string $typed, ?string $settings = self::ECHO_OFF, bool $signals = true, ?string $interruptOn = null): HiddenAnswerReader
     {
         $stty = function (string $arguments) use ($settings, $interruptOn): ?string {
-            $this->stty[] = $arguments;
+            // The signal comes before the step runs: an interrupt between two setup steps.
             if ($arguments === $interruptOn) {
                 posix_kill(posix_getpid(), \SIGINT);
             }
+            $this->stty[] = $arguments;
 
             return match ($arguments) {
                 '-g' => "saved-state\n",

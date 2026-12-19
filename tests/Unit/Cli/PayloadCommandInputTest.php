@@ -184,6 +184,8 @@ final class PayloadCommandInputTest extends TestCase
 
     /** Review, core#331: a hidden answer is never asked on a section, which keeps and redraws it. */
     #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
     public function a_hidden_answer_is_asked_on_the_plain_stream_not_a_section(): void
     {
         $sections = [];
@@ -207,6 +209,8 @@ final class PayloadCommandInputTest extends TestCase
 
     /** A hidden answer is read on STDIN alone: an input whose stream was replaced after forTerminal() is refused. */
     #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
     public function a_hidden_answer_is_not_read_from_a_stream_set_after_the_check(): void
     {
         $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
