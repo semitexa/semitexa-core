@@ -30,7 +30,8 @@ final class HiddenAnswerReader
     private array $previousHandlers = [];
     private ?bool $previousAsync = null;
     private ?string $savedTerminal = null;
-    private int $interruptedBy = 0;
+    /** @var list<int> every signal that came during the read, in order, each once */
+    private array $interruptedBy = [];
 
     /**
      * @param resource $stream the terminal the answer is typed on
@@ -75,7 +76,7 @@ final class HiddenAnswerReader
             throw new RuntimeException('the terminal settings could not be read, so echo could not be turned back on.');
         }
         $this->savedTerminal = $saved;
-        $this->interruptedBy = 0;
+        $this->interruptedBy = [];
         $this->catchInterrupts();
         $failure = null;
         $line = '';
@@ -92,13 +93,16 @@ final class HiddenAnswerReader
         // Whatever happened above, an interrupt included: the terminal, the handlers and the mode
         // are given back first, and only then does a signal go on to the caller's handler.
         $this->restore();
-        $signal = $this->interruptedBy;
-        $this->interruptedBy = 0;
-        if ($signal !== 0) {
+        $signals = $this->interruptedBy;
+        $this->interruptedBy = [];
+        if ($signals !== []) {
             // Sent again from here, outside any handler: one raised inside a handler is lost (PHP
             // blocks signals while it dispatches). The default handler ends the process, whose
-            // terminal is already back; one that returns leaves the read given up.
-            posix_kill(posix_getpid(), $signal);
+            // terminal is already back; one that returns leaves the read given up. Every one that
+            // came is sent, so an ignored SIGINT does not swallow a SIGTERM before it (review, core#333).
+            foreach ($signals as $signal) {
+                posix_kill(posix_getpid(), $signal);
+            }
             // A caller dispatching by hand gets it now, as Symfony's read handed it over during
             // the read, not at some later dispatch while another question waits (review, core#333).
             if (!pcntl_async_signals()) {
@@ -170,7 +174,7 @@ final class HiddenAnswerReader
 
     private function giveUpIfInterrupted(): void
     {
-        if ($this->interruptedBy !== 0) {
+        if ($this->interruptedBy !== []) {
             throw new HiddenAnswerAborted('the answer was interrupted.');
         }
     }
@@ -187,7 +191,9 @@ final class HiddenAnswerReader
         foreach ([\SIGINT, \SIGQUIT, \SIGTERM] as $signal) {
             $this->previousHandlers[$signal] = pcntl_signal_get_handler($signal);
             pcntl_signal($signal, function (int $signal): void {
-                $this->interruptedBy = $signal;
+                if (!in_array($signal, $this->interruptedBy, true)) {
+                    $this->interruptedBy[] = $signal;
+                }
             });
         }
         pcntl_async_signals(true);

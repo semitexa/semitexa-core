@@ -111,6 +111,45 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertFalse(pcntl_async_signals());
     }
 
+    /** Review, core#333: every signal that came is handed on, an ignored SIGINT does not swallow a SIGTERM before it. */
+    #[Test]
+    public function every_signal_that_came_during_the_read_is_handed_on(): void
+    {
+        $term = pcntl_signal_get_handler(\SIGTERM);
+        $seen = [];
+        pcntl_signal(\SIGTERM, static function (int $signal) use (&$seen): void {
+            $seen[] = $signal;
+        });
+        pcntl_signal(\SIGINT, static function (int $signal) use (&$seen): void {
+            $seen[] = $signal;
+        });
+        $stty = static function (string $arguments): ?string {
+            if ($arguments === '-echo') {
+                posix_kill(posix_getpid(), \SIGTERM);
+            }
+            if ($arguments === '-a') {
+                posix_kill(posix_getpid(), \SIGINT);
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal(''), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        } finally {
+            pcntl_signal(\SIGTERM, $term);
+        }
+
+        self::assertSame([\SIGTERM, \SIGINT], $seen);
+    }
+
     /**
      * Review, core#333: an interrupt before echo is turned off must not be followed by echo turned
      * off for good. The step after it still runs, so the terminal is restored after it, from the
