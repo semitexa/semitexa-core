@@ -73,6 +73,17 @@ final class ConsoleResourceRendererTest extends TestCase
     }
 
     #[Test]
+    public function json_carries_no_raw_control_or_non_ascii_byte_and_parses_to_the_same_value(): void
+    {
+        $output = new BufferedOutput();
+        (new ConsoleResourceRenderer())->render(ConsoleResource::lines("csi \u{009B}2J caf\u{00E9}"), $output, json: true);
+
+        $json = $output->fetch();
+        self::assertSame('{"lines":["csi \\u009b2J caf\\u00e9"],"table":null,"notices":[],"exit_code":0}' . "\n", $json);
+        self::assertSame(["csi \u{009B}2J caf\u{00E9}"], json_decode($json, true, flags: JSON_THROW_ON_ERROR)['lines']);
+    }
+
+    #[Test]
     public function a_column_with_a_get_hook_is_read_through_it(): void
     {
         $document = (new ConsoleResourceRenderer())->document(ConsoleResource::lines()->withTable(HookedRow::class, [new HookedRow()]));
