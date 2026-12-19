@@ -242,6 +242,43 @@ final class HiddenAnswerReaderTest extends TestCase
         $this->reader(str_repeat('a', HiddenAnswerReader::LINE_LIMIT) . "\n")->read(new BufferedOutput(), 'Token: ');
     }
 
+    /** Review, core#333: the rest of a refused line is not left for the next question. */
+    #[Test]
+    public function a_refused_long_answer_is_read_to_its_end(): void
+    {
+        $terminal = $this->terminal(str_repeat('a', HiddenAnswerReader::LINE_LIMIT + 1) . "TAIL\nnext\n");
+        $stty = static fn (string $arguments): ?string => match ($arguments) {
+            '-g' => "saved-state\n",
+            '-a' => self::ECHO_OFF,
+            default => null,
+        };
+        try {
+            (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer is 4095 bytes or longer, where a terminal may cut a line; give it another way.', $e->getMessage());
+        }
+
+        self::assertSame('next', (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: '));
+    }
+
+    /** Review, core#333: QuestionHelper::disableStty() is the application's word that the terminal is not changed. */
+    #[Test]
+    public function an_application_that_turned_stty_off_is_asked_nothing_hidden(): void
+    {
+        $stty = new \ReflectionProperty(\Symfony\Component\Console\Helper\QuestionHelper::class, 'stty');
+        $was = $stty->getValue();
+        \Symfony\Component\Console\Helper\QuestionHelper::disableStty();
+        try {
+            HiddenAnswerReader::forStdin();
+            self::fail('a reader was made');
+        } catch (RuntimeException $e) {
+            self::assertSame('the application turned terminal control off (QuestionHelper::disableStty()), so a hidden answer is not read.', $e->getMessage());
+        } finally {
+            $stty->setValue(null, $was);
+        }
+    }
+
     #[Test]
     public function unreadable_terminal_settings_refuse_the_read(): void
     {

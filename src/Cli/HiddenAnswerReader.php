@@ -48,12 +48,17 @@ final class HiddenAnswerReader
         if (!defined('STDIN') || !is_resource(STDIN)) {
             throw new RuntimeException('there is no standard input to read a hidden answer from.');
         }
+        // An application that turned Symfony's stty use off has said the terminal is not to be
+        // changed; Symfony then refuses a hidden question, and so does this (review, core#333).
+        if (!self::symfonyMayUseStty()) {
+            throw new RuntimeException('the application turned terminal control off (QuestionHelper::disableStty()), so a hidden answer is not read.');
+        }
 
         return new self(
             STDIN,
             // No shell_exec (disable_functions): nothing is read, so the read is refused, never an Error.
             static fn (string $arguments): ?string => !function_exists('shell_exec') || ($out = shell_exec('stty ' . $arguments . ' 2>/dev/null')) === false ? null : $out,
-            function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && function_exists('pcntl_signal_get_handler') && function_exists('posix_kill') && function_exists('posix_getpid'),
+            function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && function_exists('pcntl_signal_dispatch') && function_exists('pcntl_signal_get_handler') && function_exists('posix_kill') && function_exists('posix_getpid'),
         );
     }
 
@@ -113,6 +118,14 @@ final class HiddenAnswerReader
         return $answer;
     }
 
+    /** Symfony keeps the opt-out in a private static, with no reader; absent, nothing was turned off. */
+    private static function symfonyMayUseStty(): bool
+    {
+        $class = new \ReflectionClass(\Symfony\Component\Console\Helper\QuestionHelper::class);
+
+        return !$class->hasProperty('stty') || $class->getProperty('stty')->getValue() !== false;
+    }
+
     /** Whether `stty -a` lists echo as off: "-echo", not "-echoe" or "echo". */
     public static function echoIsOff(string $settings): bool
     {
@@ -123,12 +136,13 @@ final class HiddenAnswerReader
      * Read a byte at a time, each one waited for with a timeout: an interrupt is acted on between
      * two bytes, even on a terminal that hands over a partial line (non-canonical mode), where a
      * blocking line read would wait for the Enter with echo off (review, core#333). Stops at the
-     * line end, at the end of input, or one byte past the limit, which read() then refuses.
+     * line end or the end of input. Past the limit the bytes are read and dropped up to the line
+     * end, so a refused answer leaves nothing for the next question to read; read() refuses it.
      */
     private function readLine(): string
     {
         $line = '';
-        while (strlen($line) <= self::LINE_LIMIT) {
+        while (true) {
             $this->giveUpIfInterrupted();
             $read = [$this->stream];
             $none = [];
@@ -143,7 +157,9 @@ final class HiddenAnswerReader
                 }
                 break;
             }
-            $line .= $byte;
+            if (strlen($line) <= self::LINE_LIMIT) {
+                $line .= $byte;
+            }
             if ($byte === "\n") {
                 break;
             }
