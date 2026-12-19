@@ -68,6 +68,11 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
      */
     private function askHidden(string $prompt): string
     {
+        // Asked only while the run may ask: interaction can be turned off after forTerminal(), and
+        // once an answer was aborted (review, core#333).
+        if (!$this->input->isInteractive()) {
+            throw new RuntimeException('this run no longer asks questions.');
+        }
         // Checked again here: the input's stream may have been replaced since forTerminal(), and
         // echo is turned off on STDIN only.
         $stream = $this->input instanceof StreamableInputInterface ? $this->input->getStream() : null;
@@ -81,7 +86,15 @@ final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
             $output = new StreamOutput($output->getStream(), $output->getVerbosity(), $output->isDecorated(), $output->getFormatter());
         }
 
-        return ($this->hidden ?? HiddenAnswerReader::forStdin())->read($output, $prompt);
+        try {
+            return ($this->hidden ?? HiddenAnswerReader::forStdin())->read($output, $prompt);
+        } catch (HiddenAnswerAborted $e) {
+            // Ended by the person: nothing more is asked in this run, hidden or not, as Symfony
+            // stops asking once its input has ended.
+            $this->input->setInteractive(false);
+
+            throw $e;
+        }
     }
 
     /** The answer without the newline that ended it, which an untrimmed read keeps (review, core#331). */

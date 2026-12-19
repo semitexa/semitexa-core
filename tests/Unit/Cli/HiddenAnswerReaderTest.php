@@ -46,7 +46,8 @@ final class HiddenAnswerReaderTest extends TestCase
     }
 
     /** A reader over a terminal that has $typed waiting, with echo turned off as asked. */
-    public static function reading(string $typed, ?string $settings = self::ECHO_OFF, bool $signals = true): HiddenAnswerReader
+    /** $typed null: the input is closed with nothing typed. */
+    public static function reading(?string $typed, ?string $settings = self::ECHO_OFF, bool $signals = true): HiddenAnswerReader
     {
         return (new self('reader'))->reader($typed, $settings, $signals);
     }
@@ -103,7 +104,7 @@ final class HiddenAnswerReaderTest extends TestCase
         } catch (RuntimeException $e) {
             self::assertSame('the answer was interrupted.', $e->getMessage());
         }
-        pcntl_signal_dispatch();
+        // No dispatch here: the reader hands the signal over before it throws (review, core#333).
 
         self::assertSame([[\SIGINT, "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, with echo already back on');
         self::assertSame($previous, pcntl_signal_get_handler(\SIGINT));
@@ -129,7 +130,7 @@ final class HiddenAnswerReaderTest extends TestCase
         } catch (RuntimeException $e) {
             self::assertSame('the answer was interrupted.', $e->getMessage());
         }
-        pcntl_signal_dispatch();
+        // No dispatch here: the reader hands the signal over before it throws (review, core#333).
 
         self::assertSame(['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'restored last, after every step that changed it');
         self::assertSame([['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, after the restore');
@@ -152,8 +153,55 @@ final class HiddenAnswerReaderTest extends TestCase
             self::assertSame('the answer was interrupted.', $e->getMessage());
             self::assertSame('the terminal did not turn echo off, so the answer is not read.', $e->getPrevious()?->getMessage());
         }
-        pcntl_signal_dispatch();
+        // No dispatch here: the reader hands the signal over before it throws (review, core#333).
 
+        self::assertSame(1, $seen);
+    }
+
+    /**
+     * Review, core#333: on a terminal that hands over a partial line, an interrupt after a byte is
+     * acted on at once, not when an Enter finally comes.
+     */
+    #[Test]
+    public function an_interrupt_after_a_partial_line_gives_up_without_waiting_for_the_enter(): void
+    {
+        $seen = 0;
+        pcntl_signal(\SIGINT, static function () use (&$seen): void {
+            ++$seen;
+        });
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        fwrite($pair[1], 'x');
+        $parent = posix_getpid();
+        $child = pcntl_fork();
+        if ($child === -1) {
+            self::fail('could not fork the interrupting process');
+        }
+        if ($child === 0) {
+            usleep(300_000);
+            posix_kill($parent, \SIGINT);
+            usleep(2_000_000);
+            fwrite($pair[1], "\n"); // the Enter a blocking line read would wait for
+            posix_kill(posix_getpid(), \SIGKILL);
+        }
+        $reader = new HiddenAnswerReader($pair[0], fn (string $arguments): ?string => match ($arguments) {
+            '-g' => "saved-state\n",
+            '-a' => self::ECHO_OFF,
+            default => null,
+        }, true);
+        $started = microtime(true);
+
+        try {
+            $reader->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+        $took = microtime(true) - $started;
+        posix_kill($child, \SIGKILL);
+        pcntl_waitpid($child, $status);
+
+        self::assertLessThan(1.5, $took, 'given up at the interrupt, not at the Enter two seconds later');
         self::assertSame(1, $seen);
     }
 

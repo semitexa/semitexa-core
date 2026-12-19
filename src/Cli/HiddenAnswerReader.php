@@ -94,7 +94,12 @@ final class HiddenAnswerReader
             // blocks signals while it dispatches). The default handler ends the process, whose
             // terminal is already back; one that returns leaves the read given up.
             posix_kill(posix_getpid(), $signal);
-            $failure = new RuntimeException('the answer was interrupted.', 0, $failure);
+            // A caller dispatching by hand gets it now, as Symfony's read handed it over during
+            // the read, not at some later dispatch while another question waits (review, core#333).
+            if (!pcntl_async_signals()) {
+                pcntl_signal_dispatch();
+            }
+            $failure = new HiddenAnswerAborted('the answer was interrupted.', 0, $failure);
         }
         $output->writeln('');
         if ($failure !== null) {
@@ -114,22 +119,34 @@ final class HiddenAnswerReader
         return preg_match('/(?<![\w-])-echo(?![\w-])/', $settings) === 1;
     }
 
+    /**
+     * Read a byte at a time, each one waited for with a timeout: an interrupt is acted on between
+     * two bytes, even on a terminal that hands over a partial line (non-canonical mode), where a
+     * blocking line read would wait for the Enter with echo off (review, core#333). Stops at the
+     * line end, at the end of input, or one byte past the limit, which read() then refuses.
+     */
     private function readLine(): string
     {
-        while (true) {
+        $line = '';
+        while (strlen($line) <= self::LINE_LIMIT) {
             $this->giveUpIfInterrupted();
             $read = [$this->stream];
             $none = [];
-            // Polled, so an interrupt is seen between two waits, not after the line.
             $ready = @stream_select($read, $none, $none, 0, 100_000);
-            if ($ready !== false && $ready > 0) {
+            if ($ready === false || $ready === 0) {
+                continue;
+            }
+            $byte = fread($this->stream, 1);
+            if ($byte === false || $byte === '') {
+                if ($line === '') {
+                    throw new HiddenAnswerAborted('the input closed before an answer was given.');
+                }
                 break;
             }
-        }
-        $this->giveUpIfInterrupted();
-        $line = fgets($this->stream);
-        if ($line === false) {
-            throw new RuntimeException('the input closed before an answer was given.');
+            $line .= $byte;
+            if ($byte === "\n") {
+                break;
+            }
         }
 
         return $line;
@@ -138,7 +155,7 @@ final class HiddenAnswerReader
     private function giveUpIfInterrupted(): void
     {
         if ($this->interruptedBy !== 0) {
-            throw new RuntimeException('the answer was interrupted.');
+            throw new HiddenAnswerAborted('the answer was interrupted.');
         }
     }
 

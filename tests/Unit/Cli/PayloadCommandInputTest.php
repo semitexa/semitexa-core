@@ -207,6 +207,47 @@ final class PayloadCommandInputTest extends TestCase
         self::assertSame('', $section->getContent());
     }
 
+    /** Review, core#333: a run made non-interactive after forTerminal() is asked nothing hidden. */
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
+    public function a_hidden_answer_is_not_asked_once_the_run_stopped_asking(): void
+    {
+        $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+        $input = new ArrayInput([]);
+        $input->setInteractive(false);
+        $output = new BufferedOutput();
+
+        try {
+            (new TerminalPayloadCommandPrompter($input, $output, hidden: HiddenAnswerReaderTest::reading("1234\n")))->ask($field);
+            self::fail('asked');
+        } catch (\Symfony\Component\Console\Exception\RuntimeException $e) {
+            self::assertSame('this run no longer asks questions.', $e->getMessage());
+        }
+        self::assertSame('', $output->fetch(), 'not even the question');
+    }
+
+    /** Review, core#333: an input closed during a hidden answer ends the asking, as Symfony's does. */
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
+    public function an_input_closed_during_a_hidden_answer_stops_the_asking(): void
+    {
+        $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+        $input = new ArrayInput([]);
+        self::assertTrue($input->isInteractive());
+
+        try {
+            (new TerminalPayloadCommandPrompter($input, new BufferedOutput(), hidden: HiddenAnswerReaderTest::reading(null)))->ask($field);
+            self::fail('read');
+        } catch (\Semitexa\Core\Cli\HiddenAnswerAborted $e) {
+            self::assertSame('the input closed before an answer was given.', $e->getMessage());
+        }
+        self::assertFalse($input->isInteractive());
+    }
+
     /** A hidden answer is read on STDIN alone: an input whose stream was replaced after forTerminal() is refused. */
     #[Test]
     #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
