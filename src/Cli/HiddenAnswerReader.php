@@ -71,6 +71,10 @@ final class HiddenAnswerReader
         if (!$this->signals) {
             throw new RuntimeException('a hidden answer needs the pcntl and posix extensions, so that an interrupt cannot leave the terminal without echo.');
         }
+        // Every reader, not only forStdin()'s: an injected one changes the terminal too (review, core#333).
+        if (!self::symfonyMayUseStty()) {
+            throw new RuntimeException('the application turned terminal control off (QuestionHelper::disableStty()), so a hidden answer is not read.');
+        }
         $saved = trim((string) ($this->stty)('-g'));
         if ($saved === '') {
             throw new RuntimeException('the terminal settings could not be read, so echo could not be turned back on.');
@@ -92,7 +96,13 @@ final class HiddenAnswerReader
         }
         // Whatever happened above, an interrupt included: the terminal, the handlers and the mode
         // are given back first, and only then does a signal go on to the caller's handler.
-        $this->restore();
+        try {
+            $this->restore();
+        } catch (\Throwable $e) {
+            // A caller's handler that ran as its signal arrived during restore, or the terminal
+            // runner, threw: the read still ends aborted, with that as its cause.
+            $failure = new HiddenAnswerAborted('the read could not be ended cleanly.', 0, $e);
+        }
         $signals = $this->interruptedBy;
         $this->interruptedBy = [];
         if ($signals !== []) {
@@ -162,10 +172,8 @@ final class HiddenAnswerReader
             }
             $byte = fread($this->stream, 1);
             if ($byte === false || $byte === '') {
-                if ($line === '') {
-                    throw new HiddenAnswerAborted('the input closed before an answer was given.');
-                }
-                break;
+                // An answer is a line ended by the person; one the input cut is no answer (review, core#333).
+                throw new HiddenAnswerAborted($line === '' ? 'the input closed before an answer was given.' : 'the input closed before the answer\'s line was ended.');
             }
             if (strlen($line) <= self::LINE_LIMIT) {
                 $line .= $byte;
@@ -205,10 +213,24 @@ final class HiddenAnswerReader
         pcntl_async_signals(true);
     }
 
+    /**
+     * Gives back the terminal, the handlers and the mode, all of them whatever throws: a terminal
+     * runner that fails, or a caller's handler a signal reaches once it is back (review, core#333).
+     * Signals are not dispatched until the handlers are all back: the mode goes off first, and the
+     * caller's own comes back last. The first exception is rethrown once everything is back.
+     */
     private function restore(): void
     {
+        $thrown = null;
+        if ($this->previousAsync !== null) {
+            pcntl_async_signals(false);
+        }
         if ($this->savedTerminal !== null) {
-            ($this->stty)(escapeshellarg($this->savedTerminal) . ' 2>/dev/null || stty sane');
+            try {
+                ($this->stty)(escapeshellarg($this->savedTerminal) . ' 2>/dev/null || stty sane');
+            } catch (\Throwable $e) {
+                $thrown = $e;
+            }
             $this->savedTerminal = null;
         }
         foreach ($this->previousHandlers as $signal => $handler) {
@@ -216,8 +238,16 @@ final class HiddenAnswerReader
         }
         $this->previousHandlers = [];
         if ($this->previousAsync !== null) {
-            pcntl_async_signals($this->previousAsync);
+            $async = $this->previousAsync;
             $this->previousAsync = null;
+            try {
+                pcntl_async_signals($async);
+            } catch (\Throwable $e) {
+                $thrown ??= $e;
+            }
+        }
+        if ($thrown !== null) {
+            throw $thrown;
         }
     }
 }

@@ -360,6 +360,86 @@ final class HiddenAnswerReaderTest extends TestCase
         }
     }
 
+    /** Review, core#333: an input closed in the middle of a line gave no answer, as one closed before it. */
+    #[Test]
+    public function an_input_closed_mid_line_is_no_answer(): void
+    {
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        fwrite($pair[1], 'secret');
+        fclose($pair[1]);
+
+        try {
+            (new HiddenAnswerReader($pair[0], self::fakeStty(), true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (HiddenAnswerAborted $e) {
+            self::assertSame('the input closed before the answer\'s line was ended.', $e->getMessage());
+        }
+    }
+
+    /** Review, core#333: a terminal runner that throws while echo comes back still gives the handlers and the mode back. */
+    #[Test]
+    public function a_runner_that_fails_at_the_end_still_gives_the_signals_back(): void
+    {
+        $mine = static function (): void {
+        };
+        pcntl_signal(\SIGINT, $mine);
+        $broken = new \LogicException('stty is gone');
+        $stty = static function (string $arguments) use ($broken): ?string {
+            if (str_starts_with($arguments, "'saved-state'")) {
+                throw $broken;
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal("s3cret\n"), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (HiddenAnswerAborted $e) {
+            self::assertSame('the read could not be ended cleanly.', $e->getMessage());
+            self::assertSame($broken, $e->getPrevious());
+        }
+        self::assertSame($mine, pcntl_signal_get_handler(\SIGINT));
+        self::assertFalse(pcntl_async_signals());
+    }
+
+    /** Review, core#333: QuestionHelper::disableStty() holds for an injected reader too, not only forStdin()'s. */
+    #[Test]
+    public function an_injected_reader_honours_the_stty_opt_out(): void
+    {
+        $stty = new \ReflectionProperty(\Symfony\Component\Console\Helper\QuestionHelper::class, 'stty');
+        $was = $stty->getValue();
+        $calls = [];
+        \Symfony\Component\Console\Helper\QuestionHelper::disableStty();
+        try {
+            (new HiddenAnswerReader($this->terminal("s3cret\n"), static function (string $arguments) use (&$calls): ?string {
+                $calls[] = $arguments;
+
+                return null;
+            }, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the application turned terminal control off (QuestionHelper::disableStty()), so a hidden answer is not read.', $e->getMessage());
+        } finally {
+            $stty->setValue(null, $was);
+        }
+        self::assertSame([], $calls, 'the terminal was not touched');
+    }
+
+    private static function fakeStty(): \Closure
+    {
+        return static fn (string $arguments): ?string => match ($arguments) {
+            '-g' => "saved-state\n",
+            '-a' => self::ECHO_OFF,
+            default => null,
+        };
+    }
+
     #[Test]
     public function unreadable_terminal_settings_refuse_the_read(): void
     {
