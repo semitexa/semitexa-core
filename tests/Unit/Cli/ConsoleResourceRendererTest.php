@@ -34,6 +34,42 @@ final class ConsoleResourceRendererTest extends TestCase
     }
 
     #[Test]
+    public function one_stream_gets_the_notices_after_the_answer_and_a_given_error_stream_gets_them_alone(): void
+    {
+        $resource = ConsoleResource::lines('answer')->withNotice(ConsoleNoticeLevel::Warning, 'careful');
+
+        $merged = new BufferedOutput();
+        (new ConsoleResourceRenderer())->render($resource, $merged, json: false);
+        self::assertSame("answer\nwarning: careful\n", $merged->fetch());
+
+        $answer = new BufferedOutput();
+        $errors = new BufferedOutput();
+        (new ConsoleResourceRenderer())->render($resource, $answer, json: false, errors: $errors);
+        self::assertSame("answer\n", $answer->fetch());
+        self::assertSame("warning: careful\n", $errors->fetch());
+    }
+
+    #[Test]
+    public function a_c1_control_is_replaced_in_text_that_is_not_valid_utf8_too(): void
+    {
+        $output = new BufferedOutput();
+        (new ConsoleResourceRenderer())->render(ConsoleResource::lines("\xFFbefore\u{009B}2Jafter", "ok \u{00E9}"), $output, json: false);
+
+        self::assertSame("\u{FFFD}before?2Jafter\nok \u{00E9}\n", $output->fetch());
+    }
+
+    #[Test]
+    public function a_column_with_a_get_hook_is_read_through_it(): void
+    {
+        $document = (new ConsoleResourceRenderer())->document(ConsoleResource::lines()->withTable(HookedRow::class, [new HookedRow()]));
+
+        self::assertSame([['computed' => 'computed', 'passthrough' => null, 'virtual' => 'v']], $document['table']['rows'] ?? null);
+
+        $this->expectException(\DomainException::class);
+        ConsoleResource::lines()->withTable(FailingHookRow::class, [new FailingHookRow()]);
+    }
+
+    #[Test]
     public function json_is_one_document_holding_everything(): void
     {
         $output = new SplitOutput();
@@ -199,6 +235,18 @@ final class MeasureRow
 {
     #[CommandColumn] public string $label;
     #[CommandColumn] public float $ratio = 0.0;
+}
+
+final class HookedRow
+{
+    #[CommandColumn] public string $computed { get => $this->computed ?? 'computed'; set { $this->computed = $value; } }
+    #[CommandColumn] public string $passthrough { get => $this->passthrough; set { $this->passthrough = $value; } }
+    #[CommandColumn] public string $virtual { get => 'v'; }
+}
+
+final class FailingHookRow
+{
+    #[CommandColumn] public string $broken { get => throw new \DomainException('the row is broken'); }
 }
 
 /** Standard output and standard error kept apart, as a terminal's ConsoleOutput has them. */

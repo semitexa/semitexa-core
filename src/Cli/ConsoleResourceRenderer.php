@@ -25,10 +25,16 @@ final class ConsoleResourceRenderer
     private const JSON_FLAGS = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
         | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION;
 
-    /** @return int<0, 255> the exit code the process ends with */
-    public function render(ConsoleResource $resource, OutputInterface $output, bool $json): int
+    /**
+     * Where the notices go as text: to $errors when given, else to a ConsoleOutput's error
+     * output; an output with one stream (a buffer, a file) gets them after the answer on that
+     * same stream, merged, as a caller passing one stream asked for (review, core#332).
+     *
+     * @return int<0, 255> the exit code the process ends with
+     */
+    public function render(ConsoleResource $resource, OutputInterface $output, bool $json, ?OutputInterface $errors = null): int
     {
-        $json ? $this->renderJson($resource, $output) : $this->renderText($resource, $output);
+        $json ? $this->renderJson($resource, $output) : $this->renderText($resource, $output, $errors);
 
         return $resource->exitCode();
     }
@@ -60,7 +66,7 @@ final class ConsoleResourceRenderer
         $output->writeln(json_encode($this->document($resource), self::JSON_FLAGS), OutputInterface::OUTPUT_RAW | OutputInterface::VERBOSITY_QUIET);
     }
 
-    private function renderText(ConsoleResource $resource, OutputInterface $output): void
+    private function renderText(ConsoleResource $resource, OutputInterface $output, ?OutputInterface $errors): void
     {
         foreach ($resource->getLines() as $line) {
             $output->writeln(self::plain($line), OutputInterface::OUTPUT_RAW);
@@ -76,7 +82,7 @@ final class ConsoleResourceRenderer
             $rendered->render();
         }
 
-        $errors = $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
+        $errors ??= $output instanceof ConsoleOutputInterface ? $output->getErrorOutput() : $output;
         foreach ($resource->getNotices() as $notice) {
             // An error is shown under --quiet as well.
             $verbosity = $notice->level === ConsoleNoticeLevel::Error ? OutputInterface::VERBOSITY_QUIET : OutputInterface::VERBOSITY_NORMAL;
@@ -93,11 +99,13 @@ final class ConsoleResourceRenderer
         };
     }
 
-    /** Every control character but tab and newline as "?". */
+    /** Every control character but tab and newline as "?"; a byte that is not UTF-8 as U+FFFD. */
     private static function plain(string $text): string
     {
-        return preg_replace('/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}]/u', '?', $text)
-            // Not UTF-8: the bytes, without the C0 controls and DEL.
-            ?? (string) preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/', '?', $text);
+        // Made valid UTF-8 first, so the C1 controls (U+009B, a CSI) are found in any text, not
+        // only in valid text (review, core#332). JSON is always there, unlike mbstring.
+        $valid = json_decode(json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR);
+
+        return (string) preg_replace('/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}]/u', '?', is_string($valid) ? $valid : '');
     }
 }

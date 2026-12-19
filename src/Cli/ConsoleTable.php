@@ -60,14 +60,33 @@ final class ConsoleTable
             ++$index;
             $line = [];
             foreach ($properties as $property) {
-                $line[$property->getName()] = $property->isInitialized($row)
-                    ? self::cell($property->getValue($row), $rowClass . '::$' . $property->getName())
-                    : null;
+                $line[$property->getName()] = self::cell(self::read($property, $row), $rowClass . '::$' . $property->getName());
             }
             $cells[] = $line;
         }
 
         return new self($columns, $cells);
+    }
+
+    /**
+     * The value the row shows: through its get hook when it has one (whose own slot may be unset
+     * while the getter answers), null when what is read was never set (review, core#332).
+     */
+    private static function read(\ReflectionProperty $property, object $row): mixed
+    {
+        if (!$property->hasHook(\PropertyHookType::Get)) {
+            return $property->isInitialized($row) ? $property->getValue($row) : null;
+        }
+        try {
+            return $property->getValue($row);
+        } catch (\Error $e) {
+            // The getter read an unset slot: empty, as a plain unset property is. Any other
+            // failure of the getter is the row's bug and is not hidden.
+            if (str_contains($e->getMessage(), 'must not be accessed before initialization')) {
+                return null;
+            }
+            throw $e;
+        }
     }
 
     /** @return scalar|null */
