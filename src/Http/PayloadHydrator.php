@@ -259,6 +259,20 @@ class PayloadHydrator
         return $decoded;
     }
 
+    /**
+     * One value cast as hydrate() casts it in strict mode, for a caller that reads its fields
+     * itself: the console filling an #[AsCommand] payload (tk-console-payload-contract-design,
+     * step S2), so a typed field takes the same values from argv as from a strict request.
+     *
+     * @internal
+     *
+     * @throws TypeMismatchException when the value does not fit the type
+     */
+    public static function castStrict(mixed $value, ?\ReflectionType $type, string $fieldName): mixed
+    {
+        return self::castValue($value, $type, $fieldName, true);
+    }
+
     private static function castValue(mixed $value, ?\ReflectionType $type, string $fieldName = '', bool $strict = false): mixed
     {
         // Not text in any mode: it passed here and failed later, as a 500 from the database

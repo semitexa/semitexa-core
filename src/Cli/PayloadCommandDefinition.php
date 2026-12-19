@@ -223,10 +223,10 @@ final class PayloadCommandDefinition
         if ($prompt !== null) {
             $p = $prompt->newInstance();
 
-            return new PayloadCommandField($field, PayloadCommandField::PROMPT, $name, $setter, $typeName, $required, $enum, '', $p->question, $p->hidden);
+            return new PayloadCommandField($field, PayloadCommandField::PROMPT, $name, $setter, $typeName, $required, $enum, '', $p->question, $p->hidden, propertyClass: $property?->getDeclaringClass()->getName());
         }
         if ($argument !== null) {
-            return new PayloadCommandField($field, PayloadCommandField::ARGUMENT, $name, $setter, $typeName, $required, $enum, $argument->newInstance()->description);
+            return new PayloadCommandField($field, PayloadCommandField::ARGUMENT, $name, $setter, $typeName, $required, $enum, $argument->newInstance()->description, propertyClass: $property?->getDeclaringClass()->getName());
         }
 
         $o = $option?->newInstance();
@@ -234,7 +234,13 @@ final class PayloadCommandDefinition
             throw new InvalidPayloadCommandException("{$ref->getName()}::\${$field} asks for the shortcut '{$o->shortcut}': a shortcut is one letter, written without its dash.");
         }
 
-        return new PayloadCommandField($field, PayloadCommandField::OPTION, $name, $setter, $typeName, $required && $typeName !== 'bool', $enum, $o->description ?? '', null, false, $o?->shortcut);
+        // A flag not given keeps what its property holds, so the console must see that property
+        // (review, core#331): with none it could only guess whether to set it off.
+        if ($typeName === 'bool' && $property === null) {
+            throw new InvalidPayloadCommandException("{$ref->getName()}::{$setter}() is a flag but writes no property \${$field} the console can see. Declare it, so a run without --{$name} keeps or sets its value knowingly.");
+        }
+
+        return new PayloadCommandField($field, PayloadCommandField::OPTION, $name, $setter, $typeName, $required && $typeName !== 'bool', $enum, $o->description ?? '', null, false, $o?->shortcut, $property?->getDeclaringClass()->getName());
     }
 
     /**
