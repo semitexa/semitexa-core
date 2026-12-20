@@ -30,6 +30,13 @@ final class PayloadCommandInput
     public const INVALID = 2;
 
     /**
+     * The shortest hidden answer looked for in messages under other fields. A shorter one cannot
+     * be told from ordinary text ('s' is in "characters"), so finding it would refuse every
+     * message; under its own field every message is replaced whatever its length.
+     */
+    private const QUOTABLE = 4;
+
+    /**
      * @throws PayloadCommandInputException when a field is missing, badly typed or invalid
      * @throws InvalidPayloadCommandException when the DTO cannot be built with no arguments
      */
@@ -44,6 +51,8 @@ final class PayloadCommandInput
 
         /** @var array<string, list<string>> $errors */
         $errors = [];
+        /** @var list<string> $secrets every hidden answer given, kept out of every message */
+        $secrets = [];
         foreach ($definition->fields as $field) {
             $name = self::nameOf($field);
             try {
@@ -53,6 +62,9 @@ final class PayloadCommandInput
                 // input error naming the field, never the generic failure (review, core#331).
                 $errors[$name][] = 'could not be asked on this terminal: ' . $e->getMessage();
                 continue;
+            }
+            if ($field->hidden && is_string($raw) && strlen($raw) >= self::QUOTABLE) {
+                $secrets[] = $raw;
             }
             if ($raw === null) {
                 // What the constructor set, a promoted default too, is kept, for every kind of
@@ -110,7 +122,12 @@ final class PayloadCommandInput
             }
         }
         // A field named with no message is still a refusal, as HTTP takes it (review, core#331).
-        $errors = array_map(static fn (array $messages): array => $messages === [] ? ['is invalid.'] : $messages, $errors);
+        // A message under any key that quotes a hidden answer is replaced: the redaction is by
+        // value, whichever field a setter or validate() wrote it under (tk-console-hidden-prompt-terminal-state).
+        $errors = array_map(static fn (array $messages): array => $messages === [] ? ['is invalid.'] : array_map(
+            static fn (string $message): string => array_filter($secrets, static fn (string $secret): bool => str_contains($message, $secret)) === [] ? $message : 'is invalid.',
+            $messages,
+        ), $errors);
         if ($errors !== []) {
             throw new PayloadCommandInputException($errors);
         }

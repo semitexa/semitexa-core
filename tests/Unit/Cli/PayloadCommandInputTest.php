@@ -184,18 +184,10 @@ final class PayloadCommandInputTest extends TestCase
 
     /** Review, core#331: a hidden answer is never asked on a section, which keeps and redraws it. */
     #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
     public function a_hidden_answer_is_asked_on_the_plain_stream_not_a_section(): void
     {
-        $helper = new class extends QuestionHelper {
-            public ?string $askedOn = null;
-
-            public function ask(InputInterface $input, OutputInterface $output, Question $question): mixed
-            {
-                $this->askedOn = $output::class;
-
-                return "s3 cret\n";
-            }
-        };
         $sections = [];
         $stream = fopen('php://memory', 'r+');
         self::assertIsResource($stream);
@@ -203,15 +195,76 @@ final class PayloadCommandInputTest extends TestCase
         $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
         self::assertInstanceOf(PayloadCommandField::class, $field);
 
-        self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $section, $helper))->ask($field));
-        self::assertSame(\Symfony\Component\Console\Output\StreamOutput::class, $helper->askedOn);
+        self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $section, hidden: HiddenAnswerReaderTest::reading("s3 cret\n")))->ask($field));
+        self::assertSame('', $section->getContent(), 'the section keeps nothing of it');
+        rewind($stream);
+        self::assertSame("PIN: \n", stream_get_contents($stream), 'asked on the plain stream');
 
         // A console output whose error output is a section: the section Symfony would ask on.
         $console = new \Symfony\Component\Console\Output\ConsoleOutput();
         $console->setErrorOutput($section);
-        $helper->askedOn = null;
-        self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $console, $helper))->ask($field));
-        self::assertSame(\Symfony\Component\Console\Output\StreamOutput::class, $helper->askedOn);
+        self::assertSame('s3 cret', (new TerminalPayloadCommandPrompter(new ArrayInput([]), $console, hidden: HiddenAnswerReaderTest::reading("s3 cret\n")))->ask($field));
+        self::assertSame('', $section->getContent());
+    }
+
+    /** Review, core#333: a run made non-interactive after forTerminal() is asked nothing hidden. */
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
+    public function a_hidden_answer_is_not_asked_once_the_run_stopped_asking(): void
+    {
+        $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+        $input = new ArrayInput([]);
+        $input->setInteractive(false);
+        $output = new BufferedOutput();
+
+        try {
+            (new TerminalPayloadCommandPrompter($input, $output, hidden: HiddenAnswerReaderTest::reading("1234\n")))->ask($field);
+            self::fail('asked');
+        } catch (\Symfony\Component\Console\Exception\RuntimeException $e) {
+            self::assertSame('this run no longer asks questions.', $e->getMessage());
+        }
+        self::assertSame('', $output->fetch(), 'not even the question');
+    }
+
+    /** Review, core#333: an input closed during a hidden answer ends the asking, as Symfony's does. */
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
+    public function an_input_closed_during_a_hidden_answer_stops_the_asking(): void
+    {
+        $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+        $input = new ArrayInput([]);
+        self::assertTrue($input->isInteractive());
+
+        try {
+            (new TerminalPayloadCommandPrompter($input, new BufferedOutput(), hidden: HiddenAnswerReaderTest::reading(null)))->ask($field);
+            self::fail('read');
+        } catch (\Semitexa\Core\Cli\HiddenAnswerAborted $e) {
+            self::assertSame('the input closed before an answer was given.', $e->getMessage());
+        }
+        self::assertFalse($input->isInteractive());
+    }
+
+    /** A hidden answer is read on STDIN alone: an input whose stream was replaced after forTerminal() is refused. */
+    #[Test]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('pcntl')]
+    #[\PHPUnit\Framework\Attributes\RequiresPhpExtension('posix')]
+    public function a_hidden_answer_is_not_read_from_a_stream_set_after_the_check(): void
+    {
+        $field = PayloadCommandDefinition::of(EdgeFixture::class)->field('pin');
+        self::assertInstanceOf(PayloadCommandField::class, $field);
+        $input = new ArrayInput([]);
+        $other = fopen('php://memory', 'r+');
+        self::assertIsResource($other);
+        $input->setStream($other);
+
+        $this->expectException(\Symfony\Component\Console\Exception\RuntimeException::class);
+        $this->expectExceptionMessage("a hidden answer is read only from the process's own terminal, and this input reads another stream.");
+
+        (new TerminalPayloadCommandPrompter($input, new BufferedOutput(), hidden: HiddenAnswerReaderTest::reading("s3 cret\n")))->ask($field);
     }
 
     /** Review, core#331: what a setter or validate() says about a hidden field may quote it; it is replaced. */
@@ -226,6 +279,19 @@ final class PayloadCommandInputTest extends TestCase
             } catch (PayloadCommandInputException $e) {
                 self::assertSame(['token' => ['is invalid.']], $e->errors(), $secret);
             }
+        }
+    }
+
+    /** A message under another field that quotes a hidden answer is replaced: redaction is by value. */
+    #[Test]
+    public function a_message_under_another_field_quoting_a_hidden_answer_is_replaced(): void
+    {
+        $definition = PayloadCommandDefinition::of(QuotingValidateFixture::class);
+        try {
+            PayloadCommandInput::hydrate($definition, new ArrayInput(['name' => 'clash'], $definition->inputDefinition()), $this->answering(['token' => 'hunter2']));
+            self::fail('accepted');
+        } catch (PayloadCommandInputException $e) {
+            self::assertSame(['name' => ['is invalid.', 'is too short.']], $e->errors());
         }
     }
 
@@ -722,5 +788,31 @@ final class MustAgreeFixture
             throw new ValidationException([]);
         }
         $this->agree = $agree;
+    }
+}
+
+#[AsCommand(name: 'fixture:quoting-validate')]
+final class QuotingValidateFixture implements ValidatablePayloadInterface
+{
+    #[CommandPrompt('Token', hidden: true)]
+    private string $token = '';
+
+    #[CommandArgument]
+    private string $name = '';
+
+    public function setToken(string $token): void
+    {
+        $this->token = $token;
+    }
+
+    public function setName(string $name): void
+    {
+        $this->name = $name;
+    }
+
+    public function validate(): array
+    {
+        // Keyed to the visible field, quoting the hidden one: the shape a key-based redaction misses.
+        return ['name' => [sprintf("'%s' may not be named %s.", $this->token, $this->name), 'is too short.']];
     }
 }
