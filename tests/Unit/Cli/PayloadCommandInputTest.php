@@ -357,12 +357,16 @@ final class PayloadCommandInputTest extends TestCase
             }
         };
 
+        AbortOrderFixture::$set = [];
+        $definition = PayloadCommandDefinition::of(AbortOrderFixture::class);
         try {
-            $this->hydrateEdge(['--archived' => true, '--number' => '2'], $aborting);
+            PayloadCommandInput::hydrate($definition, new ArrayInput(['--before' => 'a', '--after' => 'b'], $definition->inputDefinition()), $aborting);
             self::fail('hydrated');
         } catch (\Semitexa\Core\Cli\HiddenAnswerAborted $e) {
             self::assertSame('the answer was interrupted.', $e->getMessage());
         }
+        // Review, core#335: the field before the PIN was filled; the one after it, given as an option, was not.
+        self::assertSame(['before'], AbortOrderFixture::$set);
     }
 
     /**
@@ -833,5 +837,37 @@ final class QuotingValidateFixture implements ValidatablePayloadInterface
     {
         // Keyed to the visible field, quoting the hidden one: the shape a key-based redaction misses.
         return ['name' => [sprintf("'%s' may not be named %s.", $this->token, $this->name), 'is too short.']];
+    }
+}
+
+#[AsCommand(name: 'fixture:abort-order')]
+final class AbortOrderFixture
+{
+    /** @var list<string> the setters that ran, in order */
+    public static array $set = [];
+
+    public ?string $before = null;
+
+    #[CommandPrompt(question: 'PIN')]
+    public ?string $pin = null;
+
+    public ?string $after = null;
+
+    public function setBefore(string $before): void
+    {
+        self::$set[] = 'before';
+        $this->before = $before;
+    }
+
+    public function setPin(string $pin): void
+    {
+        self::$set[] = 'pin';
+        $this->pin = $pin;
+    }
+
+    public function setAfter(string $after): void
+    {
+        self::$set[] = 'after';
+        $this->after = $after;
     }
 }
