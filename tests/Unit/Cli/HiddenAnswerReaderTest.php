@@ -248,6 +248,35 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertSame($entry, $after, 'SIGQUIT is blocked again, as it was on entry');
     }
 
+    /** Review, core#334: a signal the reader never took, blocked by the terminal runner meanwhile, stays blocked. */
+    #[Test]
+    public function a_block_the_caller_sets_on_another_signal_during_the_read_is_kept(): void
+    {
+        $before = self::mask();
+        $stty = static function (string $arguments): ?string {
+            if (str_starts_with($arguments, "'saved-state'")) {
+                pcntl_sigprocmask(\SIG_BLOCK, [\SIGUSR2]);
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+        try {
+            $answer = (new HiddenAnswerReader($this->terminal("s3cret\n"), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            $after = self::mask();
+        } finally {
+            pcntl_sigprocmask(\SIG_SETMASK, $before);
+        }
+
+        $expected = array_values(array_unique([...$before, \SIGUSR2]));
+        sort($expected);
+        self::assertSame('s3cret', $answer);
+        self::assertSame($expected, $after, 'SIGUSR2 is still blocked, as the runner left it');
+    }
+
     /**
      * Review, core#334: those taken from the kernel come by number, not by arrival, so the caller's
      * own handlers get theirs first, the ignored next, and one that ends the process last.

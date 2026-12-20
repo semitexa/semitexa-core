@@ -32,7 +32,7 @@ final class HiddenAnswerReader
     private ?string $savedTerminal = null;
     /** @var list<int> every signal that came during the read, in order, each once */
     private array $interruptedBy = [];
-    /** @var list<int>|null the signal mask as the caller had it, before pcntl_signal() unblocked ours */
+    /** @var list<int>|null the signal mask as the caller had it, before pcntl_signal() unblocked ours; only ours are put back from it */
     private ?array $entryMask = null;
 
     /**
@@ -311,9 +311,18 @@ final class HiddenAnswerReader
             pcntl_signal($signal, is_int($handler) || is_callable($handler) ? $handler : \SIG_DFL);
         }
         $this->previousHandlers = [];
-        // The caller's mask as it came in, not as pcntl_signal() left it (review, core#334).
+        // Ours as the caller had them, not as pcntl_signal() left them (review, core#334). Only
+        // ours: a whole-mask restore would undo what the caller, or its terminal runner, did to
+        // any other signal meanwhile.
         if ($this->entryMask !== null) {
-            pcntl_sigprocmask(\SIG_SETMASK, $this->entryMask);
+            $blocked = array_values(array_intersect([\SIGINT, \SIGQUIT, \SIGTERM], $this->entryMask));
+            $open = array_values(array_diff([\SIGINT, \SIGQUIT, \SIGTERM], $this->entryMask));
+            if ($blocked !== []) {
+                pcntl_sigprocmask(\SIG_BLOCK, $blocked);
+            }
+            if ($open !== []) {
+                pcntl_sigprocmask(\SIG_UNBLOCK, $open);
+            }
             $this->entryMask = null;
         }
         if ($this->previousAsync !== null) {
