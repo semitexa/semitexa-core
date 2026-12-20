@@ -151,6 +151,25 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertSame([\SIGTERM, \SIGINT], $seen);
     }
 
+    /** Review, core#333: a signal that came while the terminal was given back still ends the read, in a caller that dispatches by hand. */
+    #[Test]
+    public function an_interrupt_during_the_give_back_ends_the_read(): void
+    {
+        $seen = [];
+        pcntl_signal(\SIGINT, static function (int $signal) use (&$seen): void {
+            $seen[] = $signal;
+        });
+
+        try {
+            $this->reader("s3cret\n", interruptOn: "'saved-state' 2>/dev/null || stty sane")->read(new BufferedOutput(), 'Token: ');
+            self::fail('an answer was returned');
+        } catch (HiddenAnswerAborted $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+
+        self::assertSame([\SIGINT], $seen, 'the caller\'s handler had it, once');
+    }
+
     /** Review, core#333: a caller's handler that throws stops neither the signals after it nor the abort. */
     #[Test]
     public function a_handler_that_throws_leaves_the_rest_handed_on_and_the_read_aborted(): void
