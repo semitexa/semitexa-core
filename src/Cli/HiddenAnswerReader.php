@@ -236,8 +236,15 @@ final class HiddenAnswerReader
         // A signal that came while dispatch was off sits queued: dispatched here, our handler still
         // takes it, so it ends the read as an interrupt instead of reaching the caller's handler at
         // some later dispatch, after an answer was returned (review, core#333).
+        // A caller's handler for some other signal may run here and throw: kept, so the handlers and
+        // the mode below are still given back (review, core#333).
         if ($this->previousHandlers !== []) {
-            pcntl_signal_dispatch();
+            try {
+                pcntl_signal_dispatch();
+                // @phpstan-ignore catch.neverThrown (the handlers it runs are what throw)
+            } catch (\Throwable $e) {
+                $thrown ??= $e;
+            }
         }
         foreach ($this->previousHandlers as $signal => $handler) {
             pcntl_signal($signal, is_int($handler) || is_callable($handler) ? $handler : \SIG_DFL);

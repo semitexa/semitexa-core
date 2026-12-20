@@ -170,6 +170,44 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertSame([\SIGINT], $seen, 'the caller\'s handler had it, once');
     }
 
+    /** Review, core#333: a caller's handler for another signal that throws during the give-back leaves nothing half given back. */
+    #[Test]
+    public function a_throwing_handler_during_the_give_back_still_leaves_every_setting_back(): void
+    {
+        $usr1 = pcntl_signal_get_handler(\SIGUSR1);
+        $cancelled = new \LogicException('cancelled');
+        pcntl_signal(\SIGUSR1, static function () use ($cancelled): void {
+            throw $cancelled;
+        });
+        $mine = static function (): void {
+        };
+        pcntl_signal(\SIGINT, $mine);
+        $stty = static function (string $arguments): ?string {
+            if (str_starts_with($arguments, "'saved-state'")) {
+                posix_kill(posix_getpid(), \SIGUSR1);
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal("s3cret\n"), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('an answer was returned');
+        } catch (HiddenAnswerAborted $e) {
+            self::assertSame('the read could not be ended cleanly.', $e->getMessage());
+            self::assertSame($cancelled, $e->getPrevious());
+        } finally {
+            pcntl_signal(\SIGUSR1, $usr1);
+        }
+
+        self::assertSame($mine, pcntl_signal_get_handler(\SIGINT), 'the caller\'s SIGINT handler is back');
+        self::assertFalse(pcntl_async_signals(), 'the caller\'s mode is back');
+    }
+
     /** Review, core#333: a caller's handler that throws stops neither the signals after it nor the abort. */
     #[Test]
     public function a_handler_that_throws_leaves_the_rest_handed_on_and_the_read_aborted(): void
