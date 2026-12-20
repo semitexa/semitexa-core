@@ -222,6 +222,18 @@ final class HiddenAnswerReader
     private function restore(): void
     {
         $thrown = null;
+        // Ours are held back by the kernel through the handback, and those that came are taken as
+        // interrupts: one raised during the dispatch below, or after it, would otherwise reach the
+        // caller's handler only at its own next dispatch, after the answer was returned
+        // (tk-hidden-answer-signal-window-after-dispatch). What PHP leaves open is the moment
+        // between that collection and pcntl_signal() giving the handler back, which unblocks the
+        // signal. Without sigtimedwait (macOS) the dispatch below is all there is.
+        $held = array_keys($this->previousHandlers);
+        $holding = $held !== [] && function_exists('pcntl_sigprocmask') && function_exists('pcntl_sigtimedwait');
+        $mask = [];
+        if ($holding) {
+            pcntl_sigprocmask(\SIG_BLOCK, $held, $mask);
+        }
         if ($this->previousAsync !== null) {
             pcntl_async_signals(false);
         }
@@ -246,10 +258,24 @@ final class HiddenAnswerReader
                 $thrown ??= $e;
             }
         }
+        if ($holding) {
+            // Taken before the handlers go back: pcntl_signal() unblocks the signal it sets, so one
+            // still held then would slip into PHP's own queue and reach the caller's handler later.
+            // One nanosecond: no wait, the least it takes (a zero timeout is a ValueError).
+            $info = [];
+            while (is_int($signal = pcntl_sigtimedwait($held, $info, 0, 1)) && $signal > 0) {
+                if (!in_array($signal, $this->interruptedBy, true)) {
+                    $this->interruptedBy[] = $signal;
+                }
+            }
+        }
         foreach ($this->previousHandlers as $signal => $handler) {
             pcntl_signal($signal, is_int($handler) || is_callable($handler) ? $handler : \SIG_DFL);
         }
         $this->previousHandlers = [];
+        if ($holding) {
+            pcntl_sigprocmask(\SIG_SETMASK, is_array($mask) ? $mask : []);
+        }
         if ($this->previousAsync !== null) {
             $async = $this->previousAsync;
             $this->previousAsync = null;

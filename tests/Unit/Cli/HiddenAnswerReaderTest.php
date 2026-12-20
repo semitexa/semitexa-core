@@ -170,6 +170,51 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertSame([\SIGINT], $seen, 'the caller\'s handler had it, once');
     }
 
+    /**
+     * tk-hidden-answer-signal-window-after-dispatch: an interrupt that comes once the give-back's
+     * dispatch has run still ends the read. Here a caller's SIGUSR1 handler, run by that dispatch,
+     * sends it.
+     */
+    #[Test]
+    public function an_interrupt_after_the_give_backs_dispatch_still_ends_the_read(): void
+    {
+        $before = [];
+        pcntl_sigprocmask(\SIG_UNBLOCK, [\SIGUSR2], $before);
+        $usr1 = pcntl_signal_get_handler(\SIGUSR1);
+        $seen = [];
+        pcntl_signal(\SIGUSR1, static function (): void {
+            posix_kill(posix_getpid(), \SIGINT);
+        });
+        pcntl_signal(\SIGINT, static function (int $signal) use (&$seen): void {
+            $seen[] = $signal;
+        });
+        $stty = static function (string $arguments): ?string {
+            if (str_starts_with($arguments, "'saved-state'")) {
+                posix_kill(posix_getpid(), \SIGUSR1);
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal("s3cret\n"), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('an answer was returned');
+        } catch (HiddenAnswerAborted $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        } finally {
+            pcntl_signal(\SIGUSR1, $usr1);
+        }
+
+        self::assertSame([\SIGINT], $seen, 'handed on to the caller once');
+        $after = [];
+        pcntl_sigprocmask(\SIG_UNBLOCK, [\SIGUSR2], $after); // reads the mask; SIGUSR2 is not blocked here
+        self::assertSame($before, $after, 'the signal mask is given back as it was');
+    }
+
     /** Review, core#333: a caller's handler for another signal that throws during the give-back leaves nothing half given back. */
     #[Test]
     public function a_throwing_handler_during_the_give_back_still_leaves_every_setting_back(): void
