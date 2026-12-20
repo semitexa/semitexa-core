@@ -204,15 +204,20 @@ final class HiddenAnswerReader
      */
     private function drainTyped(): void
     {
+        // Non-blocking while it drains: should the mode change not take, no read waits for a line
+        // end, and restore() and the caller's handler still come (review, core#336).
+        $blocking = stream_get_meta_data($this->stream)['blocked'];
         try {
             ($this->stty)('-icanon min 0 time 0');
+            stream_set_blocking($this->stream, false);
             for ($dropped = 0; $dropped < self::DRAIN_LIMIT;) {
                 $read = [$this->stream];
                 $none = [];
                 if (@stream_select($read, $none, $none, 0, 0) !== 1) {
                     return;
                 }
-                $bytes = fread($this->stream, 4096);
+                // Never past the limit, whatever a read hands back (review, core#336).
+                $bytes = fread($this->stream, min(4096, self::DRAIN_LIMIT - $dropped));
                 if ($bytes === false || $bytes === '') {
                     return;
                 }
@@ -220,6 +225,8 @@ final class HiddenAnswerReader
             }
         } catch (\Throwable) {
             // Best effort: the read is aborted either way, and restore() still runs.
+        } finally {
+            @stream_set_blocking($this->stream, $blocking);
         }
     }
 
