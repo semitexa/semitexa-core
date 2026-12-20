@@ -26,6 +26,9 @@ final class HiddenAnswerReader
     /** The longest line a terminal hands over whole; one this long may have been cut. */
     public const LINE_LIMIT = 4095;
 
+    /** At most this much typed input is dropped after an interrupt: a terminal holds far less. */
+    private const DRAIN_LIMIT = 65536;
+
     /** @var array<int, mixed> */
     private array $previousHandlers = [];
     private ?bool $previousAsync = null;
@@ -95,6 +98,9 @@ final class HiddenAnswerReader
             $line = $this->readLine();
         } catch (\Throwable $e) {
             $failure = $e;
+        }
+        if ($this->interruptedBy !== []) {
+            $this->drainTyped();
         }
         // Whatever happened above, an interrupt included: the terminal, the handlers and the mode
         // are given back first, and only then does a signal go on to the caller's handler.
@@ -186,6 +192,35 @@ final class HiddenAnswerReader
         }
 
         return $line;
+    }
+
+    /**
+     * What was typed of the answer and not yet read, dropped before the terminal is given back:
+     * left in the queue, the rest of a secret goes to whoever reads the terminal next, the shell
+     * included (tk-hidden-answer-drain-input-on-interrupt). A Ctrl-C from the keyboard has the
+     * terminal flush it already; a signal sent by another process does not. Out of canonical mode
+     * a line not yet ended can be read, so the drain turns it off with no wait (restore() puts
+     * the saved settings back) and reads what is there without blocking, bounded.
+     */
+    private function drainTyped(): void
+    {
+        try {
+            ($this->stty)('-icanon min 0 time 0');
+            for ($dropped = 0; $dropped < self::DRAIN_LIMIT;) {
+                $read = [$this->stream];
+                $none = [];
+                if (@stream_select($read, $none, $none, 0, 0) !== 1) {
+                    return;
+                }
+                $bytes = fread($this->stream, 4096);
+                if ($bytes === false || $bytes === '') {
+                    return;
+                }
+                $dropped += strlen($bytes);
+            }
+        } catch (\Throwable) {
+            // Best effort: the read is aborted either way, and restore() still runs.
+        }
     }
 
     private function giveUpIfInterrupted(): void

@@ -118,6 +118,42 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertFalse(pcntl_async_signals());
     }
 
+    /** tk-hidden-answer-drain-input-on-interrupt: what was typed and not read is not left for the next reader. */
+    #[Test]
+    public function an_interrupted_read_leaves_none_of_the_typed_answer_queued(): void
+    {
+        pcntl_signal(\SIGINT, static function (): void {
+        });
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        [$terminal, $typing] = $pair;
+        fwrite($typing, "s3cret-rest\nnext line\n");
+        $stty = function (string $arguments): ?string {
+            if ($arguments === '-a') {
+                posix_kill(posix_getpid(), \SIGINT); // sent by another process: the terminal flushed nothing
+            }
+            $this->stty[] = $arguments;
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+
+        stream_set_blocking($terminal, false);
+        self::assertSame('', (string) fread($terminal, 100), 'the next reader gets nothing of it');
+        self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'read out of canonical mode, then the saved settings back');
+        fclose($typing);
+    }
+
     /** Review, core#333: every signal that came is handed on, an ignored SIGINT does not swallow a SIGTERM before it. */
     #[Test]
     public function every_signal_that_came_during_the_read_is_handed_on(): void
@@ -423,8 +459,9 @@ final class HiddenAnswerReaderTest extends TestCase
         }
         // No dispatch here: the reader hands the signal over before it throws (review, core#333).
 
-        self::assertSame(['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'restored last, after every step that changed it');
-        self::assertSame([['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, after the restore');
+        // verify:accept-test-change the same order with the drain added before the restore (tk-hidden-answer-drain-input-on-interrupt): the saved settings still come back last, and the handler still runs after them
+        self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'restored last, after every step that changed it');
+        self::assertSame([['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, after the restore');
     }
 
     /** Review, core#333: a failure after an interrupt still sends the signal on to the caller's handler. */
