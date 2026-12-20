@@ -38,6 +38,7 @@ final class PayloadCommandInput
 
     /**
      * @throws PayloadCommandInputException when a field is missing, badly typed or invalid
+     * @throws HiddenAnswerAborted when the person ended a hidden answer: nothing after it is filled
      * @throws InvalidPayloadCommandException when the DTO cannot be built with no arguments
      */
     public static function hydrate(PayloadCommandDefinition $definition, InputInterface $input, ?PayloadCommandPrompter $prompter = null): object
@@ -57,6 +58,11 @@ final class PayloadCommandInput
             $name = self::nameOf($field);
             try {
                 $raw = self::raw($field, $input, $prompter);
+            } catch (HiddenAnswerAborted $e) {
+                // The person ended it (Ctrl-D, an interrupt): the run stops here, and no later
+                // field's setter runs. It is a console RuntimeException too, so it is caught
+                // first, or it would be filed as this field's error (review, core#333).
+                throw $e;
             } catch (ConsoleRuntimeException $e) {
                 // The terminal could not ask it (no way to hide the answer, input closed): an
                 // input error naming the field, never the generic failure (review, core#331).

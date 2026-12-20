@@ -346,6 +346,25 @@ final class PayloadCommandInputTest extends TestCase
         self::assertSame(2, $e->exitCode());
     }
 
+    /** Review, core#333 (tk-payload-input-stops-on-hidden-abort): a hidden answer the person ended ends the hydration. */
+    #[Test]
+    public function a_hidden_answer_the_person_ended_ends_the_hydration(): void
+    {
+        $aborting = new class implements PayloadCommandPrompter {
+            public function ask(PayloadCommandField $field): string
+            {
+                throw new \Semitexa\Core\Cli\HiddenAnswerAborted('the answer was interrupted.');
+            }
+        };
+
+        try {
+            $this->hydrateEdge(['--archived' => true, '--number' => '2'], $aborting);
+            self::fail('hydrated');
+        } catch (\Semitexa\Core\Cli\HiddenAnswerAborted $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+    }
+
     /**
      * Review, core#331: a flag with no default, not given, is off (validate() reads it), and an
      * error keyed "0" comes back as the int key 0 and is still named.
