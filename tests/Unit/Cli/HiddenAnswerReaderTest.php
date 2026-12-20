@@ -183,7 +183,7 @@ final class HiddenAnswerReaderTest extends TestCase
     {
         // Without sigtimedwait (macOS) only the dispatch collects, and this signal stays queued,
         // so the test needs both (review, core#334).
-        $before = self::mask();
+        $original = self::mask();
         $usr1 = pcntl_signal_get_handler(\SIGUSR1);
         $seen = [];
         pcntl_signal(\SIGUSR1, static function (): void {
@@ -204,6 +204,9 @@ final class HiddenAnswerReaderTest extends TestCase
             };
         };
 
+        // As the reader finds it: installing the handlers above unblocks those two (review, core#334).
+        $before = self::mask();
+
         try {
             (new HiddenAnswerReader($this->terminal("s3cret\n"), $stty, true))->read(new BufferedOutput(), 'Token: ');
             self::fail('an answer was returned');
@@ -212,7 +215,7 @@ final class HiddenAnswerReaderTest extends TestCase
         } finally {
             pcntl_signal(\SIGUSR1, $usr1);
             $after = self::mask();
-            pcntl_sigprocmask(\SIG_SETMASK, $before);
+            pcntl_sigprocmask(\SIG_SETMASK, $original);
         }
 
         self::assertSame([\SIGINT], $seen, 'handed on to the caller once');
@@ -233,7 +236,7 @@ final class HiddenAnswerReaderTest extends TestCase
             pcntl_sigprocmask(\SIG_SETMASK, $before);
         }
 
-        $expected = [...$before, \SIGQUIT];
+        $expected = array_values(array_unique([...$before, \SIGQUIT]));
         sort($expected);
         self::assertSame('s3cret', $answer);
         self::assertSame($expected, $entry, 'the caller holds SIGQUIT back on entry');
@@ -247,6 +250,8 @@ final class HiddenAnswerReaderTest extends TestCase
     #[Test]
     public function the_callers_handlers_get_their_signals_before_one_that_ends_the_process(): void
     {
+        // pcntl_signal() unblocks what it installs: the mask goes back too (review, core#334).
+        $mask = self::mask();
         $handlers = [];
         foreach ([\SIGINT, \SIGQUIT, \SIGTERM, \SIGHUP] as $signal) {
             $handlers[$signal] = pcntl_signal_get_handler($signal);
@@ -261,6 +266,7 @@ final class HiddenAnswerReaderTest extends TestCase
             foreach ($handlers as $signal => $handler) {
                 pcntl_signal($signal, $handler);
             }
+            pcntl_sigprocmask(\SIG_SETMASK, $mask);
         }
 
         self::assertSame([\SIGTERM, \SIGHUP, \SIGINT, \SIGQUIT], $order);
