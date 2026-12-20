@@ -28,12 +28,15 @@ final class HiddenAnswerReaderTest extends TestCase
     private array $stty = [];
     private mixed $handler = null;
     private bool $async = false;
+    /** @var list<int> the process's signal mask before the test */
+    private array $mask = [];
     /** @var list<resource> the typing ends of terminals left open */
     private array $keep = [];
 
     protected function setUp(): void
     {
         $this->handler = pcntl_signal_get_handler(\SIGINT);
+        $this->mask = self::mask();
         $this->async = pcntl_async_signals();
         pcntl_async_signals(false);
     }
@@ -41,6 +44,8 @@ final class HiddenAnswerReaderTest extends TestCase
     protected function tearDown(): void
     {
         pcntl_signal(\SIGINT, is_int($this->handler) || is_callable($this->handler) ? $this->handler : \SIG_DFL);
+        // pcntl_signal() unblocks SIGINT: the mask goes back after it (review, core#334).
+        pcntl_sigprocmask(\SIG_SETMASK, $this->mask);
         pcntl_async_signals($this->async);
         foreach ($this->keep as $typing) {
             fclose($typing);
