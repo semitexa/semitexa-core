@@ -32,6 +32,8 @@ final class HiddenAnswerReader
     private ?string $savedTerminal = null;
     /** @var list<int> every signal that came during the read, in order, each once */
     private array $interruptedBy = [];
+    /** @var list<int>|null the signal mask as the caller had it, before pcntl_signal() unblocked ours */
+    private ?array $entryMask = null;
 
     /**
      * @param resource $stream the terminal the answer is typed on
@@ -114,7 +116,7 @@ final class HiddenAnswerReader
             // the read, not at some later dispatch while another question waits (review, core#333).
             // A handler that throws stops neither the ones after it nor the abort: its exception is
             // kept as the cause.
-            foreach ($signals as $signal) {
+            foreach (self::replayOrder($signals) as $signal) {
                 try {
                     posix_kill(posix_getpid(), $signal);
                     if (!pcntl_async_signals()) {
@@ -194,6 +196,35 @@ final class HiddenAnswerReader
     }
 
     /**
+     * The order the caller gets them in: every signal its own handler takes first, then the ignored,
+     * and one that ends the process last. Those taken from the kernel's pending set come by number,
+     * not as they arrived, so a SIGQUIT could otherwise end the process before the caller's SIGTERM
+     * handler cleaned up (review, core#334). Each group keeps the order they came in.
+     *
+     * @param list<int> $signals
+     * @return list<int>
+     */
+    private static function replayOrder(array $signals): array
+    {
+        $rank = static function (int $signal): int {
+            $handler = pcntl_signal_get_handler($signal);
+
+            return match (true) {
+                $handler === \SIG_DFL => 2,
+                $handler === \SIG_IGN => 1,
+                default => 0,
+            };
+        };
+        $ranked = [];
+        foreach ($signals as $position => $signal) {
+            $ranked[] = [$rank($signal), $position, $signal];
+        }
+        sort($ranked);
+
+        return array_column($ranked, 2);
+    }
+
+    /**
      * An interrupt is only noted here: the read gives up at its next step, and read() restores
      * everything before the signal goes on. A handler that restored the terminal itself could be
      * followed by a setup step turning echo off again (review, core#333).
@@ -201,6 +232,14 @@ final class HiddenAnswerReader
     private function catchInterrupts(): void
     {
         $this->previousAsync = pcntl_async_signals();
+        // The caller's mask, read before pcntl_signal() unblocks each of ours: a caller that held
+        // SIGINT back gets it held back again once the read ends (review, core#334). Blocking ours
+        // is how it is read; pcntl_signal() below unblocks them at once.
+        if (function_exists('pcntl_sigprocmask')) {
+            $entry = [];
+            pcntl_sigprocmask(\SIG_BLOCK, [\SIGINT, \SIGQUIT, \SIGTERM], $entry);
+            $this->entryMask = is_array($entry) ? array_values(array_filter($entry, 'is_int')) : [];
+        }
         // Named here, after read()'s pcntl check: without pcntl the constants do not exist.
         foreach ([\SIGINT, \SIGQUIT, \SIGTERM] as $signal) {
             $this->previousHandlers[$signal] = pcntl_signal_get_handler($signal);
@@ -230,9 +269,8 @@ final class HiddenAnswerReader
         // signal. Without sigtimedwait (macOS) the dispatch below is all there is.
         $held = array_keys($this->previousHandlers);
         $holding = $held !== [] && function_exists('pcntl_sigprocmask') && function_exists('pcntl_sigtimedwait');
-        $mask = [];
         if ($holding) {
-            pcntl_sigprocmask(\SIG_BLOCK, $held, $mask);
+            pcntl_sigprocmask(\SIG_BLOCK, $held);
         }
         if ($this->previousAsync !== null) {
             pcntl_async_signals(false);
@@ -273,8 +311,10 @@ final class HiddenAnswerReader
             pcntl_signal($signal, is_int($handler) || is_callable($handler) ? $handler : \SIG_DFL);
         }
         $this->previousHandlers = [];
-        if ($holding) {
-            pcntl_sigprocmask(\SIG_SETMASK, is_array($mask) ? $mask : []);
+        // The caller's mask as it came in, not as pcntl_signal() left it (review, core#334).
+        if ($this->entryMask !== null) {
+            pcntl_sigprocmask(\SIG_SETMASK, $this->entryMask);
+            $this->entryMask = null;
         }
         if ($this->previousAsync !== null) {
             $async = $this->previousAsync;

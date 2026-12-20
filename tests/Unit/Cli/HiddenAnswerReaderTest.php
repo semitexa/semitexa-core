@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Tests\Unit\Cli;
 
+use PHPUnit\Framework\Attributes\RequiresFunction;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -176,10 +177,13 @@ final class HiddenAnswerReaderTest extends TestCase
      * sends it.
      */
     #[Test]
+    #[RequiresFunction('pcntl_sigprocmask')]
+    #[RequiresFunction('pcntl_sigtimedwait')]
     public function an_interrupt_after_the_give_backs_dispatch_still_ends_the_read(): void
     {
-        $before = [];
-        pcntl_sigprocmask(\SIG_UNBLOCK, [\SIGUSR2], $before);
+        // Without sigtimedwait (macOS) only the dispatch collects, and this signal stays queued,
+        // so the test needs both (review, core#334).
+        $before = self::mask();
         $usr1 = pcntl_signal_get_handler(\SIGUSR1);
         $seen = [];
         pcntl_signal(\SIGUSR1, static function (): void {
@@ -207,12 +211,76 @@ final class HiddenAnswerReaderTest extends TestCase
             self::assertSame('the answer was interrupted.', $e->getMessage());
         } finally {
             pcntl_signal(\SIGUSR1, $usr1);
+            $after = self::mask();
+            pcntl_sigprocmask(\SIG_SETMASK, $before);
         }
 
         self::assertSame([\SIGINT], $seen, 'handed on to the caller once');
-        $after = [];
-        pcntl_sigprocmask(\SIG_UNBLOCK, [\SIGUSR2], $after); // reads the mask; SIGUSR2 is not blocked here
         self::assertSame($before, $after, 'the signal mask is given back as it was');
+    }
+
+    /** Review, core#334: a caller that held SIGQUIT back before the read has it held back after. */
+    #[Test]
+    public function a_signal_the_caller_held_back_is_held_back_again_after_the_read(): void
+    {
+        $before = self::mask();
+        pcntl_sigprocmask(\SIG_BLOCK, [\SIGQUIT]);
+        $entry = self::mask();
+        try {
+            $answer = $this->reader("s3cret\n")->read(new BufferedOutput(), 'Token: ');
+            $after = self::mask();
+        } finally {
+            pcntl_sigprocmask(\SIG_SETMASK, $before);
+        }
+
+        $expected = [...$before, \SIGQUIT];
+        sort($expected);
+        self::assertSame('s3cret', $answer);
+        self::assertSame($expected, $entry, 'the caller holds SIGQUIT back on entry');
+        self::assertSame($entry, $after, 'SIGQUIT is blocked again, as it was on entry');
+    }
+
+    /**
+     * Review, core#334: those taken from the kernel come by number, not by arrival, so the caller's
+     * own handlers get theirs first, the ignored next, and one that ends the process last.
+     */
+    #[Test]
+    public function the_callers_handlers_get_their_signals_before_one_that_ends_the_process(): void
+    {
+        $handlers = [];
+        foreach ([\SIGINT, \SIGQUIT, \SIGTERM, \SIGHUP] as $signal) {
+            $handlers[$signal] = pcntl_signal_get_handler($signal);
+        }
+        try {
+            pcntl_signal(\SIGQUIT, \SIG_DFL);
+            pcntl_signal(\SIGINT, \SIG_IGN);
+            pcntl_signal(\SIGTERM, static function (): void {});
+            pcntl_signal(\SIGHUP, static function (): void {});
+            $order = (new \ReflectionMethod(HiddenAnswerReader::class, 'replayOrder'))->invoke(null, [\SIGINT, \SIGQUIT, \SIGTERM, \SIGHUP]);
+        } finally {
+            foreach ($handlers as $signal => $handler) {
+                pcntl_signal($signal, $handler);
+            }
+        }
+
+        self::assertSame([\SIGTERM, \SIGHUP, \SIGINT, \SIGQUIT], $order);
+    }
+
+    /**
+     * The process's signal mask, read without changing it: blocking SIGUSR2 hands back the mask
+     * before, and that mask is then set again.
+     *
+     * @return list<int>
+     */
+    private static function mask(): array
+    {
+        $read = [];
+        pcntl_sigprocmask(\SIG_BLOCK, [\SIGUSR2], $read);
+        $mask = is_array($read) ? array_values(array_filter($read, 'is_int')) : [];
+        pcntl_sigprocmask(\SIG_SETMASK, $mask);
+        sort($mask);
+
+        return $mask;
     }
 
     /** Review, core#333: a caller's handler for another signal that throws during the give-back leaves nothing half given back. */
