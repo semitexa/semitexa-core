@@ -47,6 +47,11 @@ final class AsApp
         public array $argumentHints = [],
         /** Who it is for: the site's staff (the default), or its members too. */
         public ToolAudience $audience = ToolAudience::Staff,
+        /**
+         * An app nobody may be shut out of, Settings first: a site's state for it is never read,
+         * so it is neither turned off nor restricted there ({@see AppAccessRule}).
+         */
+        public bool $essential = false,
     ) {
         if (trim($name) === '' || trim($title) === '' || trim($entry) === '') {
             throw new \ValueError('AsApp needs a name, a title and an entry route.');

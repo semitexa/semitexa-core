@@ -5,6 +5,17 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- App access: one rule says whether a person may open an app on a site. `AppAccessRule::decide($app, $subject, $tenantId)` answers `AppAccessDecision::Granted`, `Refused` or `Unmanaged`.
+  - The rule reads what the site says about the app from an `AppAccessInterface`: `AppSiteState::Off`, `On` or `Restricted`. For a restricted app it also reads whom the app is granted to, a person or one of their groups.
+  - The order is: an app not allowed is refused to all, an `operatorOnly` app is the owner's only, the owner opens every app, and an app the site says nothing about stays `Unmanaged`. `Unmanaged` means the module rule decides, as before.
+  - A decision never lifts a role's ceiling. Callers keep their audience and role checks.
+- `AppCatalog` lists every `#[AsApp]` by name. Its `appOf($class, $routePath)` says which app a class or route belongs to. `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
+- `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
+- Nothing changes until a package binds `AppAccessInterface`.
+
 ## 2026.12.17.1551 — 2026-12-17
 
 ### Added
