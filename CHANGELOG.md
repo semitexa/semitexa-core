@@ -18,6 +18,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   - `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
   - A mistake stays with its app. Two apps of one name, an app that cannot be read, or a `#[PartOfApp]` naming no app is listed by `problems()`. `appOf()` throws `UnknownAppException` for such a class, and a door refuses it. Neither twin is listed.
 - `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
+- A principal that a door's own user model cannot read, such as a desktop that signs nobody in or a service credential, says who it is through `AppAccessSubjectSourceInterface::appAccessSubject($tenantId)`. Any other principal is a guest.
 - Nothing changes until a package binds `AppAccessInterface`.
 
 ## 2026.12.17.1551 — 2026-12-17
