@@ -54,8 +54,11 @@ final class HiddenAnswerReaderTest extends TestCase
             fclose($typing);
         }
         if ($this->scratch !== null) {
-            foreach (glob($this->scratch . '/*') ?: [] as $file) {
-                @unlink($file);
+            // scandir, not glob: a TMPDIR holding [1] would be read as a pattern (review, core#336).
+            foreach (scandir($this->scratch) ?: [] as $file) {
+                if ($file !== '.' && $file !== '..') {
+                    @unlink($this->scratch . '/' . $file);
+                }
             }
             @rmdir($this->scratch);
             $this->scratch = null;
