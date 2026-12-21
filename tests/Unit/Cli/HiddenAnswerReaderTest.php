@@ -148,6 +148,7 @@ final class HiddenAnswerReaderTest extends TestCase
             self::assertSame('the answer was interrupted.', $e->getMessage());
         }
 
+        self::assertTrue(stream_get_meta_data($terminal)['blocked'], 'the stream\'s blocking mode, which the shell shares, is left as it was (review, core#336)');
         stream_set_blocking($terminal, false);
         self::assertSame('', (string) fread($terminal, 100), 'the next reader gets nothing of it');
         self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'read out of canonical mode, then the saved settings back');

@@ -208,13 +208,13 @@ final class HiddenAnswerReader
      */
     private function drainTyped(): void
     {
-        // Non-blocking while it drains: should the mode change not take, no read waits for a line
-        // end, and restore() and the caller's handler still come (review, core#336).
-        $blocking = null;
+        // The stream's blocking mode is left alone: it belongs to the open file the shell shares,
+        // and a process ended mid-drain would hand the shell non-blocking input (review, core#336).
+        // No read waits anyway: each is made only after select() said bytes are there, and a read
+        // of a terminal, a pipe or a socket returns what is there. In canonical mode, should the
+        // switch out of it not take, an unended line never reads as ready, so the drain stops.
         try {
-            $blocking = stream_get_meta_data($this->stream)['blocked'];
             ($this->stty)('-icanon min 0 time 0');
-            stream_set_blocking($this->stream, false);
             for ($dropped = 0; $dropped < self::DRAIN_LIMIT;) {
                 $read = [$this->stream];
                 $none = [];
@@ -230,14 +230,6 @@ final class HiddenAnswerReader
             }
         } catch (\Throwable) {
             // Best effort: the read is aborted either way, and restore() still runs.
-        } finally {
-            try {
-                if ($blocking !== null) {
-                    @stream_set_blocking($this->stream, $blocking);
-                }
-            } catch (\Throwable) {
-                // A CLI that disabled it: the mode stays, the read still ends aborted (review, core#336).
-            }
         }
     }
 
