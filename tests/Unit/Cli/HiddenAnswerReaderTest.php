@@ -33,6 +33,9 @@ final class HiddenAnswerReaderTest extends TestCase
     /** @var list<resource> the typing ends of terminals left open */
     private array $keep = [];
 
+    /** A test's own directory, removed with what is in it however the test ends (review, core#336). */
+    private ?string $scratch = null;
+
     protected function setUp(): void
     {
         $this->handler = pcntl_signal_get_handler(\SIGINT);
@@ -49,6 +52,16 @@ final class HiddenAnswerReaderTest extends TestCase
         pcntl_async_signals($this->async);
         foreach ($this->keep as $typing) {
             fclose($typing);
+        }
+        if ($this->scratch !== null) {
+            // scandir, not glob: a TMPDIR holding [1] would be read as a pattern (review, core#336).
+            foreach (scandir($this->scratch) ?: [] as $file) {
+                if ($file !== '.' && $file !== '..') {
+                    @unlink($this->scratch . '/' . $file);
+                }
+            }
+            @rmdir($this->scratch);
+            $this->scratch = null;
         }
     }
 
@@ -116,6 +129,150 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertSame([[\SIGINT, "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, with echo already back on');
         self::assertSame($previous, pcntl_signal_get_handler(\SIGINT));
         self::assertFalse(pcntl_async_signals());
+    }
+
+    /** tk-hidden-answer-drain-input-on-interrupt: what was typed and not read is not left for the next reader. */
+    #[Test]
+    public function an_interrupted_read_leaves_none_of_the_typed_answer_queued(): void
+    {
+        pcntl_signal(\SIGINT, static function (): void {
+        });
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        [$terminal, $typing] = $pair;
+        fwrite($typing, "s3cret-rest\nnext line\n");
+        $stty = function (string $arguments): ?string {
+            if ($arguments === '-a') {
+                posix_kill(posix_getpid(), \SIGINT); // sent by another process: the terminal flushed nothing
+            }
+            $this->stty[] = $arguments;
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (RuntimeException $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+
+        self::assertTrue(stream_get_meta_data($terminal)['blocked'], 'the stream\'s blocking mode, which the shell shares, is left as it was (review, core#336)');
+        stream_set_blocking($terminal, false);
+        self::assertSame('', (string) fread($terminal, 100), 'the next reader gets nothing of it');
+        self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'read out of canonical mode, then the saved settings back');
+        fclose($typing);
+    }
+
+    /**
+     * Review, core#336: on a plain stream (a FIFO here, as STDIN is one), a read longer than what PHP
+     * holds goes on to the descriptor and waits for more. The drain asks for no more than is there.
+     */
+    #[Test]
+    public function the_drain_never_waits_on_a_plain_stream_with_bytes_held(): void
+    {
+        // A directory only this user reaches: no other user can plant a link where the report is written (review, core#336).
+        $dir = sys_get_temp_dir() . '/hidden-answer-' . getmypid() . '-' . bin2hex(random_bytes(8));
+        self::assertTrue(mkdir($dir, 0700));
+        $this->scratch = $dir;
+        $fifo = $dir . '/terminal';
+        self::assertTrue(posix_mkfifo($fifo, 0600));
+        $terminal = fopen($fifo, 'r+'); // r+: a writer stays open, so a read past the bytes waits, as a terminal does
+        self::assertIsResource($terminal);
+        fwrite($terminal, "earlier line\nrest-of-secret");
+        self::assertSame("earlier line\n", fgets($terminal), 'PHP now holds the rest');
+        // In a child: a drain that waits would hang this run, not fail it. The child says what it saw.
+        $report = $dir . '/report.json';
+        $child = pcntl_fork();
+        self::assertNotSame(-1, $child);
+        if ($child === 0) {
+            pcntl_signal(\SIGINT, static function (): void {
+            });
+            $calls = [];
+            $stty = static function (string $arguments) use (&$calls): ?string {
+                $calls[] = $arguments;
+                if ($arguments === '-a') {
+                    posix_kill(posix_getpid(), \SIGINT);
+                }
+
+                return match ($arguments) {
+                    '-g' => "saved-state\n",
+                    '-a' => self::ECHO_OFF,
+                    default => null,
+                };
+            };
+            $ended = 'no exception';
+            try {
+                (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+            } catch (\Throwable $e) {
+                $ended = $e::class;
+            }
+            stream_set_blocking($terminal, false);
+            file_put_contents($report, (string) json_encode([
+                'ended' => $ended,
+                'drained' => in_array('-icanon min 0 time 0', $calls, true),
+                'held' => stream_get_meta_data($terminal)['unread_bytes'],
+                'left' => (string) fread($terminal, 100),
+            ]));
+            posix_kill(posix_getpid(), \SIGKILL); // no PHPUnit shutdown in the child
+        }
+
+        $deadline = microtime(true) + 3.0;
+        $done = 0;
+        while ($done === 0 && microtime(true) < $deadline) {
+            usleep(20_000);
+            $done = pcntl_waitpid($child, $status, \WNOHANG);
+        }
+        if ($done === 0) {
+            posix_kill($child, \SIGKILL);
+            pcntl_waitpid($child, $status);
+        }
+        fclose($terminal);
+        $seen = is_file($report) ? json_decode((string) file_get_contents($report), true) : null;
+
+        self::assertSame($child, $done, 'the drain returned without waiting for more input');
+        self::assertSame(['ended' => HiddenAnswerAborted::class, 'drained' => true, 'held' => 0, 'left' => ''], $seen, 'aborted, drained, and nothing of the answer left');
+    }
+
+    /** Review, core#336: a drain that fails keeps neither the terminal nor the signals from coming back, and the read still ends aborted. */
+    #[Test]
+    public function a_drain_that_fails_still_gives_everything_back(): void
+    {
+        $seen = 0;
+        $handler = static function () use (&$seen): void {
+            ++$seen;
+        };
+        pcntl_signal(\SIGINT, $handler);
+        $stty = function (string $arguments): ?string {
+            if ($arguments === '-a') {
+                posix_kill(posix_getpid(), \SIGINT);
+            }
+            $this->stty[] = $arguments;
+            if ($arguments === '-icanon min 0 time 0') {
+                throw new \Error('Call to undefined function stream_set_blocking()');
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal('typed'), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (\Semitexa\Core\Cli\HiddenAnswerAborted $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+
+        self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'the drain ran and failed, then the saved settings came back last (review, core#336)');
+        self::assertSame(1, $seen, 'the caller\'s handler got its signal');
+        self::assertSame($handler, pcntl_signal_get_handler(\SIGINT));
     }
 
     /** Review, core#333: every signal that came is handed on, an ignored SIGINT does not swallow a SIGTERM before it. */
@@ -423,8 +580,9 @@ final class HiddenAnswerReaderTest extends TestCase
         }
         // No dispatch here: the reader hands the signal over before it throws (review, core#333).
 
-        self::assertSame(['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'restored last, after every step that changed it');
-        self::assertSame([['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, after the restore');
+        // verify:accept-test-change the same order with the drain added before the restore (tk-hidden-answer-drain-input-on-interrupt): the saved settings still come back last, and the handler still runs after them
+        self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'restored last, after every step that changed it');
+        self::assertSame([['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"]], $seen, 'the caller\'s handler ran once, after the restore');
     }
 
     /** Review, core#333: a failure after an interrupt still sends the signal on to the caller's handler. */
