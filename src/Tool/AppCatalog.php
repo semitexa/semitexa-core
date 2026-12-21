@@ -19,7 +19,11 @@ use Semitexa\Core\Log\StaticLoggerBridge;
  * be read, or a #[PartOfApp] naming no app is listed by {@see problems()}, and asking which app
  * such a class belongs to throws {@see UnknownAppException}, which a door maps to Refused. Two apps
  * of one name are both refused and neither is listed, so a project app named `settings` never
- * takes the rows, the grants or the ceilings of another package's.
+ * takes the rows, the grants or the ceilings of another package's. Two apps on one entry path stay
+ * listed, but the path no longer says whose a route is: a route there needs a #[PartOfApp].
+ *
+ * It speaks for the classes discovery returns. A class PHP cannot load is not among them, so an app
+ * in one is in neither {@see apps()} nor {@see problems()}; discovery reports it at boot.
  */
 final class AppCatalog
 {
@@ -35,13 +39,19 @@ final class AppCatalog
     /** @var array<string, ?string> */
     private array $owners = [];
 
+    /** @var array<string, string> entry path => the listed app that owns it */
+    private array $pathOwners = [];
+
     /**
-     * A refused app's class => its entry (a twin, or an app whose attribute could not be built
-     * but names an entry), so a route under it is refused, not unmanaged.
+     * Entry path => why no route under it is given an app: a twin's, an unreadable app's, or one
+     * two listed apps share. Such a route is refused, not unmanaged.
      *
-     * @var array<class-string, string>
+     * @var array<string, string>
      */
-    private array $brokenEntries = [];
+    private array $refusedPaths = [];
+
+    /** @var array<string, string> class of a listed app => the entry path it shares with another */
+    private array $sharedEntries = [];
 
     /**
      * @param list<class-string>|null $classes the classes to read instead of discovering them (tests)
@@ -52,16 +62,22 @@ final class AppCatalog
     ) {
     }
 
-    /** @return array<string, array{class: class-string, app: AsApp}> by name, sorted */
+    /**
+     * Copies: an #[AsApp] is writable, and a caller's edit must not reach the worker's catalog.
+     *
+     * @return array<string, array{class: class-string, app: AsApp}> by name, sorted
+     */
     public function apps(): array
     {
-        return $this->apps ??= $this->build();
+        return array_map(static fn (array $entry): array => ['class' => $entry['class'], 'app' => clone $entry['app']], $this->listed());
     }
 
-    /** The app named $name; null for none, or for a name two apps took. */
+    /** The app named $name, a copy; null for none, or for a name two apps took. */
     public function find(string $name): ?AsApp
     {
-        return $this->apps()[$name]['app'] ?? null;
+        $app = $this->listed()[$name]['app'] ?? null;
+
+        return $app === null ? null : clone $app;
     }
 
     /**
@@ -71,7 +87,7 @@ final class AppCatalog
      */
     public function problems(): array
     {
-        $this->apps();
+        $this->listed();
         foreach ($this->classesWith(PartOfApp::class) as $class) {
             try {
                 $this->appOf($class);
@@ -79,9 +95,10 @@ final class AppCatalog
                 // recorded in $this->broken
             }
         }
-        ksort($this->broken);
+        $problems = $this->broken + $this->sharedEntries;
+        ksort($problems);
 
-        return $this->broken;
+        return $problems;
     }
 
     /**
@@ -94,7 +111,7 @@ final class AppCatalog
      */
     public function appOf(string $class, ?string $routePath = null): ?string
     {
-        $this->apps();
+        $this->listed();
         if (!array_key_exists($class, $this->owners) && !isset($this->broken[$class])) {
             try {
                 $this->owners[$class] = $this->declaredApp($class);
@@ -114,51 +131,47 @@ final class AppCatalog
      *
      * A refused app's entry path counts too, a twin's or an unreadable app's: a route under it
      * belongs to an app the catalog cannot vouch for, so it is refused like that app, not left
-     * unmanaged (review, Fable; core#337). On paths of one length the refused entry wins.
+     * unmanaged (review, Fable; core#337). So is a path two listed apps share: which one's site
+     * settings hold there is not the catalog's to guess.
      *
      * An app whose entry is the root, `/`, owns `/` itself and nothing under it: every route of
      * a site is under `/`, and one app owning them all would let it turn the whole site off.
      *
-     * @throws UnknownAppException when the longest entry path $path is under is a refused app's
+     * @throws UnknownAppException when the longest entry path $path is under gives no one app
      */
     public function appAt(string $path): ?string
     {
-        $listed = $this->apps(); // builds the catalog, refused entries included
-        // Refused entries first: a listed one of the same length then does not displace them.
-        $entries = [];
-        foreach ($this->brokenEntries as $class => $entry) {
-            $entries[] = [$entry, null, $class];
-        }
-        foreach ($listed as $name => $entry) {
-            $entries[] = [$entry['app']->entry, (string) $name, null];
-        }
+        $this->listed(); // builds the catalog, its paths included
         $found = null;
-        $length = -1;
-        foreach ($entries as [$entry, $name, $refused]) {
-            $entryPath = rtrim((string) parse_url($entry, PHP_URL_PATH), '/');
-            if (strlen($entryPath) <= $length) {
-                continue;
-            }
+        foreach ([...array_keys($this->refusedPaths), ...array_keys($this->pathOwners)] as $entryPath) {
             $under = $entryPath === ''
                 ? rtrim($path, '/') === ''
                 : $path === $entryPath || str_starts_with($path, $entryPath . '/');
-            if ($under) {
-                $found = [$name, $refused];
-                $length = strlen($entryPath);
+            if ($under && ($found === null || strlen($entryPath) > strlen($found))) {
+                $found = $entryPath;
             }
         }
-        if ($found !== null && $found[1] !== null) {
-            throw new UnknownAppException($this->broken[$found[1]]);
+        if ($found === null) {
+            return null;
+        }
+        if (isset($this->refusedPaths[$found])) {
+            throw new UnknownAppException($this->refusedPaths[$found]);
         }
 
-        return $found[0] ?? null;
+        return $this->pathOwners[$found];
+    }
+
+    /** @return array<string, array{class: class-string, app: AsApp}> by name, sorted */
+    private function listed(): array
+    {
+        return $this->apps ??= $this->build();
     }
 
     /** @return array<string, array{class: class-string, app: AsApp}> */
     private function build(): array
     {
         $read = [];
-        /** @var array<string, list<class-string>> $unreadableNamed name it gives => unreadable apps */
+        /** @var array<string, array<class-string, class-string>> $unreadableNamed name it gives => unreadable apps */
         $unreadableNamed = [];
         foreach ($this->classesWith(AsApp::class) as $class) {
             $attributes = [];
@@ -169,17 +182,18 @@ final class AppCatalog
                 }
             } catch (\Throwable $e) {
                 $this->broken[$class] = sprintf('%s is an app that cannot be read: %s', $class, $e->getMessage());
-                StaticLoggerBridge::warning('tool', 'An app cannot be read; its routes and tools are refused', ['class' => $class, 'exception' => $e::class, 'message' => $e->getMessage()]);
-                // What the attribute says, unbuilt: its entry keeps its routes refused, and its
-                // name keeps a readable app of that name from taking its rows (review, core#337).
-                $arguments = $attributes !== [] ? $attributes[0]->getArguments() : [];
-                $entry = $arguments['entry'] ?? $arguments[2] ?? null;
-                if (is_string($entry)) {
-                    $this->brokenEntries[$class] = $entry;
-                }
-                $name = $arguments['name'] ?? $arguments[0] ?? null;
-                if (is_string($name)) {
-                    $unreadableNamed[$name][] = $class;
+                $this->report('An app cannot be read; its routes and tools are refused', ['class' => $class, 'exception' => $e::class, 'message' => $e->getMessage()]);
+                // What the attributes say, unbuilt: an entry keeps its routes refused, and a name
+                // keeps a readable app of that name from taking its rows (review, core#337). Every
+                // one of them: a repeated #[AsApp] cannot be built, and each names an app.
+                foreach ($attributes as $attribute) {
+                    [$name, $entry] = self::saidBy($attribute);
+                    if ($entry !== null) {
+                        $this->refusedPaths[self::entryPath($entry)] ??= $this->broken[$class];
+                    }
+                    if ($name !== null) {
+                        $unreadableNamed[$name][$class] = $class;
+                    }
                 }
             }
         }
@@ -195,21 +209,89 @@ final class AppCatalog
             $name = (string) $key;
             $others = $unreadableNamed[$name] ?? [];
             if (count($classes) > 1 || $others !== []) {
-                $all = [...$classes, ...$others];
+                $all = [...$classes, ...array_values($others)];
                 sort($all);
                 foreach ($classes as $class) {
-                    $this->brokenEntries[$class] = $read[$class]->entry;
                     $this->broken[$class] = sprintf("The app name '%s' is taken by %s; one name, one app, so none of them opens.", $name, implode(' and ', $all));
+                    $this->refusedPaths[self::entryPath($read[$class]->entry)] ??= $this->broken[$class];
                 }
-                StaticLoggerBridge::error('tool', 'Two apps share one name; both are refused', ['name' => $name, 'classes' => $all]);
+                $this->report('Two apps share one name; both are refused', ['name' => $name, 'classes' => $all]);
                 continue;
             }
             $apps[$name] = ['class' => $classes[0], 'app' => $read[$classes[0]]];
             $this->names[$classes[0]] = $name;
         }
         ksort($apps);
+        $this->readPaths($apps);
 
         return $apps;
+    }
+
+    /**
+     * Whose route a path is, for the listed apps; a path two of them share is refused.
+     *
+     * @param array<string, array{class: class-string, app: AsApp}> $apps
+     */
+    private function readPaths(array $apps): void
+    {
+        /** @var array<string, array<string, class-string>> $byPath entry path => app name => class */
+        $byPath = [];
+        foreach ($apps as $name => $entry) {
+            $byPath[self::entryPath($entry['app']->entry)][(string) $name] = $entry['class'];
+        }
+        foreach ($byPath as $path => $classes) {
+            if (count($classes) === 1) {
+                $this->pathOwners[$path] = (string) array_key_first($classes);
+                continue;
+            }
+            $all = array_values($classes);
+            sort($all);
+            $why = sprintf("The entry path '%s' is shared by %s; a route there belongs to neither unless its class has a #[PartOfApp].", $path === '' ? '/' : $path, implode(' and ', $all));
+            $this->refusedPaths[$path] ??= $why;
+            foreach ($all as $class) {
+                $this->sharedEntries[$class] = $why;
+            }
+            $this->report('Two apps share one entry path; a route there with no #[PartOfApp] is refused', ['path' => $path, 'classes' => $all]);
+        }
+    }
+
+    /** An entry's path without its trailing slash; the root is ''. */
+    private static function entryPath(string $entry): string
+    {
+        return rtrim((string) parse_url($entry, PHP_URL_PATH), '/');
+    }
+
+    /**
+     * The name and the entry an #[AsApp] that cannot be built gives, null for what it does not.
+     *
+     * @param \ReflectionAttribute<AsApp> $attribute
+     * @return array{?string, ?string}
+     */
+    private static function saidBy(\ReflectionAttribute $attribute): array
+    {
+        try {
+            $arguments = $attribute->getArguments();
+        } catch (\Throwable) {
+            // An argument PHP cannot evaluate (a constant of a missing class): the app keeps no
+            // name and no path. The caller has recorded and reported that it cannot be read, with
+            // the same cause, so nothing more is hidden here.
+            return [null, null];
+        }
+        $name = $arguments['name'] ?? $arguments[0] ?? null;
+        $entry = $arguments['entry'] ?? $arguments[2] ?? null;
+
+        return [is_string($name) ? $name : null, is_string($entry) ? $entry : null];
+    }
+
+    /** @param array<string, mixed> $context */
+    private function report(string $message, array $context): void
+    {
+        try {
+            StaticLoggerBridge::error('tool', $message, $context);
+        } catch (\Throwable) {
+            // Hidden: that the log itself failed. The problem stays in problems(), and one app's
+            // mistake must not stop the catalog for every other app.
+        }
     }
 
     /**

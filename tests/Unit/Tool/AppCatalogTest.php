@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Unit\Tool;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Tests\Support\ThrowingLogger;
 use Semitexa\Core\Tool\AppCatalog;
 use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\PartOfApp;
@@ -125,6 +126,79 @@ final class AppCatalogTest extends TestCase
         );
         self::assertSame([CatalogMalformedPartPayload::class], array_keys($catalog->problems()));
         self::assertStringStartsWith(CatalogMalformedPartPayload::class . ' has a #[PartOfApp] that cannot be read: ', $catalog->problems()[CatalogMalformedPartPayload::class]);
+    }
+
+    /** Review, core#337: a repeated #[AsApp] cannot be built, and each one's entry and name stay refused. */
+    #[Test]
+    public function every_attribute_of_a_repeated_app_keeps_its_routes_and_its_name(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogTwiceApp::class, CatalogSecondNameApp::class, CatalogNotesApp::class]);
+
+        self::assertSame(['notes'], array_keys($catalog->apps()));
+        self::assertSame(
+            "The app name 'second' is taken by " . CatalogSecondNameApp::class . ' and ' . CatalogTwiceApp::class . '; one name, one app, so none of them opens.',
+            $catalog->problems()[CatalogSecondNameApp::class],
+        );
+        foreach (['/twice/first/1', '/twice/second/1'] as $path) {
+            self::assertStringStartsWith(CatalogTwiceApp::class . ' is an app that cannot be read: ', $this->refusalAt($catalog, $path));
+        }
+    }
+
+    /** Review, core#337: neither arguments PHP cannot evaluate nor a failing log stop the other apps. */
+    #[Test]
+    public function one_unreadable_app_and_a_failing_log_leave_the_catalog_standing(): void
+    {
+        [$names, $problems] = ThrowingLogger::during(static function (): array {
+            $catalog = new AppCatalog(classes: [CatalogMissingConstantApp::class, CatalogUnreadableApp::class, CatalogSettingsApp::class, CatalogSettingsTwinApp::class, CatalogNotesApp::class]);
+
+            return [array_keys($catalog->apps()), array_keys($catalog->problems())];
+        });
+
+        self::assertSame(['notes'], $names);
+        self::assertSame([CatalogMissingConstantApp::class, CatalogSettingsApp::class, CatalogSettingsTwinApp::class, CatalogUnreadableApp::class], $problems);
+    }
+
+    /** Review, core#337: which of two apps on one path a route belongs to is not guessed. */
+    #[Test]
+    public function a_path_two_apps_share_gives_a_route_to_neither(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogSharedNotesApp::class, CatalogSharedSettingsApp::class, CatalogNotesApp::class]);
+        $why = "The entry path '/shared' is shared by " . CatalogSharedNotesApp::class . ' and ' . CatalogSharedSettingsApp::class . '; a route there belongs to neither unless its class has a #[PartOfApp].';
+
+        self::assertSame(['notes', 'settings', 'shared-notes'], array_keys($catalog->apps()));
+        self::assertSame([CatalogSharedNotesApp::class => $why, CatalogSharedSettingsApp::class => $why], $catalog->problems());
+        self::assertSame($why, $this->refusalAt($catalog, '/shared/1'));
+        // Who says so itself still belongs to its app, on that path too.
+        self::assertSame(
+            ['settings', 'notes'],
+            [$catalog->appOf(CatalogSharedSettingsApp::class, '/shared'), $catalog->appOf(CatalogNotesSavePayload::class, '/shared/save')],
+        );
+    }
+
+    /** Review, core#337: what a caller does to an app it was given stays with the caller. */
+    #[Test]
+    public function a_callers_edit_does_not_reach_the_catalog(): void
+    {
+        $catalog = $this->catalog();
+        $catalog->apps()['notes']['app']->entry = '/elsewhere';
+        $found = $catalog->find('notes');
+        self::assertNotNull($found);
+        $found->name = 'taken';
+
+        self::assertSame(
+            ['notes', '/os/app/notes', 'notes', null],
+            [$catalog->find('notes')?->name, $catalog->find('notes')?->entry, $catalog->appAt('/os/app/notes/1'), $catalog->appAt('/elsewhere')],
+        );
+    }
+
+    private function refusalAt(AppCatalog $catalog, string $path): string
+    {
+        try {
+            $app = $catalog->appOf(CatalogShellPayload::class, $path);
+        } catch (UnknownAppException $e) {
+            return $e->getMessage();
+        }
+        self::fail($path . ' was given ' . ($app ?? 'no app'));
     }
 
     #[Test]
@@ -261,5 +335,23 @@ final class CatalogNumericApp
 /** @phpstan-ignore-next-line a malformed attribute on purpose: it names no app */
 #[PartOfApp(application: CatalogNotesApp::class)]
 final class CatalogMalformedPartPayload
+{
+}
+
+#[AsApp(name: 'first', title: 'First', entry: '/twice/first')]
+/** @phpstan-ignore-next-line repeated on purpose: PHP refuses to build either */
+#[AsApp(name: 'second', title: 'Second', entry: '/twice/second')]
+final class CatalogTwiceApp
+{
+}
+
+#[AsApp(name: 'second', title: 'A readable app of a repeated one\'s name', entry: '/os/app/second')]
+final class CatalogSecondNameApp
+{
+}
+
+/** @phpstan-ignore-next-line a constant of a missing class on purpose: PHP cannot evaluate it */
+#[AsApp(name: 'missing', title: 'Missing', entry: MissingEntry::PATH)]
+final class CatalogMissingConstantApp
 {
 }

@@ -7,6 +7,7 @@ namespace Semitexa\Core\Tests\Unit\Tool;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Tests\Support\ThrowingLogger;
 use Semitexa\Core\Tool\AppAccessDecision;
 use Semitexa\Core\Tool\AppAccessInterface;
 use Semitexa\Core\Tool\AppAccessRule;
@@ -118,43 +119,8 @@ final class AppAccessRuleTest extends TestCase
     #[Test]
     public function a_logger_that_fails_too_still_leaves_a_refusal(): void
     {
-        \Semitexa\Core\Log\StaticLoggerBridge::set(new class implements \Semitexa\Core\Log\LoggerInterface {
-            public function error(string $message, array $context = []): void
-            {
-                throw new \RuntimeException('the log is full');
-            }
-
-            public function critical(string $message, array $context = []): void
-            {
-                throw new \RuntimeException('the log is full');
-            }
-
-            public function warning(string $message, array $context = []): void
-            {
-                throw new \RuntimeException('the log is full');
-            }
-
-            public function info(string $message, array $context = []): void
-            {
-                throw new \RuntimeException('the log is full');
-            }
-
-            public function notice(string $message, array $context = []): void
-            {
-                throw new \RuntimeException('the log is full');
-            }
-
-            public function debug(string $message, array $context = []): void
-            {
-                throw new \RuntimeException('the log is full');
-            }
-        });
-        try {
-            $decision = (new AppAccessRule(new ThrowingAppAccess(stateThrows: true, grantThrows: true)))
-                ->decide(new AsApp(name: 'notes', title: 'Notes', entry: '/n'), AppAccessSubject::account('u-1'), 'site-a');
-        } finally {
-            \Semitexa\Core\Log\StaticLoggerBridge::reset();
-        }
+        $decision = ThrowingLogger::during(static fn (): AppAccessDecision => (new AppAccessRule(new ThrowingAppAccess(stateThrows: true, grantThrows: true)))
+            ->decide(new AsApp(name: 'notes', title: 'Notes', entry: '/n'), AppAccessSubject::account('u-1'), 'site-a'));
 
         self::assertSame(AppAccessDecision::Refused, $decision);
     }

@@ -16,7 +16,8 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   - A decision never lifts a role's ceiling: callers keep their audience and role checks. A store that cannot be read opens no more than it would have: a failed read of the site's state refuses everyone but the owner, and a failed read of the grants refuses only the accounts that needed one.
 - `AppCatalog` lists the apps by name. Its `appOf($class, $routePath)` says which app a class or route belongs to.
   - `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
-  - A mistake stays with its app. Two apps of one name, an app that cannot be read, or a `#[PartOfApp]` naming no app is listed by `problems()`. `appOf()` throws `UnknownAppException` for such a class, and for a route under a twin's entry path; a door refuses it. Neither twin is listed.
+  - A mistake stays with its app. Two apps of one name, an app that cannot be read, or a `#[PartOfApp]` naming no app is listed by `problems()`. `appOf()` throws `UnknownAppException` for such a class, and for a route under the entry path of a twin or an unreadable app; a door refuses it. Neither twin is listed.
+  - Two apps on one entry path stay listed and are in `problems()`. A route there is refused unless its class has a `#[PartOfApp]`.
 - `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
 - A principal that a door's own user model cannot read, such as a desktop that signs nobody in or a service credential, says who it is through `AppAccessSubjectSourceInterface::appAccessSubject($tenantId)`. Any other principal is a guest.
 - Nothing changes until a package binds `AppAccessInterface`.
