@@ -158,6 +158,34 @@ final class AppCatalogTest extends TestCase
         self::assertSame([CatalogMissingConstantApp::class, CatalogSettingsApp::class, CatalogSettingsTwinApp::class, CatalogUnreadableApp::class], $problems);
     }
 
+    /** Review, core#337: one argument PHP cannot evaluate does not lose the name and the entry beside it. */
+    #[Test]
+    public function an_app_with_one_unreadable_argument_keeps_its_literal_ones(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogMissingConstantApp::class, CatalogMissingNameApp::class, CatalogMissingTitleApp::class, CatalogNotesApp::class]);
+
+        self::assertSame(['notes'], array_keys($catalog->apps()));
+        self::assertNull($catalog->find('missing'));
+        self::assertSame(
+            "The app name 'missing' is taken by " . CatalogMissingConstantApp::class . ' and ' . CatalogMissingNameApp::class . '; one name, one app, so none of them opens.',
+            $catalog->problems()[CatalogMissingNameApp::class],
+        );
+        // Positional arguments too.
+        self::assertStringStartsWith(CatalogMissingTitleApp::class . ' is an app that cannot be read: ', $this->refusalAt($catalog, '/missing-title/1'));
+    }
+
+    /** Review, core#337: a numeric entry stays a string, and a part names its app in any letter case, as PHP does. */
+    #[Test]
+    public function a_numeric_entry_and_a_part_in_another_letter_case(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogNumericEntryApp::class, CatalogNotesApp::class, CatalogOtherCasePayload::class]);
+
+        self::assertSame(
+            ['numeric-entry', 'numeric-entry', 'notes', []],
+            [$catalog->appAt('123'), $catalog->appAt('123/4'), $catalog->appOf(CatalogOtherCasePayload::class), $catalog->problems()],
+        );
+    }
+
     /** Review, core#337: which of two apps on one path a route belongs to is not guessed. */
     #[Test]
     public function a_path_two_apps_share_gives_a_route_to_neither(): void
@@ -353,5 +381,27 @@ final class CatalogSecondNameApp
 /** @phpstan-ignore-next-line a constant of a missing class on purpose: PHP cannot evaluate it */
 #[AsApp(name: 'missing', title: 'Missing', entry: MissingEntry::PATH)]
 final class CatalogMissingConstantApp
+{
+}
+
+#[AsApp(name: 'missing', title: 'A readable app of the missing one\'s name', entry: '/os/app/missing')]
+final class CatalogMissingNameApp
+{
+}
+
+/** @phpstan-ignore-next-line a constant of a missing class on purpose: PHP cannot evaluate it */
+#[AsApp('missing-title', MissingEntry::TITLE, '/missing-title')]
+final class CatalogMissingTitleApp
+{
+}
+
+#[AsApp(name: 'numeric-entry', title: 'Numeric entry', entry: '123')]
+final class CatalogNumericEntryApp
+{
+}
+
+/** @phpstan-ignore-next-line another letter case on purpose: PHP takes it for the same class */
+#[PartOfApp(catalogNOTESapp::class)]
+final class CatalogOtherCasePayload
 {
 }

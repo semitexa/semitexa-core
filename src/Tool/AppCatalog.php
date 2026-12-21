@@ -143,7 +143,9 @@ final class AppCatalog
     {
         $this->listed(); // builds the catalog, its paths included
         $found = null;
-        foreach ([...array_keys($this->refusedPaths), ...array_keys($this->pathOwners)] as $entryPath) {
+        foreach ([...array_keys($this->refusedPaths), ...array_keys($this->pathOwners)] as $key) {
+            // An array key that reads as a number turns into an int: the path is the string.
+            $entryPath = (string) $key;
             $under = $entryPath === ''
                 ? rtrim($path, '/') === ''
                 : $path === $entryPath || str_starts_with($path, $entryPath . '/');
@@ -272,15 +274,32 @@ final class AppCatalog
         try {
             $arguments = $attribute->getArguments();
         } catch (\Throwable) {
-            // An argument PHP cannot evaluate (a constant of a missing class): the app keeps no
-            // name and no path. The caller has recorded and reported that it cannot be read, with
-            // the same cause, so nothing more is hidden here.
-            return [null, null];
+            // One argument PHP cannot evaluate (a constant of a missing class) fails them all. The
+            // caller has recorded and reported that cause; the literal ones are still read here.
+            $arguments = self::literalArguments($attribute);
         }
         $name = $arguments['name'] ?? $arguments[0] ?? null;
         $entry = $arguments['entry'] ?? $arguments[2] ?? null;
 
         return [is_string($name) ? $name : null, is_string($entry) ? $entry : null];
+    }
+
+    /**
+     * The arguments written as plain strings, read without evaluating any: PHP prints an attribute's
+     * arguments as they are in the code. One built from a constant is not among them.
+     *
+     * @param \ReflectionAttribute<AsApp> $attribute
+     * @return array<int|string, string>
+     */
+    private static function literalArguments(\ReflectionAttribute $attribute): array
+    {
+        preg_match_all("/^\s*Argument #(\d+) \[ (?:(\w+) = )?'(.*)' \]$/m", (string) $attribute, $found, PREG_SET_ORDER);
+        $arguments = [];
+        foreach ($found as [, $position, $name, $value]) {
+            $arguments[$name === '' ? (int) $position : $name] = $value;
+        }
+
+        return $arguments;
     }
 
     /** @param array<string, mixed> $context */
@@ -338,6 +357,10 @@ final class AppCatalog
         } catch (\Throwable $e) {
             // A malformed #[PartOfApp] stays with its class, as an unknown app (review, core#337).
             throw new UnknownAppException(sprintf('%s has a #[PartOfApp] that cannot be read: %s', $class, $e->getMessage()));
+        }
+        if (class_exists($target)) {
+            // PHP takes a class name in any letter case; the catalog's names are as declared.
+            $target = (new ReflectionClass($target))->getName();
         }
         if (!isset($this->names[$target])) {
             throw new UnknownAppException(sprintf('%s says it is part of %s, which is no app the catalog lists (#[AsApp]).', $class, $target));
