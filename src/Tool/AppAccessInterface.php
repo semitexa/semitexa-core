@@ -14,7 +14,7 @@ namespace Semitexa\Core\Tool;
  */
 interface AppAccessInterface
 {
-    /** What site $tenantId ('' without tenancy) says about $app (an #[AsApp] name); null for nothing. */
+    /** What site $tenantId ('' in an install without tenancy) says about $app (an #[AsApp] name); null for nothing. */
     public function siteState(string $app, string $tenantId): ?AppSiteState;
 
     /** Whether $app is granted on $tenantId to $accountId, or to a group they are in on that site. */

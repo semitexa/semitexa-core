@@ -9,17 +9,15 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Tool\AppCatalog;
 use Semitexa\Core\Tool\AsApp;
 use Semitexa\Core\Tool\PartOfApp;
+use Semitexa\Core\Tool\UnknownAppException;
 
-/** tk-app-access-core-contract: which app a class or a route belongs to. */
+/** tk-app-access-core-contract: which app a class or a route belongs to, and a mistake kept to its app. */
 final class AppCatalogTest extends TestCase
 {
-    private function catalog(): AppCatalog
+    /** @param list<class-string> $extra */
+    private function catalog(array $extra = []): AppCatalog
     {
-        $catalog = new AppCatalog();
-        $apps = new \ReflectionProperty(AppCatalog::class, 'apps');
-        $apps->setValue($catalog, AppCatalog::fromClasses([CatalogNotesApp::class, CatalogNotesArchiveApp::class, CatalogLockedApp::class]));
-
-        return $catalog;
+        return new AppCatalog(classes: [CatalogNotesApp::class, CatalogNotesArchiveApp::class, CatalogLockedApp::class, CatalogNotesSavePayload::class, ...$extra]);
     }
 
     #[Test]
@@ -30,24 +28,56 @@ final class AppCatalogTest extends TestCase
         self::assertSame(['locked', 'notes', 'notes-archive'], array_keys($apps));
         self::assertSame(CatalogNotesApp::class, $apps['notes']['class']);
         self::assertFalse($apps['locked']['app']->resolvedAllowed);
+        self::assertSame([], $this->catalog()->problems());
     }
 
     #[Test]
-    public function a_second_app_of_one_name_is_left_out(): void
+    public function two_apps_of_one_name_are_both_refused_and_neither_is_listed(): void
     {
-        $apps = AppCatalog::fromClasses([CatalogNotesTwinApp::class, CatalogNotesApp::class]);
+        $catalog = new AppCatalog(classes: [CatalogSettingsApp::class, CatalogSettingsTwinApp::class, CatalogSettingsPartPayload::class, CatalogNotesApp::class]);
+        $why = "The app name 'settings' is taken by " . CatalogSettingsApp::class . ' and ' . CatalogSettingsTwinApp::class . '; one name, one app, so none of them opens.';
 
-        self::assertSame(['notes' => CatalogNotesApp::class], array_map(static fn (array $entry): string => $entry['class'], $apps));
+        self::assertSame(['notes'], array_keys($catalog->apps()));
+        self::assertNull($catalog->find('settings'));
+        self::assertSame([
+            CatalogSettingsApp::class => $why,
+            CatalogSettingsPartPayload::class => CatalogSettingsPartPayload::class . ' says it is part of ' . CatalogSettingsApp::class . ', which is no app the catalog lists (#[AsApp]).',
+            CatalogSettingsTwinApp::class => $why,
+        ], $catalog->problems());
+        foreach ([CatalogSettingsApp::class, CatalogSettingsTwinApp::class, CatalogSettingsPartPayload::class] as $class) {
+            try {
+                $catalog->appOf($class, '/os/app/notes');
+                self::fail($class . ' was given an app');
+            } catch (UnknownAppException $e) {
+                self::assertSame($catalog->problems()[$class], $e->getMessage());
+            }
+        }
     }
 
     #[Test]
-    public function a_class_belongs_to_the_app_it_is_or_names(): void
+    public function an_app_that_cannot_be_read_is_refused_not_dropped(): void
+    {
+        $catalog = $this->catalog([CatalogUnreadableApp::class]);
+
+        self::assertSame(['locked', 'notes', 'notes-archive'], array_keys($catalog->apps()));
+        self::assertSame([CatalogUnreadableApp::class], array_keys($catalog->problems()));
+        $this->expectException(UnknownAppException::class);
+        $catalog->appOf(CatalogUnreadableApp::class, '/os/app/notes');
+    }
+
+    #[Test]
+    public function a_class_belongs_to_the_app_it_is_or_names_the_attribute_before_the_path(): void
     {
         $catalog = $this->catalog();
 
-        self::assertSame('notes', $catalog->appOf(CatalogNotesApp::class));
-        self::assertSame('notes', $catalog->appOf(CatalogNotesSavePayload::class, '/os/notes/save'));
-        self::assertNull($catalog->appOf(CatalogShellPayload::class));
+        self::assertSame(
+            ['notes', 'notes', null],
+            [
+                $catalog->appOf(CatalogNotesApp::class),
+                $catalog->appOf(CatalogNotesSavePayload::class, '/os/app/notes/archive/save'),
+                $catalog->appOf(CatalogShellPayload::class),
+            ],
+        );
     }
 
     #[Test]
@@ -69,12 +99,15 @@ final class AppCatalogTest extends TestCase
     }
 
     #[Test]
-    public function a_part_that_names_no_app_is_a_mistake_said_aloud(): void
+    public function a_part_that_names_no_app_is_refused_and_listed(): void
     {
-        $this->expectException(\ValueError::class);
-        $this->expectExceptionMessage(CatalogStrayPayload::class . ' says it is part of ' . CatalogShellPayload::class . ', which is no app (#[AsApp]).');
+        $catalog = $this->catalog([CatalogStrayPayload::class]);
+        $why = CatalogStrayPayload::class . ' says it is part of ' . CatalogShellPayload::class . ', which is no app the catalog lists (#[AsApp]).';
 
-        $this->catalog()->appOf(CatalogStrayPayload::class);
+        self::assertSame([CatalogStrayPayload::class => $why], $catalog->problems());
+        $this->expectException(UnknownAppException::class);
+        $this->expectExceptionMessage($why);
+        $catalog->appOf(CatalogStrayPayload::class, '/os/app/notes');
     }
 }
 
@@ -83,8 +116,18 @@ final class CatalogNotesApp
 {
 }
 
-#[AsApp(name: 'notes', title: 'Notes twin', entry: '/os/app/twin')]
-final class CatalogNotesTwinApp
+#[AsApp(name: 'settings', title: 'Settings', entry: '/os/app/settings')]
+final class CatalogSettingsApp
+{
+}
+
+#[AsApp(name: 'settings', title: 'Settings twin', entry: '/os/app/twin', operatorOnly: true)]
+final class CatalogSettingsTwinApp
+{
+}
+
+#[PartOfApp(CatalogSettingsApp::class)]
+final class CatalogSettingsPartPayload
 {
 }
 
@@ -95,6 +138,11 @@ final class CatalogNotesArchiveApp
 
 #[AsApp(name: 'locked', title: 'Locked', entry: '/os/app/locked', allowed: false)]
 final class CatalogLockedApp
+{
+}
+
+#[AsApp(name: 'unreadable', title: '', entry: '/os/app/unreadable')]
+final class CatalogUnreadableApp
 {
 }
 

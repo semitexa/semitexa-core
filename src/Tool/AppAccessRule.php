@@ -14,9 +14,15 @@ use Semitexa\Core\Log\StaticLoggerBridge;
  *  1. an app not allowed in this install: nobody;
  *  2. an app for the operator only: the owner only, and no site manages it;
  *  3. the owner: yes, on every site, whatever a site says;
- *  4. an essential app, or a site that says nothing: {@see AppAccessDecision::Unmanaged};
- *  5. off: no; on: yes;
- *  6. restricted: the site's admins, and whom it is granted to, the person or one of their groups.
+ *  4. an essential app, or an install that keeps no app access: {@see AppAccessDecision::Unmanaged};
+ *  5. no site known (a tenancy install whose request lost its site): no;
+ *  6. a site that says nothing: Unmanaged; off: no; on: yes;
+ *  7. restricted: the site's admins and credentials, and whom it is granted to, the person or one
+ *     of their groups.
+ *
+ * $tenantId is the site asked about: '' in an install without tenancy, null when a tenancy install
+ * could not tell which site the request is for. A caller never passes '' for a lost site: that is
+ * the single site's state, and reading it there would open what a site turned off.
  *
  * The answer is the site's, not the role's: a caller keeps the ceilings it had (a member is
  * offered only what is for members, an editor only content), so a grant never lifts anyone.
@@ -31,7 +37,7 @@ final readonly class AppAccessRule
     ) {
     }
 
-    public function decide(AsApp $app, AppAccessSubject $subject, string $tenantId): AppAccessDecision
+    public function decide(AsApp $app, AppAccessSubject $subject, ?string $tenantId): AppAccessDecision
     {
         if (!$app->resolvedAllowed) {
             return AppAccessDecision::Refused;
@@ -45,17 +51,16 @@ final readonly class AppAccessRule
         if ($app->essential || $this->access === null) {
             return AppAccessDecision::Unmanaged;
         }
+        if ($tenantId === null) {
+            return AppAccessDecision::Refused;
+        }
 
         try {
             $state = $this->access->siteState($app->name, $tenantId);
             if ($state !== AppSiteState::Restricted) {
-                return match ($state) {
-                    null => AppAccessDecision::Unmanaged,
-                    AppSiteState::Off => AppAccessDecision::Refused,
-                    AppSiteState::On => AppAccessDecision::Granted,
-                };
+                return self::fromState($state);
             }
-            if ($subject->siteAdmin) {
+            if ($subject->administers($tenantId)) {
                 return AppAccessDecision::Granted;
             }
 
@@ -63,14 +68,54 @@ final readonly class AppAccessRule
                 ? AppAccessDecision::Granted
                 : AppAccessDecision::Refused;
         } catch (\Throwable $e) {
-            StaticLoggerBridge::error('tool', 'App access could not be read; the app is refused', [
-                'app' => $app->name,
-                'tenant' => $tenantId,
-                'exception' => $e::class,
-                'message' => $e->getMessage(),
-            ]);
+            return self::unreadable($app, $tenantId, $e);
+        }
+    }
 
+    /**
+     * What site $tenantId says about $app for nobody in particular: whether the app is there at
+     * all, for a listing that has no person (a tenant's skill manifest). Restricted is there; who
+     * of the site opens it is {@see decide()}'s, asked per person.
+     */
+    public function decideForSite(AsApp $app, ?string $tenantId): AppAccessDecision
+    {
+        if (!$app->resolvedAllowed || $app->operatorOnly) {
             return AppAccessDecision::Refused;
         }
+        if ($app->essential || $this->access === null) {
+            return AppAccessDecision::Unmanaged;
+        }
+        if ($tenantId === null) {
+            return AppAccessDecision::Refused;
+        }
+
+        try {
+            $state = $this->access->siteState($app->name, $tenantId);
+
+            return $state === AppSiteState::Restricted ? AppAccessDecision::Granted : self::fromState($state);
+        } catch (\Throwable $e) {
+            return self::unreadable($app, $tenantId, $e);
+        }
+    }
+
+    private static function fromState(?AppSiteState $state): AppAccessDecision
+    {
+        return match ($state) {
+            null => AppAccessDecision::Unmanaged,
+            AppSiteState::Off => AppAccessDecision::Refused,
+            AppSiteState::On, AppSiteState::Restricted => AppAccessDecision::Granted,
+        };
+    }
+
+    private static function unreadable(AsApp $app, string $tenantId, \Throwable $e): AppAccessDecision
+    {
+        StaticLoggerBridge::error('tool', 'App access could not be read; the app is refused', [
+            'app' => $app->name,
+            'tenant' => $tenantId,
+            'exception' => $e::class,
+            'message' => $e->getMessage(),
+        ]);
+
+        return AppAccessDecision::Refused;
     }
 }

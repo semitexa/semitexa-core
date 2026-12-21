@@ -8,11 +8,15 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Added
-- App access: one rule says whether a person may open an app on a site. `AppAccessRule::decide($app, $subject, $tenantId)` answers `AppAccessDecision::Granted`, `Refused` or `Unmanaged`.
-  - The rule reads what the site says about the app from an `AppAccessInterface`: `AppSiteState::Off`, `On` or `Restricted`. For a restricted app it also reads whom the app is granted to, a person or one of their groups.
-  - The order is: an app not allowed is refused to all, an `operatorOnly` app is the owner's only, the owner opens every app, and an app the site says nothing about stays `Unmanaged`. `Unmanaged` means the module rule decides, as before.
-  - A decision never lifts a role's ceiling. Callers keep their audience and role checks.
-- `AppCatalog` lists every `#[AsApp]` by name. Its `appOf($class, $routePath)` says which app a class or route belongs to. `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
+- App access: one rule says whether a person may open an app on a site.
+  - `AppAccessRule::decide($app, $subject, $tenantId)` answers `AppAccessDecision::Granted`, `Refused` or `Unmanaged`. `decideForSite($app, $tenantId)` asks whether the app is on the site at all, for a listing with no person.
+  - The rule reads what the site says from an `AppAccessInterface`: `AppSiteState::Off`, `On` or `Restricted`. For a restricted app it also reads whom the app is granted to, a person or one of their groups.
+  - The order is: an app not allowed is refused to all, an `operatorOnly` app is the owner's only, and the owner opens every app. An essential app, or one the site says nothing about, is `Unmanaged`, which means the module rule decides as before. A request whose site is unknown (`null`) is refused. A restricted app opens for the site's admins and credentials and for its grantees.
+  - The subject is built by `AppAccessSubject::account()`, `owner()`, `adminOf($id, $site)`, `siteCredential($site)` or `guest()`. Being an admin is bound to that one site.
+  - A decision never lifts a role's ceiling: callers keep their audience and role checks. A store that cannot be read refuses everyone but the owner.
+- `AppCatalog` lists the apps by name. Its `appOf($class, $routePath)` says which app a class or route belongs to.
+  - `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
+  - A mistake stays with its app. Two apps of one name, an app that cannot be read, or a `#[PartOfApp]` naming no app is listed by `problems()`. `appOf()` throws `UnknownAppException` for such a class, and a door refuses it. Neither twin is listed.
 - `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
 - Nothing changes until a package binds `AppAccessInterface`.
 
