@@ -186,6 +186,50 @@ final class AppCatalogTest extends TestCase
         );
     }
 
+    /** Review, core#337: an app asked for in another letter case is that app, not one the catalog does not list. */
+    #[Test]
+    public function an_app_is_found_by_its_class_in_any_letter_case(): void
+    {
+        $catalog = $this->catalog();
+        $spelled = '\\' . strtoupper(CatalogNotesApp::class);
+        self::assertTrue(class_exists($spelled, false));
+
+        $before = $catalog->problems();
+
+        self::assertSame(['notes', 'notes', $before], [$catalog->appOf($spelled), $catalog->appOf(CatalogNotesApp::class), $catalog->problems()]);
+    }
+
+    /**
+     * Review, core#337: a part that names a class which cannot load is refused like any unknown
+     * app, and hides no other problem; loading it threw an Error past the refusal.
+     */
+    #[Test]
+    public function a_part_that_names_a_class_which_cannot_load_is_refused(): void
+    {
+        $asked = [];
+        $loader = static function (string $class) use (&$asked): void {
+            if ($class === 'Semitexa\\Core\\Tests\\Unit\\Tool\\CatalogUnloadableApp') {
+                $asked[] = $class;
+                throw new \Error('Class "Missing\\Base" not found');
+            }
+        };
+        spl_autoload_register($loader, prepend: true);
+        try {
+            $catalog = $this->catalog([CatalogUnloadablePartPayload::class]);
+            $why = CatalogUnloadablePartPayload::class . ' says it is part of Semitexa\\Core\\Tests\\Unit\\Tool\\CatalogUnloadableApp, which is no app the catalog lists (#[AsApp]).';
+            $refused = null;
+            try {
+                $catalog->appOf(CatalogUnloadablePartPayload::class);
+            } catch (UnknownAppException $e) {
+                $refused = $e->getMessage();
+            }
+
+            self::assertSame([$why, $why, []], [$refused, $catalog->problems()[CatalogUnloadablePartPayload::class] ?? null, $asked]);
+        } finally {
+            spl_autoload_unregister($loader);
+        }
+    }
+
     /** Review, core#337: which of two apps on one path a route belongs to is not guessed. */
     #[Test]
     public function a_path_two_apps_share_gives_a_route_to_neither(): void
@@ -397,6 +441,12 @@ final class CatalogMissingTitleApp
 
 #[AsApp(name: 'numeric-entry', title: 'Numeric entry', entry: '123')]
 final class CatalogNumericEntryApp
+{
+}
+
+/** @phpstan-ignore-next-line a class that is not there on purpose */
+#[PartOfApp(CatalogUnloadableApp::class)]
+final class CatalogUnloadablePartPayload
 {
 }
 

@@ -112,6 +112,7 @@ final class AppCatalog
     public function appOf(string $class, ?string $routePath = null): ?string
     {
         $this->listed();
+        $class = self::asDeclared($class);
         if (!array_key_exists($class, $this->owners) && !isset($this->broken[$class])) {
             try {
                 $this->owners[$class] = $this->declaredApp($class);
@@ -358,14 +359,24 @@ final class AppCatalog
             // A malformed #[PartOfApp] stays with its class, as an unknown app (review, core#337).
             throw new UnknownAppException(sprintf('%s has a #[PartOfApp] that cannot be read: %s', $class, $e->getMessage()));
         }
-        if (class_exists($target)) {
-            // PHP takes a class name in any letter case; the catalog's names are as declared.
-            $target = (new ReflectionClass($target))->getName();
-        }
+        $target = self::asDeclared($target);
         if (!isset($this->names[$target])) {
             throw new UnknownAppException(sprintf('%s says it is part of %s, which is no app the catalog lists (#[AsApp]).', $class, $target));
         }
 
         return $this->names[$target];
+    }
+
+    /**
+     * $class as its declaration spells it: PHP takes a name in any letter case, the catalog's names
+     * are as declared. Loads nothing: every listed app was loaded to be listed, and one that cannot
+     * load must stay an unknown app, not an error (review, core#337).
+     *
+     * @param class-string $class
+     * @return class-string
+     */
+    private static function asDeclared(string $class): string
+    {
+        return class_exists($class, false) ? (new ReflectionClass($class))->getName() : $class;
     }
 }
