@@ -54,6 +54,24 @@ final class AppCatalogTest extends TestCase
         }
     }
 
+    /** Review, Fable: a route under a twin's entry path with no #[PartOfApp] passed as no app's. */
+    #[Test]
+    public function a_route_under_a_twins_entry_path_is_refused_too(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogSettingsApp::class, CatalogSettingsTwinApp::class, CatalogNotesApp::class]);
+        $why = "The app name 'settings' is taken by " . CatalogSettingsApp::class . ' and ' . CatalogSettingsTwinApp::class . '; one name, one app, so none of them opens.';
+
+        foreach (['/os/app/settings', '/os/app/settings/save', '/os/app/twin/run'] as $path) {
+            try {
+                $catalog->appOf(CatalogShellPayload::class, $path);
+                self::fail($path . ' was left unmanaged');
+            } catch (UnknownAppException $e) {
+                self::assertSame($why, $e->getMessage(), $path);
+            }
+        }
+        self::assertSame(['notes', null], [$catalog->appOf(CatalogShellPayload::class, '/os/app/notes/1'), $catalog->appAt('/os/app/settingsx')]);
+    }
+
     #[Test]
     public function an_app_that_cannot_be_read_is_refused_not_dropped(): void
     {

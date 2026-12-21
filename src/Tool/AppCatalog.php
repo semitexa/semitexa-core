@@ -35,6 +35,9 @@ final class AppCatalog
     /** @var array<string, ?string> */
     private array $owners = [];
 
+    /** @var array<class-string, string> a twin's class => its entry, so a route under it is refused, not unmanaged */
+    private array $twinEntries = [];
+
     /**
      * @param list<class-string>|null $classes the classes to read instead of discovering them (tests)
      */
@@ -101,23 +104,40 @@ final class AppCatalog
         return $this->owners[$class] ?? ($routePath === null ? null : $this->appAt($routePath));
     }
 
-    /** The app whose entry path $path is, or is under; the longest such path wins. */
+    /**
+     * The app whose entry path $path is, or is under; the longest such path wins.
+     *
+     * A twin's entry path counts too: a route under it belongs to an app the catalog cannot
+     * vouch for, so it is refused like the twin itself, not left unmanaged (review, Fable).
+     *
+     * @throws UnknownAppException when the longest entry path $path is under is a twin's
+     */
     public function appAt(string $path): ?string
     {
+        $entries = [];
+        foreach ($this->apps() as $name => $entry) {
+            $entries[] = [$entry['app']->entry, $name, null];
+        }
+        foreach ($this->twinEntries as $class => $entry) {
+            $entries[] = [$entry, null, $class];
+        }
         $found = null;
         $length = 0;
-        foreach ($this->apps() as $name => $entry) {
-            $entryPath = rtrim((string) parse_url($entry['app']->entry, PHP_URL_PATH), '/');
+        foreach ($entries as [$entry, $name, $twin]) {
+            $entryPath = rtrim((string) parse_url($entry, PHP_URL_PATH), '/');
             if ($entryPath === '' || strlen($entryPath) <= $length) {
                 continue;
             }
             if ($path === $entryPath || str_starts_with($path, $entryPath . '/')) {
-                $found = $name;
+                $found = [$name, $twin];
                 $length = strlen($entryPath);
             }
         }
+        if ($found !== null && $found[1] !== null) {
+            throw new UnknownAppException($this->broken[$found[1]]);
+        }
 
-        return $found;
+        return $found[0] ?? null;
     }
 
     /** @return array<string, array{class: class-string, app: AsApp}> */
@@ -146,6 +166,7 @@ final class AppCatalog
             if (count($classes) > 1) {
                 sort($classes);
                 foreach ($classes as $class) {
+                    $this->twinEntries[$class] = $read[$class]->entry;
                     $this->broken[$class] = sprintf("The app name '%s' is taken by %s; one name, one app, so none of them opens.", $name, implode(' and ', $classes));
                 }
                 StaticLoggerBridge::error('tool', 'Two apps share one name; both are refused', ['name' => $name, 'classes' => $classes]);
