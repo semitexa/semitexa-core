@@ -33,6 +33,9 @@ final class HiddenAnswerReaderTest extends TestCase
     /** @var list<resource> the typing ends of terminals left open */
     private array $keep = [];
 
+    /** A test's own directory, removed with what is in it however the test ends (review, core#336). */
+    private ?string $scratch = null;
+
     protected function setUp(): void
     {
         $this->handler = pcntl_signal_get_handler(\SIGINT);
@@ -49,6 +52,13 @@ final class HiddenAnswerReaderTest extends TestCase
         pcntl_async_signals($this->async);
         foreach ($this->keep as $typing) {
             fclose($typing);
+        }
+        if ($this->scratch !== null) {
+            foreach (glob($this->scratch . '/*') ?: [] as $file) {
+                @unlink($file);
+            }
+            @rmdir($this->scratch);
+            $this->scratch = null;
         }
     }
 
@@ -165,6 +175,7 @@ final class HiddenAnswerReaderTest extends TestCase
         // A directory only this user reaches: no other user can plant a link where the report is written (review, core#336).
         $dir = sys_get_temp_dir() . '/hidden-answer-' . getmypid() . '-' . bin2hex(random_bytes(8));
         self::assertTrue(mkdir($dir, 0700));
+        $this->scratch = $dir;
         $fifo = $dir . '/terminal';
         self::assertTrue(posix_mkfifo($fifo, 0600));
         $terminal = fopen($fifo, 'r+'); // r+: a writer stays open, so a read past the bytes waits, as a terminal does
@@ -218,10 +229,7 @@ final class HiddenAnswerReaderTest extends TestCase
             pcntl_waitpid($child, $status);
         }
         fclose($terminal);
-        unlink($fifo);
         $seen = is_file($report) ? json_decode((string) file_get_contents($report), true) : null;
-        @unlink($report);
-        rmdir($dir);
 
         self::assertSame($child, $done, 'the drain returned without waiting for more input');
         self::assertSame(['ended' => HiddenAnswerAborted::class, 'drained' => true, 'held' => 0, 'left' => ''], $seen, 'aborted, drained, and nothing of the answer left');
