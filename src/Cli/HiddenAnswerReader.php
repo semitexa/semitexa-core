@@ -99,7 +99,8 @@ final class HiddenAnswerReader
         } catch (\Throwable $e) {
             $failure = $e;
         }
-        if ($this->interruptedBy !== []) {
+        $drained = $this->interruptedBy !== [];
+        if ($drained) {
             try {
                 $this->drainTyped();
             } catch (\Throwable) {
@@ -114,6 +115,19 @@ final class HiddenAnswerReader
             // A caller's handler that ran as its signal arrived during restore, or the terminal
             // runner, threw: the read still ends aborted, with that as its cause.
             $failure = new HiddenAnswerAborted('the read could not be ended cleanly.', 0, $e);
+        }
+        // A signal that came during the give-back itself, its stty call included, found the line
+        // read and the rest of the secret still queued: dropped now, before the signal goes on to
+        // the caller's handler, which may end the process. The drain leaves canonical mode, so the
+        // saved settings come back once more (tk-hidden-answer-drain-after-signal-in-restore).
+        // Best effort, as the first drain: a failure here keeps neither the abort nor the handoff.
+        if (!$drained && $this->interruptedBy !== []) {
+            $this->drainTyped();
+            try {
+                ($this->stty)(escapeshellarg($saved) . ' 2>/dev/null || stty sane');
+            } catch (\Throwable $e) {
+                $failure ??= new HiddenAnswerAborted('the read could not be ended cleanly.', 0, $e);
+            }
         }
         $signals = $this->interruptedBy;
         $this->interruptedBy = [];

@@ -169,6 +169,51 @@ final class HiddenAnswerReaderTest extends TestCase
     }
 
     /**
+     * tk-hidden-answer-drain-after-signal-in-restore (review, core#336): the line is read, more of
+     * the secret is queued, and the signal comes during the give-back's stty call, after read()'s
+     * drain check. The rest is dropped all the same before the caller's handler gets the signal.
+     */
+    #[Test]
+    public function an_interrupt_during_the_give_back_leaves_none_of_the_typed_rest_queued(): void
+    {
+        $seen = [];
+        pcntl_signal(\SIGINT, static function (int $signal) use (&$seen): void {
+            $seen[] = $signal;
+        });
+        $pair = stream_socket_pair(\STREAM_PF_UNIX, \STREAM_SOCK_STREAM, \STREAM_IPPROTO_IP);
+        self::assertIsArray($pair);
+        [$terminal, $typing] = $pair;
+        fwrite($typing, "s3cret\nrest-of-secret\n");
+        $stty = function (string $arguments): ?string {
+            if ($arguments === "'saved-state' 2>/dev/null || stty sane" && !in_array($arguments, $this->stty, true)) {
+                posix_kill(posix_getpid(), \SIGINT);
+            }
+            $this->stty[] = $arguments;
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        $ended = null;
+        try {
+            (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+        } catch (HiddenAnswerAborted $e) {
+            $ended = $e->getMessage();
+        }
+
+        stream_set_blocking($terminal, false);
+        self::assertSame(
+            ['the answer was interrupted.', '', [\SIGINT], ['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane", '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"]],
+            [$ended, (string) fread($terminal, 100), $seen, $this->stty],
+            'aborted, nothing of the rest left for the next reader, the handler had it once, and the saved settings came back last',
+        );
+        fclose($typing);
+    }
+
+    /**
      * Review, core#336: on a plain stream (a FIFO here, as STDIN is one), a read longer than what PHP
      * holds goes on to the descriptor and waits for more. The drain asks for no more than is there.
      */
@@ -354,8 +399,11 @@ final class HiddenAnswerReaderTest extends TestCase
         pcntl_signal(\SIGINT, static function (int $signal) use (&$seen): void {
             $seen[] = $signal;
         });
-        $stty = static function (string $arguments): ?string {
-            if (str_starts_with($arguments, "'saved-state'")) {
+        $sent = false;
+        // Once: the give-back's stty runs again after a drain (tk-hidden-answer-drain-after-signal-in-restore).
+        $stty = static function (string $arguments) use (&$sent): ?string {
+            if (!$sent && str_starts_with($arguments, "'saved-state'")) {
+                $sent = true;
                 posix_kill(posix_getpid(), \SIGUSR1);
             }
 
@@ -820,8 +868,9 @@ final class HiddenAnswerReaderTest extends TestCase
     private function reader(?string $typed, ?string $settings = self::ECHO_OFF, bool $signals = true, ?string $interruptOn = null): HiddenAnswerReader
     {
         $stty = function (string $arguments) use ($settings, $interruptOn): ?string {
-            // The signal comes before the step runs: an interrupt between two setup steps.
-            if ($arguments === $interruptOn) {
+            // The signal comes before the step runs, the first time it runs: an interrupt between two
+            // steps (the give-back's stty runs again after a drain, tk-hidden-answer-drain-after-signal-in-restore).
+            if ($arguments === $interruptOn && !in_array($arguments, $this->stty, true)) {
                 posix_kill(posix_getpid(), \SIGINT);
             }
             $this->stty[] = $arguments;
