@@ -210,9 +210,9 @@ final class HiddenAnswerReader
     {
         // The stream's blocking mode is left alone: it belongs to the open file the shell shares,
         // and a process ended mid-drain would hand the shell non-blocking input (review, core#336).
-        // No read waits anyway: each is made only after select() said bytes are there, and a read
-        // of a terminal, a pipe or a socket returns what is there. In canonical mode, should the
-        // switch out of it not take, an unended line never reads as ready, so the drain stops.
+        // No read waits anyway: each is made only after select() said bytes are there, and asks
+        // for no more than that (below). In canonical mode, should the switch out of it not take,
+        // an unended line never reads as ready, so the drain stops.
         try {
             ($this->stty)('-icanon min 0 time 0');
             for ($dropped = 0; $dropped < self::DRAIN_LIMIT;) {
@@ -221,8 +221,12 @@ final class HiddenAnswerReader
                 if (@stream_select($read, $none, $none, 0, 0) !== 1) {
                     return;
                 }
-                // Never past the limit, whatever a read hands back (review, core#336).
-                $bytes = fread($this->stream, min(4096, self::DRAIN_LIMIT - $dropped));
+                // Only what is known to be there (review, core#336): what PHP holds already, or one
+                // byte, which takes a single read of the descriptor select() called ready. A longer
+                // read of a plain stream goes on to the descriptor once PHP's buffer is spent and
+                // waits for a line end, should the switch out of canonical mode not have taken.
+                $held = stream_get_meta_data($this->stream)['unread_bytes'];
+                $bytes = fread($this->stream, max(1, min($held, self::DRAIN_LIMIT - $dropped)));
                 if ($bytes === false || $bytes === '') {
                     return;
                 }

@@ -155,6 +155,59 @@ final class HiddenAnswerReaderTest extends TestCase
         fclose($typing);
     }
 
+    /**
+     * Review, core#336: on a plain stream (a FIFO here, as STDIN is one), a read longer than what PHP
+     * holds goes on to the descriptor and waits for more. The drain asks for no more than is there.
+     */
+    #[Test]
+    public function the_drain_never_waits_on_a_plain_stream_with_bytes_held(): void
+    {
+        $fifo = sys_get_temp_dir() . '/hidden-answer-' . getmypid() . '-' . bin2hex(random_bytes(4));
+        self::assertTrue(posix_mkfifo($fifo, 0600));
+        $terminal = fopen($fifo, 'r+'); // r+: a writer stays open, so a read past the bytes waits, as a terminal does
+        self::assertIsResource($terminal);
+        fwrite($terminal, "earlier line\nrest-of-secret");
+        self::assertSame("earlier line\n", fgets($terminal), 'PHP now holds the rest');
+        // In a child: a drain that waits would hang this run, not fail it.
+        $child = pcntl_fork();
+        self::assertNotSame(-1, $child);
+        if ($child === 0) {
+            pcntl_signal(\SIGINT, static function (): void {
+            });
+            $stty = static function (string $arguments): ?string {
+                if ($arguments === '-a') {
+                    posix_kill(posix_getpid(), \SIGINT);
+                }
+
+                return match ($arguments) {
+                    '-g' => "saved-state\n",
+                    '-a' => self::ECHO_OFF,
+                    default => null,
+                };
+            };
+            try {
+                (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+            } catch (\Throwable) {
+            }
+            posix_kill(posix_getpid(), \SIGKILL); // no PHPUnit shutdown in the child
+        }
+
+        $deadline = microtime(true) + 3.0;
+        $done = 0;
+        while ($done === 0 && microtime(true) < $deadline) {
+            usleep(20_000);
+            $done = pcntl_waitpid($child, $status, \WNOHANG);
+        }
+        if ($done === 0) {
+            posix_kill($child, \SIGKILL);
+            pcntl_waitpid($child, $status);
+        }
+        fclose($terminal);
+        unlink($fifo);
+
+        self::assertSame($child, $done, 'the drain returned without waiting for more input');
+    }
+
     /** Review, core#336: a drain that fails keeps neither the terminal nor the signals from coming back, and the read still ends aborted. */
     #[Test]
     public function a_drain_that_fails_still_gives_everything_back(): void
