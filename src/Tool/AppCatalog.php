@@ -35,8 +35,13 @@ final class AppCatalog
     /** @var array<string, ?string> */
     private array $owners = [];
 
-    /** @var array<class-string, string> a twin's class => its entry, so a route under it is refused, not unmanaged */
-    private array $twinEntries = [];
+    /**
+     * A refused app's class => its entry (a twin, or an app whose attribute could not be built
+     * but names an entry), so a route under it is refused, not unmanaged.
+     *
+     * @var array<class-string, string>
+     */
+    private array $brokenEntries = [];
 
     /**
      * @param list<class-string>|null $classes the classes to read instead of discovering them (tests)
@@ -107,29 +112,38 @@ final class AppCatalog
     /**
      * The app whose entry path $path is, or is under; the longest such path wins.
      *
-     * A twin's entry path counts too: a route under it belongs to an app the catalog cannot
-     * vouch for, so it is refused like the twin itself, not left unmanaged (review, Fable).
+     * A refused app's entry path counts too, a twin's or an unreadable app's: a route under it
+     * belongs to an app the catalog cannot vouch for, so it is refused like that app, not left
+     * unmanaged (review, Fable; core#337). On paths of one length the refused entry wins.
      *
-     * @throws UnknownAppException when the longest entry path $path is under is a twin's
+     * An app whose entry is the root, `/`, owns `/` itself and nothing under it: every route of
+     * a site is under `/`, and one app owning them all would let it turn the whole site off.
+     *
+     * @throws UnknownAppException when the longest entry path $path is under is a refused app's
      */
     public function appAt(string $path): ?string
     {
+        $listed = $this->apps(); // builds the catalog, refused entries included
+        // Refused entries first: a listed one of the same length then does not displace them.
         $entries = [];
-        foreach ($this->apps() as $name => $entry) {
-            $entries[] = [$entry['app']->entry, $name, null];
-        }
-        foreach ($this->twinEntries as $class => $entry) {
+        foreach ($this->brokenEntries as $class => $entry) {
             $entries[] = [$entry, null, $class];
         }
+        foreach ($listed as $name => $entry) {
+            $entries[] = [$entry['app']->entry, (string) $name, null];
+        }
         $found = null;
-        $length = 0;
-        foreach ($entries as [$entry, $name, $twin]) {
+        $length = -1;
+        foreach ($entries as [$entry, $name, $refused]) {
             $entryPath = rtrim((string) parse_url($entry, PHP_URL_PATH), '/');
-            if ($entryPath === '' || strlen($entryPath) <= $length) {
+            if (strlen($entryPath) <= $length) {
                 continue;
             }
-            if ($path === $entryPath || str_starts_with($path, $entryPath . '/')) {
-                $found = [$name, $twin];
+            $under = $entryPath === ''
+                ? rtrim($path, '/') === ''
+                : $path === $entryPath || str_starts_with($path, $entryPath . '/');
+            if ($under) {
+                $found = [$name, $refused];
                 $length = strlen($entryPath);
             }
         }
@@ -144,7 +158,10 @@ final class AppCatalog
     private function build(): array
     {
         $read = [];
+        /** @var array<string, list<class-string>> $unreadableNamed name it gives => unreadable apps */
+        $unreadableNamed = [];
         foreach ($this->classesWith(AsApp::class) as $class) {
+            $attributes = [];
             try {
                 $attributes = (new ReflectionClass($class))->getAttributes(AsApp::class);
                 if ($attributes !== []) {
@@ -153,6 +170,17 @@ final class AppCatalog
             } catch (\Throwable $e) {
                 $this->broken[$class] = sprintf('%s is an app that cannot be read: %s', $class, $e->getMessage());
                 StaticLoggerBridge::warning('tool', 'An app cannot be read; its routes and tools are refused', ['class' => $class, 'exception' => $e::class, 'message' => $e->getMessage()]);
+                // What the attribute says, unbuilt: its entry keeps its routes refused, and its
+                // name keeps a readable app of that name from taking its rows (review, core#337).
+                $arguments = $attributes !== [] ? $attributes[0]->getArguments() : [];
+                $entry = $arguments['entry'] ?? $arguments[2] ?? null;
+                if (is_string($entry)) {
+                    $this->brokenEntries[$class] = $entry;
+                }
+                $name = $arguments['name'] ?? $arguments[0] ?? null;
+                if (is_string($name)) {
+                    $unreadableNamed[$name][] = $class;
+                }
             }
         }
 
@@ -162,14 +190,18 @@ final class AppCatalog
             $byName[$app->name][] = $class;
         }
         $apps = [];
-        foreach ($byName as $name => $classes) {
-            if (count($classes) > 1) {
-                sort($classes);
+        foreach ($byName as $key => $classes) {
+            // An array key that reads as a number turns into an int: the name is the string.
+            $name = (string) $key;
+            $others = $unreadableNamed[$name] ?? [];
+            if (count($classes) > 1 || $others !== []) {
+                $all = [...$classes, ...$others];
+                sort($all);
                 foreach ($classes as $class) {
-                    $this->twinEntries[$class] = $read[$class]->entry;
-                    $this->broken[$class] = sprintf("The app name '%s' is taken by %s; one name, one app, so none of them opens.", $name, implode(' and ', $classes));
+                    $this->brokenEntries[$class] = $read[$class]->entry;
+                    $this->broken[$class] = sprintf("The app name '%s' is taken by %s; one name, one app, so none of them opens.", $name, implode(' and ', $all));
                 }
-                StaticLoggerBridge::error('tool', 'Two apps share one name; both are refused', ['name' => $name, 'classes' => $classes]);
+                StaticLoggerBridge::error('tool', 'Two apps share one name; both are refused', ['name' => $name, 'classes' => $all]);
                 continue;
             }
             $apps[$name] = ['class' => $classes[0], 'app' => $read[$classes[0]]];
@@ -219,7 +251,12 @@ final class AppCatalog
         if ($part === []) {
             return null;
         }
-        $target = $part[0]->newInstance()->app;
+        try {
+            $target = $part[0]->newInstance()->app;
+        } catch (\Throwable $e) {
+            // A malformed #[PartOfApp] stays with its class, as an unknown app (review, core#337).
+            throw new UnknownAppException(sprintf('%s has a #[PartOfApp] that cannot be read: %s', $class, $e->getMessage()));
+        }
         if (!isset($this->names[$target])) {
             throw new UnknownAppException(sprintf('%s says it is part of %s, which is no app the catalog lists (#[AsApp]).', $class, $target));
         }

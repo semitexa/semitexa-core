@@ -72,6 +72,61 @@ final class AppCatalogTest extends TestCase
         self::assertSame(['notes', null], [$catalog->appOf(CatalogShellPayload::class, '/os/app/notes/1'), $catalog->appAt('/os/app/settingsx')]);
     }
 
+    /** Review, core#337: on entry paths of one length a listed app did not displace a twin's. */
+    #[Test]
+    public function a_twins_entry_is_not_masked_by_a_listed_app_of_the_same_length(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogSharedNotesApp::class, CatalogSharedSettingsApp::class, CatalogSettingsTwinApp::class]);
+
+        try {
+            $catalog->appAt('/shared/save');
+            self::fail('/shared/save was given to shared-notes');
+        } catch (UnknownAppException $e) {
+            self::assertSame("The app name 'settings' is taken by " . CatalogSettingsTwinApp::class . ' and ' . CatalogSharedSettingsApp::class . '; one name, one app, so none of them opens.', $e->getMessage());
+        }
+    }
+
+    /**
+     * Review, core#337: an app whose attribute cannot be built keeps its routes refused and its
+     * name, so a readable app of that name does not take its rows.
+     */
+    #[Test]
+    public function an_unreadable_app_keeps_its_routes_and_its_name(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogUnreadableApp::class, CatalogUnreadableNameApp::class, CatalogNotesApp::class]);
+
+        self::assertSame(['notes'], array_keys($catalog->apps()));
+        foreach ([[CatalogShellPayload::class, '/os/app/unreadable/list'], [CatalogUnreadableNameApp::class, null]] as [$class, $path]) {
+            try {
+                $catalog->appOf($class, $path);
+                self::fail($class . ' at ' . $path . ' was given an app');
+            } catch (UnknownAppException $e) {
+                self::assertStringStartsWith($class === CatalogShellPayload::class ? CatalogUnreadableApp::class . ' is an app that cannot be read: ' : "The app name 'unreadable' is taken by " . CatalogUnreadableApp::class . ' and ' . CatalogUnreadableNameApp::class . ';', $e->getMessage());
+            }
+        }
+    }
+
+    /** Review, core#337: a root entry owns `/` alone, a numeric name stays a string, a malformed part is a problem. */
+    #[Test]
+    public function a_root_entry_a_numeric_name_and_a_malformed_part(): void
+    {
+        $catalog = new AppCatalog(classes: [CatalogRootApp::class, CatalogNumericApp::class, CatalogNotesApp::class, CatalogMalformedPartPayload::class]);
+
+        self::assertSame(
+            ['home', 'home', null, 'notes', '123', '123'],
+            [
+                $catalog->appAt('/'),
+                $catalog->appOf(CatalogShellPayload::class, '/'),
+                $catalog->appAt('/os/shell'),
+                $catalog->appAt('/os/app/notes/1'),
+                $catalog->appOf(CatalogNumericApp::class),
+                $catalog->appAt('/numbers/7'),
+            ],
+        );
+        self::assertSame([CatalogMalformedPartPayload::class], array_keys($catalog->problems()));
+        self::assertStringStartsWith(CatalogMalformedPartPayload::class . ' has a #[PartOfApp] that cannot be read: ', $catalog->problems()[CatalogMalformedPartPayload::class]);
+    }
+
     #[Test]
     public function an_app_that_cannot_be_read_is_refused_not_dropped(): void
     {
@@ -175,5 +230,36 @@ final class CatalogShellPayload
 
 #[PartOfApp(CatalogShellPayload::class)]
 final class CatalogStrayPayload
+{
+}
+
+#[AsApp(name: 'shared-notes', title: 'Shared notes', entry: '/shared')]
+final class CatalogSharedNotesApp
+{
+}
+
+#[AsApp(name: 'settings', title: 'Settings', entry: '/shared')]
+final class CatalogSharedSettingsApp
+{
+}
+
+#[AsApp(name: 'unreadable', title: 'A readable app of the unreadable one\'s name', entry: '/os/app/other')]
+final class CatalogUnreadableNameApp
+{
+}
+
+#[AsApp(name: 'home', title: 'Home', entry: '/')]
+final class CatalogRootApp
+{
+}
+
+#[AsApp(name: '123', title: 'Numbers', entry: '/numbers')]
+final class CatalogNumericApp
+{
+}
+
+/** @phpstan-ignore-next-line a malformed attribute on purpose: it names no app */
+#[PartOfApp(application: CatalogNotesApp::class)]
+final class CatalogMalformedPartPayload
 {
 }

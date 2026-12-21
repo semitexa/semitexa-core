@@ -27,8 +27,10 @@ use Semitexa\Core\Log\StaticLoggerBridge;
  * The answer is the site's, not the role's: a caller keeps the ceilings it had (a member is
  * offered only what is for members, an editor only content), so a grant never lifts anyone.
  *
- * A store that cannot be read refuses everyone but the owner: a site that restricted an app
- * must not open it to all because a table was down.
+ * A store that cannot be read never opens more than it would have: a failed read of the site's
+ * state refuses everyone but the owner; a failed read of the grants refuses the accounts that
+ * needed one, while the site's admins and credentials still open a restricted app, as they do
+ * without a grant. A site that restricted an app must not open it to all because a table was down.
  */
 final readonly class AppAccessRule
 {
@@ -109,12 +111,16 @@ final readonly class AppAccessRule
 
     private static function unreadable(AsApp $app, string $tenantId, \Throwable $e): AppAccessDecision
     {
-        StaticLoggerBridge::error('tool', 'App access could not be read; the app is refused', [
-            'app' => $app->name,
-            'tenant' => $tenantId,
-            'exception' => $e::class,
-            'message' => $e->getMessage(),
-        ]);
+        try {
+            StaticLoggerBridge::error('tool', 'App access could not be read; the app is refused', [
+                'app' => $app->name,
+                'tenant' => $tenantId,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+        } catch (\Throwable) {
+            // A logger that fails too must not turn the refusal into an error (review, core#337).
+        }
 
         return AppAccessDecision::Refused;
     }
