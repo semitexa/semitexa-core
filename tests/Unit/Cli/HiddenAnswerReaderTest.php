@@ -154,6 +154,43 @@ final class HiddenAnswerReaderTest extends TestCase
         fclose($typing);
     }
 
+    /** Review, core#336: a drain that fails keeps neither the terminal nor the signals from coming back, and the read still ends aborted. */
+    #[Test]
+    public function a_drain_that_fails_still_gives_everything_back(): void
+    {
+        $seen = 0;
+        $handler = static function () use (&$seen): void {
+            ++$seen;
+        };
+        pcntl_signal(\SIGINT, $handler);
+        $stty = function (string $arguments): ?string {
+            if ($arguments === '-a') {
+                posix_kill(posix_getpid(), \SIGINT);
+            }
+            $this->stty[] = $arguments;
+            if ($arguments === '-icanon min 0 time 0') {
+                throw new \Error('Call to undefined function stream_set_blocking()');
+            }
+
+            return match ($arguments) {
+                '-g' => "saved-state\n",
+                '-a' => self::ECHO_OFF,
+                default => null,
+            };
+        };
+
+        try {
+            (new HiddenAnswerReader($this->terminal('typed'), $stty, true))->read(new BufferedOutput(), 'Token: ');
+            self::fail('read');
+        } catch (\Semitexa\Core\Cli\HiddenAnswerAborted $e) {
+            self::assertSame('the answer was interrupted.', $e->getMessage());
+        }
+
+        self::assertSame("'saved-state' 2>/dev/null || stty sane", end($this->stty), 'the saved settings came back last');
+        self::assertSame(1, $seen, 'the caller\'s handler got its signal');
+        self::assertSame($handler, pcntl_signal_get_handler(\SIGINT));
+    }
+
     /** Review, core#333: every signal that came is handed on, an ignored SIGINT does not swallow a SIGTERM before it. */
     #[Test]
     public function every_signal_that_came_during_the_read_is_handed_on(): void

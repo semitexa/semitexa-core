@@ -100,7 +100,11 @@ final class HiddenAnswerReader
             $failure = $e;
         }
         if ($this->interruptedBy !== []) {
-            $this->drainTyped();
+            try {
+                $this->drainTyped();
+            } catch (\Throwable) {
+                // Optional cleanup: nothing it fails on keeps the terminal or the signals from coming back below (review, core#336).
+            }
         }
         // Whatever happened above, an interrupt included: the terminal, the handlers and the mode
         // are given back first, and only then does a signal go on to the caller's handler.
@@ -206,8 +210,9 @@ final class HiddenAnswerReader
     {
         // Non-blocking while it drains: should the mode change not take, no read waits for a line
         // end, and restore() and the caller's handler still come (review, core#336).
-        $blocking = stream_get_meta_data($this->stream)['blocked'];
+        $blocking = null;
         try {
+            $blocking = stream_get_meta_data($this->stream)['blocked'];
             ($this->stty)('-icanon min 0 time 0');
             stream_set_blocking($this->stream, false);
             for ($dropped = 0; $dropped < self::DRAIN_LIMIT;) {
@@ -226,7 +231,13 @@ final class HiddenAnswerReader
         } catch (\Throwable) {
             // Best effort: the read is aborted either way, and restore() still runs.
         } finally {
-            @stream_set_blocking($this->stream, $blocking);
+            try {
+                if ($blocking !== null) {
+                    @stream_set_blocking($this->stream, $blocking);
+                }
+            } catch (\Throwable) {
+                // A CLI that disabled it: the mode stays, the read still ends aborted (review, core#336).
+            }
         }
     }
 
