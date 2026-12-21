@@ -270,7 +270,7 @@ final class HiddenAnswerReaderTest extends TestCase
             self::assertSame('the answer was interrupted.', $e->getMessage());
         }
 
-        self::assertSame("'saved-state' 2>/dev/null || stty sane", end($this->stty), 'the saved settings came back last');
+        self::assertSame(['-g', '-echo', '-a', '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"], $this->stty, 'the drain ran and failed, then the saved settings came back last (review, core#336)');
         self::assertSame(1, $seen, 'the caller\'s handler got its signal');
         self::assertSame($handler, pcntl_signal_get_handler(\SIGINT));
     }
