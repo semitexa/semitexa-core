@@ -162,14 +162,17 @@ final class HiddenAnswerReaderTest extends TestCase
     #[Test]
     public function the_drain_never_waits_on_a_plain_stream_with_bytes_held(): void
     {
-        $fifo = sys_get_temp_dir() . '/hidden-answer-' . getmypid() . '-' . bin2hex(random_bytes(4));
+        // A directory only this user reaches: no other user can plant a link where the report is written (review, core#336).
+        $dir = sys_get_temp_dir() . '/hidden-answer-' . getmypid() . '-' . bin2hex(random_bytes(8));
+        self::assertTrue(mkdir($dir, 0700));
+        $fifo = $dir . '/terminal';
         self::assertTrue(posix_mkfifo($fifo, 0600));
         $terminal = fopen($fifo, 'r+'); // r+: a writer stays open, so a read past the bytes waits, as a terminal does
         self::assertIsResource($terminal);
         fwrite($terminal, "earlier line\nrest-of-secret");
         self::assertSame("earlier line\n", fgets($terminal), 'PHP now holds the rest');
         // In a child: a drain that waits would hang this run, not fail it. The child says what it saw.
-        $report = $fifo . '.report';
+        $report = $dir . '/report.json';
         $child = pcntl_fork();
         self::assertNotSame(-1, $child);
         if ($child === 0) {
@@ -218,6 +221,7 @@ final class HiddenAnswerReaderTest extends TestCase
         unlink($fifo);
         $seen = is_file($report) ? json_decode((string) file_get_contents($report), true) : null;
         @unlink($report);
+        rmdir($dir);
 
         self::assertSame($child, $done, 'the drain returned without waiting for more input');
         self::assertSame(['ended' => HiddenAnswerAborted::class, 'drained' => true, 'held' => 0, 'left' => ''], $seen, 'aborted, drained, and nothing of the answer left');
