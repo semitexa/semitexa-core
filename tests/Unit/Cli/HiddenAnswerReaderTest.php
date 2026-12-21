@@ -214,6 +214,61 @@ final class HiddenAnswerReaderTest extends TestCase
     }
 
     /**
+     * Review, core#338: a second signal during that late drain waits until the saved settings are
+     * back. In a child, with the default handler: the signal ends it, and what its terminal was
+     * told is in a file by then.
+     */
+    #[Test]
+    #[RequiresFunction('pcntl_sigprocmask')]
+    #[RequiresFunction('pcntl_sigtimedwait')]
+    public function a_second_signal_during_the_late_drain_waits_for_the_saved_settings(): void
+    {
+        $this->scratch = sys_get_temp_dir() . '/hidden-answer-' . bin2hex(random_bytes(6));
+        mkdir($this->scratch, 0o700);
+        $log = $this->scratch . '/stty';
+        $terminal = $this->terminal("s3cret\nrest-of-secret\n");
+        $child = pcntl_fork();
+        if ($child === -1) {
+            self::fail('no child could be started');
+        }
+        if ($child === 0) {
+            pcntl_signal(\SIGINT, static function (): void {
+            });
+            pcntl_signal(\SIGTERM, \SIG_DFL);
+            $given = false;
+            $stty = static function (string $arguments) use ($log, &$given): ?string {
+                file_put_contents($log, $arguments . "\n", \FILE_APPEND);
+                if (str_starts_with($arguments, "'saved-state'") && !$given) {
+                    $given = true;
+                    posix_kill(posix_getpid(), \SIGINT);
+                }
+                if (str_starts_with($arguments, '-icanon')) {
+                    posix_kill(posix_getpid(), \SIGTERM);
+                }
+
+                return match ($arguments) {
+                    '-g' => "saved-state\n",
+                    '-a' => self::ECHO_OFF,
+                    default => null,
+                };
+            };
+            try {
+                (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
+            } catch (\Throwable) {
+            }
+            // Not reached: SIGTERM ends the child. SIGKILL, so that PHPUnit's own shutdown never runs here.
+            posix_kill(posix_getpid(), \SIGKILL);
+        }
+        pcntl_waitpid($child, $status);
+
+        self::assertSame(
+            [\SIGTERM, ['-g', '-echo', '-a', "'saved-state' 2>/dev/null || stty sane", '-icanon min 0 time 0', "'saved-state' 2>/dev/null || stty sane"]],
+            [is_int($status) ? pcntl_wtermsig($status) : null, file($log, \FILE_IGNORE_NEW_LINES)],
+            'the second signal ended the process only once the saved settings were back',
+        );
+    }
+
+    /**
      * Review, core#336: on a plain stream (a FIFO here, as STDIN is one), a read longer than what PHP
      * holds goes on to the descriptor and waits for more. The drain asks for no more than is there.
      */
