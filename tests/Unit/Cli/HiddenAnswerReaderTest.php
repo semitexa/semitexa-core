@@ -168,13 +168,16 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertIsResource($terminal);
         fwrite($terminal, "earlier line\nrest-of-secret");
         self::assertSame("earlier line\n", fgets($terminal), 'PHP now holds the rest');
-        // In a child: a drain that waits would hang this run, not fail it.
+        // In a child: a drain that waits would hang this run, not fail it. The child says what it saw.
+        $report = $fifo . '.report';
         $child = pcntl_fork();
         self::assertNotSame(-1, $child);
         if ($child === 0) {
             pcntl_signal(\SIGINT, static function (): void {
             });
-            $stty = static function (string $arguments): ?string {
+            $calls = [];
+            $stty = static function (string $arguments) use (&$calls): ?string {
+                $calls[] = $arguments;
                 if ($arguments === '-a') {
                     posix_kill(posix_getpid(), \SIGINT);
                 }
@@ -185,10 +188,19 @@ final class HiddenAnswerReaderTest extends TestCase
                     default => null,
                 };
             };
+            $ended = 'no exception';
             try {
                 (new HiddenAnswerReader($terminal, $stty, true))->read(new BufferedOutput(), 'Token: ');
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                $ended = $e::class;
             }
+            stream_set_blocking($terminal, false);
+            file_put_contents($report, (string) json_encode([
+                'ended' => $ended,
+                'drained' => in_array('-icanon min 0 time 0', $calls, true),
+                'held' => stream_get_meta_data($terminal)['unread_bytes'],
+                'left' => (string) fread($terminal, 100),
+            ]));
             posix_kill(posix_getpid(), \SIGKILL); // no PHPUnit shutdown in the child
         }
 
@@ -204,8 +216,11 @@ final class HiddenAnswerReaderTest extends TestCase
         }
         fclose($terminal);
         unlink($fifo);
+        $seen = is_file($report) ? json_decode((string) file_get_contents($report), true) : null;
+        @unlink($report);
 
         self::assertSame($child, $done, 'the drain returned without waiting for more input');
+        self::assertSame(['ended' => HiddenAnswerAborted::class, 'drained' => true, 'held' => 0, 'left' => ''], $seen, 'aborted, drained, and nothing of the answer left');
     }
 
     /** Review, core#336: a drain that fails keeps neither the terminal nor the signals from coming back, and the read still ends aborted. */
