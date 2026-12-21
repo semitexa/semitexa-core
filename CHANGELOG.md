@@ -5,6 +5,23 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- App access: one rule says whether a person may open an app on a site.
+  - `AppAccessRule::decide($app, $subject, $tenantId)` answers `AppAccessDecision::Granted`, `Refused` or `Unmanaged`. `decideForSite($app, $tenantId)` asks whether the app is on the site at all, for a listing with no person.
+  - The rule reads what the site says from an `AppAccessInterface`: `AppSiteState::Off`, `On` or `Restricted`. For a restricted app it also reads whom the app is granted to, a person or one of their groups.
+  - The order is: an app not allowed is refused to all, an `operatorOnly` app is the owner's only, and the owner opens every app. An essential app, or one the site says nothing about, is `Unmanaged`, which means the module rule decides as before. A request whose site is unknown (`null`) is refused. A restricted app opens for the site's admins and credentials and for its grantees.
+  - The subject is built by `AppAccessSubject::account()`, `owner()`, `adminOf($id, $site)`, `siteCredential($site)` or `guest()`. Being an admin is bound to that one site.
+  - A decision never lifts a role's ceiling: callers keep their audience and role checks. A store that cannot be read opens no more than it would have: a failed read of the site's state refuses everyone but the owner, and a failed read of the grants refuses only the accounts that needed one.
+- `AppCatalog` lists the apps by name. Its `appOf($class, $routePath)` says which app a class or route belongs to.
+  - `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
+  - A mistake stays with its app. Two apps of one name, an app that cannot be read, or a `#[PartOfApp]` naming no app is listed by `problems()`. `appOf()` throws `UnknownAppException` for such a class, and for a route under the entry path of a twin or an unreadable app; a door refuses it. Neither twin is listed.
+  - Two apps on one entry path stay listed and are in `problems()`. A route there is refused unless its class has a `#[PartOfApp]`.
+- `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
+- A principal that a door's own user model cannot read, such as a desktop that signs nobody in or a service credential, says who it is through `AppAccessSubjectSourceInterface::appAccessSubject($tenantId)`. Any other principal is a guest.
+- Nothing changes until a package binds `AppAccessInterface`.
+
 ## 2026.12.17.1551 — 2026-12-17
 
 ### Added
