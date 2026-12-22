@@ -21,6 +21,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
 - A principal that a door's own user model cannot read, such as a desktop that signs nobody in or a service credential, says who it is through `AppAccessSubjectSourceInterface::appAccessSubject($tenantId)`. Any other principal is a guest.
 - Nothing changes until a package binds `AppAccessInterface`.
+- `Semitexa\Core\Tenant\TenantDirectoryInterface` says which tenants exist and which are active, for code that takes a tenant from somewhere other than the request. Where it is bound, a live stream of a tenant that was suspended after it opened is closed at its next update instead of going on.
 
 ## 2026.12.17.1551 — 2026-12-17
 

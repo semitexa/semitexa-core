@@ -34,7 +34,11 @@ use Semitexa\Core\Tenant\Layer\TenantLayerInterface;
 use Semitexa\Core\Tenant\Layer\TenantLayerValueInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Core\Tenant\DefaultTenantContext;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
+use Semitexa\Core\Tenant\Layer\OrganizationLayer;
+use Semitexa\Core\Tenant\Layer\OrganizationValue;
+use Semitexa\Core\Tenant\TenantDirectoryInterface;
 use Semitexa\Core\Tenant\TenancyBootstrapperInterface;
 use Semitexa\Core\Container\ExecutionContext;
 use Semitexa\Core\Container\ExecutionContextAwareContainerInterface;
@@ -282,6 +286,37 @@ final class ReRunUnitTest extends TestCase
         // coroutine each start clean instead of inheriting a foreign context.
         $this->assertContains($tenant, $store->setHistory, 'Tenant context is re-established from the immutable block for the duration of the re-run.');
         $this->assertNull($store->current, 'The pre-re-run (empty) slot is restored after the run.');
+    }
+
+    /**
+     * tk-tenancy-restored-tenant-still-active: a site suspended while a stream is open gets no more
+     * of its data, as its next request is refused. The default tenant is in no directory.
+     */
+    public function testAStreamOfATenantThatIsNoLongerActiveIsTerminated(): void
+    {
+        $handler = new ReRunSpyHandler(new ReRunCounter());
+        $directory = new ReRunFakeTenantDirectory(['acme']);
+        $store = new ReRunFakeTenantStore();
+        [$reRunner] = $this->makeReRunner(handler: $handler, extraBindings: [
+            TenantContextStoreInterface::class  => $store,
+            TenancyBootstrapperInterface::class => new ReRunFakeEnabledTenancy(),
+            TenantDirectoryInterface::class     => $directory,
+        ]);
+        $run = fn (TenantContextInterface $tenant): ReRunResult => $reRunner->reRun($this->makeContext(cookies: ['sid' => 'sid-alice'], tenant: $tenant));
+        $acme = new DefaultTenantContext();
+        $acme->setLayer(new OrganizationLayer(), new OrganizationValue('acme'));
+
+        $active = $run($acme);
+        $directory->active = [];
+        $stores = count($store->setHistory);
+        $suspended = $run($acme);
+
+        $this->assertSame([false, true], [$active->isTerminated(), $suspended->isTerminated()]);
+        $this->assertSame('The tenant of this stream is no longer active.', $suspended->getReason());
+        $this->assertSame([1, $stores], [$handler->calls, count($store->setHistory)], 'nothing is read, and the tenant is not entered');
+
+        $this->assertFalse($run(new ReRunFakeTenantContext())->isTerminated(), 'the default tenant is not asked about');
+        $this->assertSame(['acme', 'acme'], $directory->asked);
     }
 
     /**
@@ -742,6 +777,29 @@ final class ReRunFakeTenantContext implements TenantContextInterface
     public function hasLayer(TenantLayerInterface $layer): bool
     {
         return false;
+    }
+}
+
+final class ReRunFakeTenantDirectory implements TenantDirectoryInterface
+{
+    /** @var list<string> */
+    public array $asked = [];
+
+    /** @param list<string> $active */
+    public function __construct(public array $active)
+    {
+    }
+
+    public function exists(string $tenantId): bool
+    {
+        return true;
+    }
+
+    public function isActive(string $tenantId): bool
+    {
+        $this->asked[] = $tenantId;
+
+        return in_array($tenantId, $this->active, true);
     }
 }
 

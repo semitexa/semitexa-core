@@ -7,7 +7,10 @@ namespace Semitexa\Core\Pipeline\ReRun;
 use Psr\Container\ContainerInterface;
 use Semitexa\Core\Pipeline\RouteExecutor;
 use Semitexa\Core\Server\AfterResponse;
+use Semitexa\Core\Tenant\TenantContextAccess;
+use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextStoreInterface;
+use Semitexa\Core\Tenant\TenantDirectoryInterface;
 
 /**
  * Default {@see ReRunnerInterface} — re-establishes the per-tick execution context
@@ -21,7 +24,8 @@ use Semitexa\Core\Tenant\TenantContextStoreInterface;
  *  1. **Tenant context** — re-installed into the request-scoped store from the
  *     immutable {@see ReRunContext::getTenantContext()} (the core-local equivalent
  *     of `TenantContext::fromQueuePayload()` — see {@see ReRunContext}). Never read
- *     from the cached DTO.
+ *     from the cached DTO. A tenant that was suspended since the stream opened is
+ *     TERMINATE, as its next request would be refused.
  *  2. **Request** — rebuilt from the connect-time snapshot
  *     ({@see ReRunContext::rebuildRequest()}); its session cookie is the identity
  *     source the re-auth resolves the live subject from each run.
@@ -47,6 +51,9 @@ final class RouteReRunner implements ReRunnerInterface
         //    restored afterwards. No-op when the stream ran without a captured
         //    context or no tenant store is bound (CLI / test / no-tenancy).
         $tenantContext = $context->getTenantContext();
+        if (!$this->isServed($tenantContext)) {
+            return ReRunResult::terminate('The tenant of this stream is no longer active.');
+        }
         $swappedStore = null;
         $previousContext = null;
         if ($tenantContext !== null && $this->container->has(TenantContextStoreInterface::class)) {
@@ -99,5 +106,18 @@ final class RouteReRunner implements ReRunnerInterface
                 }
             }
         }
+    }
+
+    /** Whether the stream's tenant is still served; the default one always is, and so is any where nobody keeps a list. */
+    private function isServed(?TenantContextInterface $tenant): bool
+    {
+        $tenantId = TenantContextAccess::tenantId($tenant);
+        if ($tenantId === null || !$this->container->has(TenantDirectoryInterface::class)) {
+            return true;
+        }
+        /** @var TenantDirectoryInterface $directory */
+        $directory = $this->container->get(TenantDirectoryInterface::class);
+
+        return $directory->isActive($tenantId);
     }
 }
