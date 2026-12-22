@@ -62,10 +62,25 @@ final class HiddenAnswerReader
 
         return new self(
             STDIN,
-            // No shell_exec (disable_functions): nothing is read, so the read is refused, never an Error.
-            static fn (string $arguments): ?string => !function_exists('shell_exec') || ($out = shell_exec('stty ' . $arguments . ' 2>/dev/null')) === false ? null : $out,
+            self::stty(...),
             function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && function_exists('pcntl_signal_dispatch') && function_exists('pcntl_signal_get_handler') && function_exists('posix_kill') && function_exists('posix_getpid'),
         );
+    }
+
+    /**
+     * Runs stty. A Ctrl-C goes to every process of the terminal's foreground group, this shell and
+     * stty included: both ignore it, or the saved settings could stay unset while this process
+     * holds the signal back (review, core#338). An ignored signal stays ignored across exec.
+     */
+    private static function stty(string $arguments): ?string
+    {
+        // No shell_exec (disable_functions): nothing is read, so the read is refused, never an Error.
+        if (!function_exists('shell_exec')) {
+            return null;
+        }
+        $out = shell_exec("trap '' INT QUIT TERM; stty " . $arguments . ' 2>/dev/null');
+
+        return $out === false ? null : $out;
     }
 
     /**

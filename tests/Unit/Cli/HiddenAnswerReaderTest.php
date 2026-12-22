@@ -879,6 +879,25 @@ final class HiddenAnswerReaderTest extends TestCase
         self::assertFalse(pcntl_async_signals());
     }
 
+    /** Review, core#338: a signal sent to the whole foreground group does not stop the command that gives the terminal back. */
+    #[Test]
+    public function a_signal_to_the_group_does_not_stop_stty(): void
+    {
+        $this->scratch = sys_get_temp_dir() . '/hidden-answer-' . bin2hex(random_bytes(6));
+        mkdir($this->scratch, 0o700);
+        file_put_contents($this->scratch . '/stty', "#!/bin/sh\nfor s in INT QUIT TERM; do kill -\$s \$\$; done\necho \"set \$*\"\n");
+        chmod($this->scratch . '/stty', 0o700);
+        $path = (string) getenv('PATH');
+        putenv('PATH=' . $this->scratch . ':' . $path);
+        try {
+            $said = (new \ReflectionMethod(HiddenAnswerReader::class, 'stty'))->invoke(null, 'saved-state');
+        } finally {
+            putenv('PATH=' . $path);
+        }
+
+        self::assertSame("set saved-state\n", $said);
+    }
+
     /** Review, core#333: QuestionHelper::disableStty() holds for an injected reader too, not only forStdin()'s. */
     #[Test]
     public function an_injected_reader_honours_the_stty_opt_out(): void
