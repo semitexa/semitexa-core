@@ -36,7 +36,7 @@ final class AppCatalog
     /** @var array<string, string> class => what is wrong with it */
     private array $broken = [];
 
-    /** @var array<string, ?string> */
+    /** @var array<string, string|false|null> class => its app; false: said to be of no app; null: says nothing */
     private array $owners = [];
 
     /** @var array<string, string> entry path => the listed app that owns it */
@@ -104,7 +104,7 @@ final class AppCatalog
     /**
      * The name of the app $class belongs to: the app it is, the one its #[PartOfApp] names (the
      * attribute wins over the path), or the one whose entry path $routePath is or starts under.
-     * Null: no app's, which no site manages.
+     * Null: no app's, which no site manages; #[PartOfApp(null)] says so for a route under an entry path.
      *
      * @param class-string $class
      * @throws UnknownAppException when the class is an app or part of one the catalog cannot vouch for
@@ -124,7 +124,12 @@ final class AppCatalog
             throw new UnknownAppException($this->broken[$class]);
         }
 
-        return $this->owners[$class] ?? ($routePath === null ? null : $this->appAt($routePath));
+        $owner = $this->owners[$class];
+        if ($owner === false) {
+            return null;
+        }
+
+        return $owner ?? ($routePath === null ? null : $this->appAt($routePath));
     }
 
     /**
@@ -336,7 +341,7 @@ final class AppCatalog
      * @param class-string $class
      * @throws UnknownAppException
      */
-    private function declaredApp(string $class): ?string
+    private function declaredApp(string $class): string|false|null
     {
         if (isset($this->names[$class])) {
             return $this->names[$class];
@@ -358,6 +363,9 @@ final class AppCatalog
         } catch (\Throwable $e) {
             // A malformed #[PartOfApp] stays with its class, as an unknown app (review, core#337).
             throw new UnknownAppException(sprintf('%s has a #[PartOfApp] that cannot be read: %s', $class, $e->getMessage()));
+        }
+        if ($target === null) {
+            return false;
         }
         $target = self::asDeclared($target);
         if (!isset($this->names[$target])) {

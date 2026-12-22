@@ -55,6 +55,18 @@ final class AppCatalogTest extends TestCase
         }
     }
 
+    /** tk-app-public-route-under-entry: an app that was off took a published page's images along. */
+    #[Test]
+    public function a_class_that_says_it_is_of_no_app_is_not_given_one_by_its_route(): void
+    {
+        $catalog = $this->catalog([CatalogPublicImagePayload::class]);
+
+        self::assertSame('notes', $catalog->appOf(CatalogShellPayload::class, '/os/app/notes/media/1'));
+        self::assertNull($catalog->appOf(CatalogPublicImagePayload::class, '/os/app/notes/media/1'));
+        self::assertNull($catalog->appOf(CatalogPublicImagePayload::class));
+        self::assertSame([], $catalog->problems());
+    }
+
     /** Review, Fable: a route under a twin's entry path with no #[PartOfApp] passed as no app's. */
     #[Test]
     public function a_route_under_a_twins_entry_path_is_refused_too(): void
@@ -367,6 +379,11 @@ final class CatalogUnreadableApp
 
 #[PartOfApp(CatalogNotesApp::class)]
 final class CatalogNotesSavePayload
+{
+}
+
+#[PartOfApp(null)]
+final class CatalogPublicImagePayload
 {
 }
 
