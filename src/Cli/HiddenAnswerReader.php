@@ -62,10 +62,25 @@ final class HiddenAnswerReader
 
         return new self(
             STDIN,
-            // No shell_exec (disable_functions): nothing is read, so the read is refused, never an Error.
-            static fn (string $arguments): ?string => !function_exists('shell_exec') || ($out = shell_exec('stty ' . $arguments . ' 2>/dev/null')) === false ? null : $out,
+            self::stty(...),
             function_exists('pcntl_signal') && function_exists('pcntl_async_signals') && function_exists('pcntl_signal_dispatch') && function_exists('pcntl_signal_get_handler') && function_exists('posix_kill') && function_exists('posix_getpid'),
         );
+    }
+
+    /**
+     * Runs stty. A Ctrl-C goes to every process of the terminal's foreground group, this shell and
+     * stty included: both ignore it, or the saved settings could stay unset while this process
+     * holds the signal back (review, core#338). An ignored signal stays ignored across exec.
+     */
+    private static function stty(string $arguments): ?string
+    {
+        // No shell_exec (disable_functions): nothing is read, so the read is refused, never an Error.
+        if (!function_exists('shell_exec')) {
+            return null;
+        }
+        $out = shell_exec("trap '' INT QUIT TERM; stty " . $arguments . ' 2>/dev/null');
+
+        return $out === false ? null : $out;
     }
 
     /**
@@ -99,7 +114,8 @@ final class HiddenAnswerReader
         } catch (\Throwable $e) {
             $failure = $e;
         }
-        if ($this->interruptedBy !== []) {
+        $drained = $this->interruptedBy !== [];
+        if ($drained) {
             try {
                 $this->drainTyped();
             } catch (\Throwable) {
@@ -109,7 +125,7 @@ final class HiddenAnswerReader
         // Whatever happened above, an interrupt included: the terminal, the handlers and the mode
         // are given back first, and only then does a signal go on to the caller's handler.
         try {
-            $this->restore();
+            $this->restore($drained);
         } catch (\Throwable $e) {
             // A caller's handler that ran as its signal arrived during restore, or the terminal
             // runner, threw: the read still ends aborted, with that as its cause.
@@ -306,8 +322,10 @@ final class HiddenAnswerReader
      * runner that fails, or a caller's handler a signal reaches once it is back (review, core#333).
      * Signals are not dispatched until the handlers are all back: the mode goes off first, and the
      * caller's own comes back last. The first exception is rethrown once everything is back.
+     *
+     * @param bool $drained whether what was typed and not read is dropped already
      */
-    private function restore(): void
+    private function restore(bool $drained): void
     {
         $thrown = null;
         // Ours are held back by the kernel through the handback, and those that came are taken as
@@ -324,38 +342,18 @@ final class HiddenAnswerReader
         if ($this->previousAsync !== null) {
             pcntl_async_signals(false);
         }
-        if ($this->savedTerminal !== null) {
-            try {
-                ($this->stty)(escapeshellarg($this->savedTerminal) . ' 2>/dev/null || stty sane');
-            } catch (\Throwable $e) {
-                $thrown = $e;
-            }
-            $this->savedTerminal = null;
+        $this->giveTerminalBack($thrown);
+        $this->collectQueued($held, $holding, $thrown);
+        // A signal that came during the give-back, its stty call included, found the line read and
+        // the rest of the secret still queued (tk-hidden-answer-drain-after-signal-in-restore). The
+        // drain leaves canonical mode, so it runs while the signals are still ours: one that ends
+        // the process could otherwise leave the shell that mode (review, core#338).
+        if (!$drained && $this->interruptedBy !== []) {
+            $this->drainTyped();
+            $this->giveTerminalBack($thrown);
+            $this->collectQueued($held, $holding, $thrown);
         }
-        // A signal that came while dispatch was off sits queued: dispatched here, our handler still
-        // takes it, so it ends the read as an interrupt instead of reaching the caller's handler at
-        // some later dispatch, after an answer was returned (review, core#333).
-        // A caller's handler for some other signal may run here and throw: kept, so the handlers and
-        // the mode below are still given back (review, core#333).
-        if ($this->previousHandlers !== []) {
-            try {
-                pcntl_signal_dispatch();
-                // @phpstan-ignore catch.neverThrown (the handlers it runs are what throw)
-            } catch (\Throwable $e) {
-                $thrown ??= $e;
-            }
-        }
-        if ($holding) {
-            // Taken before the handlers go back: pcntl_signal() unblocks the signal it sets, so one
-            // still held then would slip into PHP's own queue and reach the caller's handler later.
-            // One nanosecond: no wait, the least it takes (a zero timeout is a ValueError).
-            $info = [];
-            while (is_int($signal = pcntl_sigtimedwait($held, $info, 0, 1)) && $signal > 0) {
-                if (!in_array($signal, $this->interruptedBy, true)) {
-                    $this->interruptedBy[] = $signal;
-                }
-            }
-        }
+        $this->savedTerminal = null;
         foreach ($this->previousHandlers as $signal => $handler) {
             pcntl_signal($signal, is_int($handler) || is_callable($handler) ? $handler : \SIG_DFL);
         }
@@ -385,6 +383,52 @@ final class HiddenAnswerReader
         }
         if ($thrown !== null) {
             throw $thrown;
+        }
+    }
+
+    /** Puts the saved terminal settings back; the first exception is kept in $thrown. */
+    private function giveTerminalBack(?\Throwable &$thrown): void
+    {
+        if ($this->savedTerminal === null) {
+            return;
+        }
+        try {
+            ($this->stty)(escapeshellarg($this->savedTerminal) . ' 2>/dev/null || stty sane');
+        } catch (\Throwable $e) {
+            $thrown ??= $e;
+        }
+    }
+
+    /**
+     * Takes every signal of ours that came so far as an interrupt; the handlers are still ours.
+     *
+     * @param list<int> $held
+     */
+    private function collectQueued(array $held, bool $holding, ?\Throwable &$thrown): void
+    {
+        // A signal that came while dispatch was off sits queued: dispatched here, our handler still
+        // takes it, so it ends the read as an interrupt instead of reaching the caller's handler at
+        // some later dispatch, after an answer was returned (review, core#333).
+        // A caller's handler for some other signal may run here and throw: kept, so the handlers and
+        // the mode below are still given back (review, core#333).
+        if ($this->previousHandlers !== []) {
+            try {
+                pcntl_signal_dispatch();
+                // @phpstan-ignore catch.neverThrown (the handlers it runs are what throw)
+            } catch (\Throwable $e) {
+                $thrown ??= $e;
+            }
+        }
+        if ($holding) {
+            // Taken before the handlers go back: pcntl_signal() unblocks the signal it sets, so one
+            // still held then would slip into PHP's own queue and reach the caller's handler later.
+            // One nanosecond: no wait, the least it takes (a zero timeout is a ValueError).
+            $info = [];
+            while (is_int($signal = pcntl_sigtimedwait($held, $info, 0, 1)) && $signal > 0) {
+                if (!in_array($signal, $this->interruptedBy, true)) {
+                    $this->interruptedBy[] = $signal;
+                }
+            }
         }
     }
 }
