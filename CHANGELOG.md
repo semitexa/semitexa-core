@@ -15,7 +15,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   - The subject is built by `AppAccessSubject::account()`, `owner()`, `adminOf($id, $site)`, `siteCredential($site)` or `guest()`. Being an admin is bound to that one site.
   - A decision never lifts a role's ceiling: callers keep their audience and role checks. A store that cannot be read opens no more than it would have: a failed read of the site's state refuses everyone but the owner, and a failed read of the grants refuses only the accounts that needed one.
 - `AppCatalog` lists the apps by name. Its `appOf($class, $routePath)` says which app a class or route belongs to.
-  - `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path.
+  - `#[PartOfApp(NotesApp::class)]` names the app for a class whose route is not under the app's entry path. `#[PartOfApp(null)]` says a class is part of no app, for a public route under one: it stays open when the app is off.
   - A mistake stays with its app. Two apps of one name, an app that cannot be read, or a `#[PartOfApp]` naming no app is listed by `problems()`. `appOf()` throws `UnknownAppException` for such a class, and for a route under the entry path of a twin or an unreadable app; a door refuses it. Neither twin is listed.
   - Two apps on one entry path stay listed and are in `problems()`. A route there is refused unless its class has a `#[PartOfApp]`.
 - `#[AsApp]` takes `essential: true` for an app nobody may be shut out of, Settings first. A site's state for such an app is never read.
