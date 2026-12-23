@@ -19,7 +19,9 @@ readonly class CorsHandler
     public function handle(SwooleRequest $request, SwooleResponse $response): bool
     {
         $origin = $request->header['origin'] ?? null;
-        if ($origin === null) {
+        // A header sent twice arrives as an array. No browser sends two origins, so
+        // whoever did gets no CORS answer.
+        if (!is_string($origin)) {
             return false;
         }
 

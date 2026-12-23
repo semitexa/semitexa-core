@@ -8,12 +8,113 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Application;
 use Semitexa\Core\Environment;
+use Semitexa\Core\Log\LoggerInterface;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Core\Request;
 use Semitexa\Core\Server\SwooleBootstrap;
 use Semitexa\Core\HttpResponse;
+use Semitexa\Core\Tests\Support\StaticState;
+use Semitexa\Core\Tests\Support\ThrowingLogger;
+use Swoole\Http\Request as SwooleRequest;
+use Swoole\Http\Response as SwooleResponse;
 
 final class SwooleBootstrapTest extends TestCase
 {
+    /** Whatever a handler before the app throws is answered and logged; uncaught it ended the worker. */
+    #[Test]
+    public function an_error_before_the_app_is_a_plain_500_unless_the_answer_is_over(): void
+    {
+        $log = new class implements LoggerInterface {
+            /** @var list<array{string, mixed}> */
+            public array $said = [];
+
+            public function error(string $message, array $context = []): void
+            {
+                $this->said[] = [$message, $context['message'] ?? null];
+            }
+
+            public function critical(string $message, array $context = []): void
+            {
+            }
+
+            public function warning(string $message, array $context = []): void
+            {
+            }
+
+            public function info(string $message, array $context = []): void
+            {
+            }
+
+            public function notice(string $message, array $context = []): void
+            {
+            }
+
+            public function debug(string $message, array $context = []): void
+            {
+            }
+        };
+        $before = StaticState::snapshot(StaticLoggerBridge::class);
+        StaticLoggerBridge::set($log);
+        try {
+            $open = $this->responseSpy(writable: true);
+            SwooleBootstrap::answerUncaught(new \TypeError('must be of type string'), new SwooleRequest(), $open);
+            $over = $this->responseSpy(writable: false);
+            SwooleBootstrap::answerUncaught(new \TypeError('too late'), new SwooleRequest(), $over);
+        } finally {
+            StaticState::restore($before);
+        }
+
+        self::assertSame([500, 'Internal Server Error'], [$open->statusCode, $open->body]);
+        self::assertSame([null, null], [$over->statusCode, $over->body]);
+        self::assertSame([['A request failed before the app', 'must be of type string'], ['A request failed before the app', 'too late']], $log->said);
+    }
+
+    #[Test]
+    public function an_error_before_the_app_is_answered_even_when_logging_it_fails(): void
+    {
+        $response = $this->responseSpy(writable: true);
+        ThrowingLogger::during(static fn () => SwooleBootstrap::answerUncaught(new \TypeError('x'), new SwooleRequest(), $response));
+
+        self::assertSame([500, 'Internal Server Error'], [$response->statusCode, $response->body]);
+    }
+
+    /** @return SwooleResponse&object{statusCode: ?int, body: ?string} */
+    private function responseSpy(bool $writable): SwooleResponse
+    {
+        return new class ($writable) extends SwooleResponse {
+            public ?int $statusCode = null;
+            public ?string $body = null;
+
+            public function __construct(private readonly bool $writable)
+            {
+            }
+
+            public function isWritable(): bool
+            {
+                return $this->writable;
+            }
+
+            public function header($key, $value, $format = true): bool
+            {
+                return true;
+            }
+
+            public function status($http_code, $reason = ''): bool
+            {
+                $this->statusCode = is_int($http_code) ? $http_code : null;
+
+                return true;
+            }
+
+            public function end($content = null): bool
+            {
+                $this->body = is_string($content) ? $content : null;
+
+                return true;
+            }
+        };
+    }
+
     #[Test]
     public function bootstrap_fatal_error_returns_html_for_browser_requests(): void
     {
