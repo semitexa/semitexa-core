@@ -575,17 +575,20 @@ class SwooleBootstrap
      */
     public static function answerUncaught(\Throwable $e, SwooleRequest $request, SwooleResponse $response): void
     {
-        StaticLoggerBridge::error('core', 'A request failed before the app', [
-            'exception' => $e::class,
-            'message' => $e->getMessage(),
-            'at' => $e->getFile() . ':' . $e->getLine(),
-        ]);
-        if (!$response->isWritable()) {
-            return;
+        if ($response->isWritable()) {
+            $response->status(HttpStatus::InternalServerError->value);
+            $response->header('Content-Type', 'text/plain');
+            RawResponse::end($request, $response, 'Internal Server Error');
         }
-        $response->status(HttpStatus::InternalServerError->value);
-        $response->header('Content-Type', 'text/plain');
-        RawResponse::end($request, $response, 'Internal Server Error');
+        try {
+            StaticLoggerBridge::error('core', 'A request failed before the app', [
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+                'at' => $e->getFile() . ':' . $e->getLine(),
+            ]);
+        } catch (\Throwable) {
+            // A logger that fails here would end the worker in the error's place.
+        }
     }
 
     public static function buildFatalErrorResponse(

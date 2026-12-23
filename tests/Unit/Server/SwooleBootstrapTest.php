@@ -13,6 +13,8 @@ use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Core\Request;
 use Semitexa\Core\Server\SwooleBootstrap;
 use Semitexa\Core\HttpResponse;
+use Semitexa\Core\Tests\Support\StaticState;
+use Semitexa\Core\Tests\Support\ThrowingLogger;
 use Swoole\Http\Request as SwooleRequest;
 use Swoole\Http\Response as SwooleResponse;
 
@@ -51,6 +53,7 @@ final class SwooleBootstrapTest extends TestCase
             {
             }
         };
+        $before = StaticState::snapshot(StaticLoggerBridge::class);
         StaticLoggerBridge::set($log);
         try {
             $open = $this->responseSpy(writable: true);
@@ -58,12 +61,21 @@ final class SwooleBootstrapTest extends TestCase
             $over = $this->responseSpy(writable: false);
             SwooleBootstrap::answerUncaught(new \TypeError('too late'), new SwooleRequest(), $over);
         } finally {
-            StaticLoggerBridge::reset();
+            StaticState::restore($before);
         }
 
         self::assertSame([500, 'Internal Server Error'], [$open->statusCode, $open->body]);
         self::assertSame([null, null], [$over->statusCode, $over->body]);
         self::assertSame([['A request failed before the app', 'must be of type string'], ['A request failed before the app', 'too late']], $log->said);
+    }
+
+    #[Test]
+    public function an_error_before_the_app_is_answered_even_when_logging_it_fails(): void
+    {
+        $response = $this->responseSpy(writable: true);
+        ThrowingLogger::during(static fn () => SwooleBootstrap::answerUncaught(new \TypeError('x'), new SwooleRequest(), $response));
+
+        self::assertSame([500, 'Internal Server Error'], [$response->statusCode, $response->body]);
     }
 
     /** @return SwooleResponse&object{statusCode: ?int, body: ?string} */
