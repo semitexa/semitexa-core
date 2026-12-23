@@ -77,7 +77,10 @@ final class ContainerBuildProbe
         if (!is_int($pid)) {
             return 'could not start a process to build the container';
         }
-        $ended = \Swoole\Process::wait();
+        do {
+            // Any child of this process answers: a job the entrypoint left behind (`job & exec php server.php`) is not the build.
+            $ended = \Swoole\Process::wait();
+        } while (is_array($ended) && ($ended['pid'] ?? null) !== $pid);
         ['pid' => $which, 'code' => $code, 'signal' => $signal] = is_array($ended) ? $ended : ['pid' => null, 'code' => null, 'signal' => null];
         if ($which !== $pid || !is_int($code) || !is_int($signal)) {
             return 'the process that built the container was lost';

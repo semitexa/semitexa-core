@@ -64,6 +64,10 @@ final class ContainerBuildProbeTest extends TestCase
         self::assertSame(0, $code);
         self::assertStringContainsString('two services claim PaymentGatewayInterface', $said);
         self::assertStringEndsWith('the build exited with code 255; what it printed is above', $said);
+
+        // An entrypoint's own job (`job & exec php server.php`) is this process's child too, and may end first.
+        $slow = "<?php\nnamespace Semitexa\\Core\\Container { usleep(400000); final class ContainerFactory { public static function create(): void {} } }\n";
+        self::assertSame([0, 'builds'], $this->withoutPrograms($slow, 'true & exec '));
     }
 
     /** The log of every container is /dev/stdout, and the start asks a shell whether it opens. */
@@ -96,18 +100,18 @@ final class ContainerBuildProbeTest extends TestCase
     }
 
     /** @return array{int, string} */
-    private function withoutPrograms(string $autoload): array
+    private function withoutPrograms(string $autoload, string $before = ''): array
     {
         file_put_contents($this->root . '/vendor/autoload.php', $autoload);
 
         return self::php('require ' . var_export(\dirname(__DIR__, 3) . '/src/Server/ContainerBuildProbe.php', true) . ';'
-            . 'echo \Semitexa\Core\Server\ContainerBuildProbe::failure(' . var_export($this->root, true) . ') ?? "builds";');
+            . 'echo \Semitexa\Core\Server\ContainerBuildProbe::failure(' . var_export($this->root, true) . ') ?? "builds";', $before);
     }
 
     /** @return array{int, string} the exit code and what was printed, STDERR included */
-    private static function php(string $code): array
+    private static function php(string $code, string $before = ''): array
     {
-        exec(implode(' ', array_map(escapeshellarg(...), [PHP_BINARY, '-d', 'disable_functions=proc_open,popen,exec,shell_exec,system,passthru', '-r', $code])) . ' 2>&1', $lines, $exit);
+        exec($before . implode(' ', array_map(escapeshellarg(...), [PHP_BINARY, '-d', 'disable_functions=proc_open,popen,exec,shell_exec,system,passthru', '-r', $code])) . ' 2>&1', $lines, $exit);
 
         return [$exit, implode("\n", $lines)];
     }
