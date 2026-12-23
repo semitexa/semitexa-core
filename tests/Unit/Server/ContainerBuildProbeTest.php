@@ -74,6 +74,11 @@ final class ContainerBuildProbeTest extends TestCase
 
         self::assertSame([0, '110'], self::php($probe), 'standard output is the pipe this test reads, as a container\'s is its log driver\'s');
 
+        // Anyone's by its permissions, and there only for a process with a terminal.
+        $tty = 'require ' . var_export(\dirname(__DIR__, 3) . '/src/Server/WritableDirectory.php', true) . ';'
+            . 'posix_setsid(); echo is_writable("/dev/tty") ? "writable " : "", (int) \Semitexa\Core\Server\WritableDirectory::opensReadWrite("/dev/tty");';
+        self::assertSame([0, 'writable 0'], self::php($tty));
+
         // A socket is what no open() takes, whatever its permissions.
         [$ours, $theirs] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0) ?: self::fail('no socket pair');
         $process = proc_open([PHP_BINARY, '-d', 'disable_functions=proc_open', '-r', $probe], [1 => $theirs], $pipes);

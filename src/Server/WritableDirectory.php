@@ -243,8 +243,18 @@ final class WritableDirectory
             clearstatcache(true, $path);
 
             $facts = @stat($path);
+            if ($facts === false || !is_readable($path) || !is_writable($path)) {
+                return false;
+            }
+            $type = $facts['mode'] & 0o170000;
+            if ($type === 0o020000) {
+                // A device has a real path, so fopen() can ask it: /dev/tty is anyone's to write and opens only from a terminal.
+                $device = @fopen($path, 'r+');
 
-            return $facts !== false && is_readable($path) && is_writable($path) && ($facts['mode'] & 0o170000) !== 0o140000;
+                return $device !== false && fclose($device);
+            }
+
+            return $type !== 0o140000;
         }
         $process = @proc_open(['/bin/sh', '-c', self::OPEN_READ_WRITE, $path], [], $pipes);
 
