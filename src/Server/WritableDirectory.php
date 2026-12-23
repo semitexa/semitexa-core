@@ -247,7 +247,7 @@ final class WritableDirectory
                 return false;
             }
             $type = $facts['mode'] & 0o170000;
-            if ($type === 0o020000) {
+            if ($type === 0o020000 || $type === 0o060000) {
                 // A device has a real path, so fopen() can ask it: /dev/tty is anyone's to write and opens only from a terminal.
                 $device = @fopen($path, 'r+');
 
