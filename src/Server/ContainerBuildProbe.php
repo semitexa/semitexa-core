@@ -19,6 +19,10 @@ final class ContainerBuildProbe
     /** Null when the container builds; otherwise what the failed build printed. */
     public static function failure(string $projectRoot): ?string
     {
+        // Switched off (disable_functions) where a site's code must start no program of its own.
+        if (!function_exists('proc_open')) {
+            return self::failureInFork($projectRoot);
+        }
         $script = sprintf(
             'require %s; \Semitexa\Core\Container\ContainerFactory::create();',
             var_export($projectRoot . '/vendor/autoload.php', true),
@@ -54,5 +58,38 @@ final class ContainerBuildProbe
         }
 
         return trim($output) !== '' ? trim($output) : "the build exited with code {$code}";
+    }
+
+    /**
+     * The same build in a fork of this process, which starts no program; the master still loads
+     * nothing of it. The fork prints to this process's own STDERR, so what went wrong stands
+     * right above the refusal: no pipe between the two, none to wait on for ever.
+     */
+    private static function failureInFork(string $projectRoot): ?string
+    {
+        $process = new \Swoole\Process(static function () use ($projectRoot): void {
+            ini_set('display_errors', 'stderr');
+            ini_set('log_errors', '0');
+            require $projectRoot . '/vendor/autoload.php';
+            \Semitexa\Core\Container\ContainerFactory::create();
+        }, false, 0, false);
+        $pid = $process->start();
+        if (!is_int($pid)) {
+            return 'could not start a process to build the container';
+        }
+        do {
+            // Any child of this process answers: a job the entrypoint left behind (`job & exec php server.php`) is not the build.
+            $ended = \Swoole\Process::wait();
+        } while (is_array($ended) && ($ended['pid'] ?? null) !== $pid);
+        ['pid' => $which, 'code' => $code, 'signal' => $signal] = is_array($ended) ? $ended : ['pid' => null, 'code' => null, 'signal' => null];
+        if ($which !== $pid || !is_int($code) || !is_int($signal)) {
+            return 'the process that built the container was lost';
+        }
+
+        return match (true) {
+            $signal !== 0 => "the build was ended by signal {$signal}; what it printed is above",
+            $code !== 0 => "the build exited with code {$code}; what it printed is above",
+            default => null,
+        };
     }
 }
