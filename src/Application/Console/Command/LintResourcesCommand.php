@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Application\Console\Command;
 
-use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Discovery\ClassDiscovery;
@@ -16,17 +15,16 @@ use Semitexa\Core\Resource\Metadata\ResourceMetadataRegistry;
 use Semitexa\Core\Resource\Metadata\ResourceMetadataValidator;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
-use Symfony\Component\Console\Style\SymfonyStyle;
 
 #[AsCommand(name: 'lint:resources', description: 'Validate ResourceDTO classes, attributes, and the relation metadata graph.')]
-final class LintResourcesCommand extends BaseCommand
+final class LintResourcesCommand extends SentenceLintCommand
 {
     #[InjectAsReadonly]
     protected ClassDiscovery $classDiscovery;
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $io = new SymfonyStyle($input, $output);
+        $io = $this->styleFor($input, $output);
         $io->title('Lint: Resource DTOs');
 
         $extractor = new ResourceMetadataExtractor();
@@ -59,6 +57,7 @@ final class LintResourcesCommand extends BaseCommand
             }
         }
 
+        $this->writeJson($input, $output, $errors, $count);
         if ($errors !== []) {
             $io->newLine();
             $io->error(sprintf('Found %d error(s) in Resource DTO declarations:', count($errors)));

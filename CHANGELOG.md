@@ -7,6 +7,10 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ## Unreleased
 
+### Added
+- `bin/semitexa app:check` checks an app's code with no database, no Redis and no network, also when the app cannot start: files parse, classes load, the container builds, handlers, routes and templates hold together. `--json` prints one report, and every problem names its file and line.
+- `lint:handlers`, `lint:di`, `lint:scoping`, `lint:responses` and `lint:resources` take `--json`.
+
 ### Fixed
 - The server starts with `proc_open` and the other program functions switched off (`disable_functions`), as a site that runs its owner's code in a sandbox needs.
 - One request with two `Origin` headers ended the worker process, and every request and stream it held. It gets no CORS answer now.

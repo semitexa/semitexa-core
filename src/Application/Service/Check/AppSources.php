@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Semitexa\Core\Application\Service\Check;
+
+/**
+ * The project's own PHP (src/), read without running it: does each file parse, and which classes
+ * does it declare. Nothing here needs the container, so it works on an app that cannot start.
+ */
+final class AppSources
+{
+    /** @var list<AppProblem> */
+    private array $problems = [];
+
+    /** @var array<string, list<class-string>> relative file => the classes it declares, tests left out */
+    private array $classes = [];
+
+    private int $files = 0;
+
+    public function __construct(private readonly string $root)
+    {
+        $src = $root . '/src';
+        if (!is_dir($src)) {
+            return;
+        }
+        $found = [];
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($src, \FilesystemIterator::SKIP_DOTS)) as $file) {
+            if ($file instanceof \SplFileInfo && $file->isFile() && $file->getExtension() === 'php') {
+                $found[] = $file->getPathname();
+            }
+        }
+        sort($found);
+        foreach ($found as $path) {
+            $this->read($path);
+        }
+    }
+
+    /** @return list<AppProblem> */
+    public function problems(): array
+    {
+        return $this->problems;
+    }
+
+    /** @return array<string, list<class-string>> */
+    public function classes(): array
+    {
+        return $this->classes;
+    }
+
+    public function files(): int
+    {
+        return $this->files;
+    }
+
+    private function read(string $path): void
+    {
+        $this->files++;
+        $file = ltrim(substr($path, strlen($this->root)), '/');
+        $code = @file_get_contents($path);
+        if ($code === false) {
+            $this->problems[] = new AppProblem('syntax', 'The file could not be read.', $file);
+
+            return;
+        }
+        try {
+            $tokens = \PhpToken::tokenize($code, TOKEN_PARSE);
+        } catch (\ParseError $error) {
+            $this->problems[] = new AppProblem('syntax', $error->getMessage(), $file, $error->getLine());
+
+            return;
+        }
+        // A module's tests load with the test runner's own mappings, not the app's.
+        if (preg_match('~(^|/)tests/~', $file) === 1) {
+            return;
+        }
+        $declared = self::declared(array_values($tokens));
+        if ($declared !== []) {
+            $this->classes[$file] = $declared;
+        }
+    }
+
+    /**
+     * @param list<\PhpToken> $tokens
+     *
+     * @return list<class-string>
+     */
+    private static function declared(array $tokens): array
+    {
+        $tokens = array_values(array_filter($tokens, static fn (\PhpToken $token): bool => !$token->isIgnorable()));
+        $namespace = '';
+        $declared = [];
+        foreach ($tokens as $i => $token) {
+            $next = $tokens[$i + 1] ?? null;
+            if ($token->is(T_NAMESPACE)) {
+                $namespace = $next !== null && $next->is([T_STRING, T_NAME_QUALIFIED]) ? $next->text . '\\' : '';
+            } elseif ($token->is([T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM]) && $next !== null && $next->is(T_STRING)
+                && !($tokens[$i - 1] ?? $token)->is([T_NEW, T_DOUBLE_COLON])) {
+                /** @var class-string $class */
+                $class = $namespace . $next->text;
+                $declared[] = $class;
+            }
+        }
+
+        return $declared;
+    }
+}
