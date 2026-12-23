@@ -237,6 +237,15 @@ final class WritableDirectory
      */
     public static function opensReadWrite(string $path): bool
     {
+        if (!function_exists('proc_open')) {
+            // disable_functions: by its permissions, which unlike fopen() and posix_access() follow
+            // /dev/stdout to its pipe. No permission opens a socket.
+            clearstatcache(true, $path);
+
+            $facts = @stat($path);
+
+            return $facts !== false && is_readable($path) && is_writable($path) && ($facts['mode'] & 0o170000) !== 0o140000;
+        }
         $process = @proc_open(['/bin/sh', '-c', self::OPEN_READ_WRITE, $path], [], $pipes);
 
         return is_resource($process) && proc_close($process) === 0;

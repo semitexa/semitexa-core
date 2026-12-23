@@ -8,6 +8,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Fixed
+- The server starts with `proc_open` and the other program functions switched off (`disable_functions`), as a site that runs its owner's code in a sandbox needs.
 - One request with two `Origin` headers ended the worker process, and every request and stream it held. It gets no CORS answer now.
 - An error in a handler that runs before the app (health, metrics, assets, CORS) is answered with 500 and logged; it no longer ends the worker.
 
