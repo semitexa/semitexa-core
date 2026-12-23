@@ -183,6 +183,22 @@ final class AppCheckTest extends TestCase
         self::assertSame('skipped: a fatal error ended the check', $report['checks']['container']);
     }
 
+    /** It leaves no error behind, and its exit code is that of a success. */
+    #[Test]
+    public function an_exit_in_the_apps_code_is_a_failed_check_and_not_a_quiet_success(): void
+    {
+        $this->write('Quit', 'exit; final class Quit {}');
+        [$said, $exit] = $this->command();
+
+        /** @var array{ok: bool, checks: array<string, string>, problems: list<array{check: string, file: string|null, line: int|null, message: string}>} $report */
+        $report = json_decode($said, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(1, $exit);
+        self::assertFalse($report['ok']);
+        self::assertSame([['classes', $this->file('Quit'), null]], self::places($report));
+        self::assertStringContainsString('exit or die', $report['problems'][0]['message']);
+        self::assertSame('skipped: an exit ended the check', $report['checks']['container']);
+    }
+
     /** @return array{string, int} what app:check --json prints in a process of its own, and its exit code */
     private function command(): array
     {

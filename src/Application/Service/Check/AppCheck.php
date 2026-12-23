@@ -44,12 +44,18 @@ final class AppCheck
     /** What is being done right now: a fatal error ends the process, and the report must say in what. */
     private string $running = 'syntax';
 
+    /** The file whose classes are being loaded, relative to the root. */
+    private ?string $loading = null;
+
     public function __construct(private readonly string $root) {}
 
     public function run(): void
     {
-        $this->check();
-        $this->running = '';
+        try {
+            $this->check();
+        } finally {
+            $this->running = ''; // not reached by an exit in the app's code: that is how one is told apart
+        }
     }
 
     public function isRunning(): bool
@@ -101,9 +107,26 @@ final class AppCheck
     /** The process is ending in the middle of a check, on an error PHP lets nobody catch. */
     public function endedBy(string $message, string $file, int $line): void
     {
-        $this->finish($this->running, [new AppProblem($this->running, $message, $this->relative($file), $line)]);
+        $this->end(new AppProblem($this->running, $message, $this->relative($file), $line), 'a fatal error ended the check');
+    }
+
+    /** The process is ending in the middle of a check and no error says why: the app's code called exit. */
+    public function endedByExit(): void
+    {
+        $this->end(new AppProblem(
+            $this->running,
+            $this->loading !== null
+                ? 'Loading this file, or one it needs, ends the process with exit or die.'
+                : 'Code of the app ended the process with exit or die: a constructor, or a file that was loaded.',
+            $this->loading,
+        ), 'an exit ended the check');
+    }
+
+    private function end(AppProblem $problem, string $why): void
+    {
+        $this->finish($this->running, [$problem]);
         $this->running = '';
-        $this->notRun('container', 'a fatal error ended the check');
+        $this->notRun('container', $why);
     }
 
     /** @return list<AppProblem> */
@@ -136,6 +159,7 @@ final class AppCheck
         $problems = [];
         foreach ($classes as $file => $declared) {
             $this->classes += count($declared);
+            $this->loading = $file;
             try {
                 // Asked twice: a small type beside a class comes with that class's file, whichever is first in it.
                 $missing = array_filter($declared, static fn (string $class): bool => !self::exists($class));
@@ -160,6 +184,7 @@ final class AppCheck
                 }
             }
         }
+        $this->loading = null;
 
         return $problems;
     }

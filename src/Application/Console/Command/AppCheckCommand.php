@@ -32,18 +32,22 @@ final class AppCheckCommand extends Command
         $json = (bool) $input->getOption('json');
         $check = new AppCheck(ProjectRoot::get());
 
-        // Some mistakes (a missing abstract method, one class declared twice) end the process where
-        // nothing can catch them. The report is still the answer, and it still goes out.
+        // Some mistakes (a missing abstract method, one class declared twice, an exit beside a class) end
+        // the process where nothing can catch them. The report is still the answer, and it still goes out.
         $shown = ini_set('display_errors', 'stderr');
         register_shutdown_function(static function () use ($check, $output, $json): void {
-            $error = error_get_last();
-            if (!$check->isRunning() || $error === null || ($error['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) === 0) {
+            if (!$check->isRunning()) {
                 return;
             }
+            $error = error_get_last();
             while (ob_get_level() > 0) {
                 ob_end_clean();
             }
-            $check->endedBy(strtok($error['message'], "\n") ?: $error['message'], $error['file'], $error['line']);
+            if ($error !== null && ($error['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) !== 0) {
+                $check->endedBy(strtok($error['message'], "\n") ?: $error['message'], $error['file'], $error['line']);
+            } else {
+                $check->endedByExit();
+            }
             self::write($check, $output, $json);
             exit(self::FAILURE);
         });

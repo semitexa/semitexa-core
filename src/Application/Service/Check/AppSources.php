@@ -28,7 +28,7 @@ final class AppSources
     }
 
     /**
-     * Into linked directories too: a module under src/modules may be a link, and the app loads it.
+     * Into linked directories too: a module under src/modules may be a link, and Composer's loader follows it.
      *
      * @param list<string> $above the real paths of the directories this one is in, so a link to one of them ends
      */
