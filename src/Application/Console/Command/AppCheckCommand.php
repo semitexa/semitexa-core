@@ -49,11 +49,14 @@ final class AppCheckCommand extends Command
         });
 
         // What a file prints when it is loaded is not part of the report.
+        $level = ob_get_level();
         ob_start();
         try {
             $check->run();
         } finally {
-            ob_end_clean();
+            while (ob_get_level() > $level) {
+                ob_end_clean(); // a loaded file may have left one of its own open
+            }
             if ($shown !== false) {
                 ini_set('display_errors', $shown);
             }

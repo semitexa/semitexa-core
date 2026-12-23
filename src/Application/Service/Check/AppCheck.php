@@ -4,17 +4,21 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Application\Service\Check;
 
+use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Boot\LocalModuleAutoloadRegistrar;
 use Semitexa\Core\Console\Application;
 use Semitexa\Core\Container\Exception\InjectionException;
 use Semitexa\Core\Discovery\BootDiagnostics;
+use Semitexa\Core\Discovery\ClassDiscovery;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
  * What {@see \Semitexa\Core\Application\Console\Command\AppCheckCommand} runs, in the order a
  * problem hides the next one: the files parse, their classes load, the container builds, then the
- * lints that ask it. Reads code only: no database, no Redis, no network.
+ * lints that ask it. It asks no database, no Redis and no network, and runs no console listener.
+ * Loading a class runs what its file does outside the class, and building the container runs the
+ * constructors of its services, as every start does: this is no sandbox for code nobody trusts.
  */
 final class AppCheck
 {
@@ -71,7 +75,7 @@ final class AppCheck
 
         $this->running = 'container';
         try {
-            $application = new Application();
+            $application = new Application(listeners: false);
         } catch (\Throwable $failure) {
             $this->finish('container', [$this->from('container', $failure)]);
 
@@ -82,7 +86,12 @@ final class AppCheck
         foreach (self::LINTS as $lint) {
             $this->running = $lint;
             if (!$application->has($lint)) {
-                $this->checks[$lint] = 'skipped: not installed';
+                $class = $this->declaring($lint);
+                if ($class === null) {
+                    $this->checks[$lint] = 'skipped: not installed';
+                } else {
+                    $this->finish($lint, [$this->located($lint, "{$class} is installed and could not be registered, so it checked nothing." . $this->said($class))]);
+                }
                 continue;
             }
             $this->finish($lint, $this->lint($application, $lint));
@@ -160,9 +169,12 @@ final class AppCheck
     {
         $problems = [];
         foreach (BootDiagnostics::current()->getWarnings() as $warning) {
-            $problem = $warning->cause !== null
-                ? new AppProblem('container', "[{$warning->component}] {$warning->message}", $this->relative($warning->cause->getFile()), $warning->cause->getLine())
-                : $this->located('container', "[{$warning->component}] {$warning->message}");
+            $message = "[{$warning->component}] {$warning->message}";
+            $at = $warning->cause === null ? null : $this->from('container', $warning->cause);
+            // Where the cause points into the app, or else the class the warning names.
+            $problem = $at?->file !== null && str_starts_with($at->file, 'src/')
+                ? new AppProblem('container', $message, $at->file, $at->line)
+                : $this->located('container', $message);
             // A package's own skip (an optional part this install lacks) is not the app's problem.
             if ($problem->file !== null && str_starts_with($problem->file, 'src/')) {
                 $problems[] = $problem;
@@ -170,6 +182,32 @@ final class AppCheck
         }
 
         return $problems;
+    }
+
+    /** @return class-string|null the class that declares the command $name, registered or not */
+    private function declaring(string $name): ?string
+    {
+        /** @var class-string $class */
+        foreach ((new ClassDiscovery())->findClassesWithAttribute(AsCommand::class) as $class) {
+            foreach ((new \ReflectionClass($class))->getAttributes(AsCommand::class) as $attribute) {
+                if ($attribute->newInstance()->name === $name) {
+                    return $class;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function said(string $class): string
+    {
+        foreach (BootDiagnostics::current()->getWarnings() as $warning) {
+            if (str_contains($warning->message, $class)) {
+                return ' ' . $warning->message;
+            }
+        }
+
+        return '';
     }
 
     /** @return list<AppProblem> */

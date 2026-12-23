@@ -7,6 +7,9 @@ namespace Semitexa\Core\Tests\Unit\Check;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Application\Service\Check\AppCheck;
+use Semitexa\Core\Application\Service\Check\AppProblem;
+use Semitexa\Core\Container\Exception\InjectionException;
+use Semitexa\Core\Discovery\BootDiagnostics;
 
 /**
  * app:check says what is wrong with an app's code, with the file and the line, where the app
@@ -19,20 +22,35 @@ final class AppCheckTest extends TestCase
     /** A namespace per test: a class, once loaded, stays for the whole run. */
     private string $module;
 
+    /** @var list<array{\Composer\Autoload\ClassLoader, array<string, mixed>}> a check adds the project's modules to Composer's loader */
+    private array $loaders = [];
+
     protected function setUp(): void
     {
         $this->module = 'Probe' . bin2hex(random_bytes(5));
         $this->root = sys_get_temp_dir() . '/app-check-' . $this->module;
         mkdir($this->root . "/src/modules/{$this->module}/src/Application", 0o777, true);
         file_put_contents($this->root . '/composer.json', '{}');
+        foreach (\Composer\Autoload\ClassLoader::getRegisteredLoaders() as $loader) {
+            $state = [];
+            foreach (['prefixLengthsPsr4', 'prefixDirsPsr4', 'missingClasses'] as $property) {
+                $state[$property] = (new \ReflectionProperty($loader, $property))->getValue($loader);
+            }
+            $this->loaders[] = [$loader, $state];
+        }
     }
 
     protected function tearDown(): void
     {
+        foreach ($this->loaders as [$loader, $state]) {
+            foreach ($state as $property => $value) {
+                (new \ReflectionProperty($loader, $property))->setValue($loader, $value);
+            }
+        }
         $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::CHILD_FIRST);
         /** @var \SplFileInfo $file */
         foreach ($files as $file) {
-            $file->isDir() ? rmdir($file->getPathname()) : unlink($file->getPathname());
+            $file->isDir() && !$file->isLink() ? rmdir($file->getPathname()) : unlink($file->getPathname());
         }
         rmdir($this->root);
     }
@@ -94,11 +112,80 @@ final class AppCheckTest extends TestCase
         self::assertSame([2, 1], [$report['files'], $report['classes']]);
     }
 
+    /** Refused by the compiler and not the parser, and in a module that is a link. */
+    #[Test]
+    public function a_linked_module_is_read_and_a_link_back_up_ends(): void
+    {
+        $linked = $this->root . '/elsewhere';
+        mkdir($linked . '/src', 0o777, true);
+        file_put_contents($linked . '/src/A.php', "<?php\n\n\"\\u{110000}\";");
+        symlink($linked, $this->root . '/src/modules/Linked');
+        symlink($this->root . '/src', $linked . '/back');
+
+        $report = $this->check();
+
+        self::assertSame([['syntax', 'src/modules/Linked/src/A.php', 3]], self::places($report));
+        self::assertSame(1, $report['files']);
+    }
+
+    /** What a loaded file prints, and a buffer it leaves open, stay out of the report. */
+    #[Test]
+    public function the_report_is_all_there_is_on_stdout(): void
+    {
+        $this->write('Loud', "echo 'A'; ob_start(); echo 'B'; ob_start(); final class Loud {}\nfinal class Wrong2 extends \App\Nowhere {}");
+
+        [$said, $exit] = $this->command();
+
+        self::assertSame(1, $exit);
+        self::assertIsArray(json_decode($said, true), $said);
+    }
+
+    /** The container throws it from the framework's own file, about a class of the app. */
+    #[Test]
+    public function a_command_skipped_for_an_unbound_injection_is_the_apps_problem_and_a_packages_skip_is_not(): void
+    {
+        $this->write('Cmd', "\nfinal class Cmd {}");
+        $this->write('Bad', 'final class Bad extends \App\Nowhere {}');
+        $check = new AppCheck($this->root);
+        $check->run(); // makes the module's classes loadable
+        $class = "App\\Modules\\{$this->module}\\Application\\Cmd";
+        $failure = new InjectionException($class, 'port', 'Port', 'readonly', "Cannot inject {$class}::\$port");
+        $current = new \ReflectionProperty(BootDiagnostics::class, 'current');
+        $held = $current->getValue();
+        try {
+            BootDiagnostics::begin();
+            BootDiagnostics::current()->skip('Console', "Skip {$class}: " . $failure->getMessage(), $failure);
+            BootDiagnostics::current()->skip('Console', 'Skip ' . AppCheck::class . ': an optional part is absent', new \RuntimeException('absent'));
+            /** @var list<AppProblem> $problems */
+            $problems = (new \ReflectionMethod($check, 'bootProblems'))->invoke($check);
+        } finally {
+            $current->setValue(null, $held);
+        }
+
+        self::assertCount(1, $problems);
+        self::assertSame([$this->file('Cmd'), 5], [$problems[0]->file, $problems[0]->line]);
+        self::assertStringContainsString('::$port', $problems[0]->message);
+    }
+
     /** PHP ends the process on this one; the command still answers, as JSON on stdout, and fails. */
     #[Test]
     public function an_error_nothing_can_catch_is_still_a_report(): void
     {
         $this->write('A', "\nfinal class A implements \\Countable {}");
+        [$said, $exit] = $this->command();
+
+        /** @var array{ok: bool, checks: array<string, string>, problems: list<array{check: string, file: string|null, line: int|null, message: string}>} $report */
+        $report = json_decode($said, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(1, $exit);
+        self::assertFalse($report['ok']);
+        self::assertSame([['classes', $this->file('A'), 5]], self::places($report));
+        self::assertStringContainsString('Countable::count', $report['problems'][0]['message']);
+        self::assertSame('skipped: a fatal error ended the check', $report['checks']['container']);
+    }
+
+    /** @return array{string, int} what app:check --json prints in a process of its own, and its exit code */
+    private function command(): array
+    {
         $autoload = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
         self::assertIsString($autoload);
         $code = 'require ' . var_export(dirname($autoload, 2) . '/autoload.php', true) . ';'
@@ -109,13 +196,7 @@ final class AppCheckTest extends TestCase
         $said = (string) stream_get_contents($pipes[1]);
         $exit = proc_close($process);
 
-        /** @var array{ok: bool, checks: array<string, string>, problems: list<array{check: string, file: string|null, line: int|null, message: string}>} $report */
-        $report = json_decode($said, true, 512, JSON_THROW_ON_ERROR);
-        self::assertSame(1, $exit);
-        self::assertFalse($report['ok']);
-        self::assertSame([['classes', $this->file('A'), 5]], self::places($report));
-        self::assertStringContainsString('Countable::count', $report['problems'][0]['message']);
-        self::assertSame('skipped: a fatal error ended the check', $report['checks']['container']);
+        return [$said, $exit];
     }
 
     private function write(string $class, string $body): void

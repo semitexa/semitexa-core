@@ -24,16 +24,39 @@ final class AppSources
         if (!is_dir($src)) {
             return;
         }
-        $found = [];
-        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($src, \FilesystemIterator::SKIP_DOTS)) as $file) {
-            if ($file instanceof \SplFileInfo && $file->isFile() && $file->getExtension() === 'php') {
-                $found[] = $file->getPathname();
+        $this->walk($src, []);
+    }
+
+    /**
+     * Into linked directories too: a module under src/modules may be a link, and the app loads it.
+     *
+     * @param list<string> $above the real paths of the directories this one is in, so a link to one of them ends
+     */
+    private function walk(string $directory, array $above): void
+    {
+        $real = realpath($directory);
+        if ($real === false || in_array($real, $above, true)) {
+            return;
+        }
+        $names = @scandir($directory);
+        if ($names === false) {
+            $this->problems[] = new AppProblem('syntax', 'The directory could not be read.', $this->relative($directory));
+
+            return;
+        }
+        foreach (array_diff($names, ['.', '..']) as $name) {
+            $path = $directory . '/' . $name;
+            if (is_dir($path)) {
+                $this->walk($path, [...$above, $real]);
+            } elseif (str_ends_with($name, '.php') && is_file($path)) {
+                $this->read($path);
             }
         }
-        sort($found);
-        foreach ($found as $path) {
-            $this->read($path);
-        }
+    }
+
+    private function relative(string $path): string
+    {
+        return ltrim(substr($path, strlen($this->root)), '/');
     }
 
     /** @return list<AppProblem> */
@@ -56,7 +79,7 @@ final class AppSources
     private function read(string $path): void
     {
         $this->files++;
-        $file = ltrim(substr($path, strlen($this->root)), '/');
+        $file = $this->relative($path);
         $code = @file_get_contents($path);
         if ($code === false) {
             $this->problems[] = new AppProblem('syntax', 'The file could not be read.', $file);
@@ -65,7 +88,7 @@ final class AppSources
         }
         try {
             $tokens = \PhpToken::tokenize($code, TOKEN_PARSE);
-        } catch (\ParseError $error) {
+        } catch (\CompileError $error) { // a ParseError is one; so is a bad numeric or heredoc literal
             $this->problems[] = new AppProblem('syntax', $error->getMessage(), $file, $error->getLine());
 
             return;
