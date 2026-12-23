@@ -86,6 +86,24 @@ final class CorsHandlerTest extends TestCase
         self::assertSame([], $response->headersSet);
     }
 
+    /** Swoole gives a header sent twice as an array; passed on as a string it ended the worker. */
+    #[Test]
+    public function an_origin_sent_twice_gets_no_cors_answer(): void
+    {
+        $response = $this->makeResponseSpy();
+        $handled = $this->handler()->handle(
+            $this->makeRequest('OPTIONS', [
+                'origin' => ['http://localhost:9502', 'http://localhost:9502'],
+                'access-control-request-method' => 'POST',
+            ]),
+            $response,
+        );
+
+        self::assertFalse($handled);
+        self::assertFalse($response->ended);
+        self::assertSame([], $response->headersSet);
+    }
+
     private function handler(): CorsHandler
     {
         return new CorsHandler($this->makeEnvironment());

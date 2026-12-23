@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+- One request with two `Origin` headers ended the worker process, and every request and stream it held. It gets no CORS answer now.
+- An error in a handler that runs before the app (health, metrics, assets, CORS) is answered with 500 and logged; it no longer ends the worker.
+
 ## 2026.12.22.1750 — 2026-12-22
 
 ### Added

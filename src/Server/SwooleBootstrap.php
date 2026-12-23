@@ -461,6 +461,8 @@ class SwooleBootstrap
             InFlightRequests::enter($cid);
             try {
                 $handleRequest($request, $response);
+            } catch (\Throwable $e) {
+                self::answerUncaught($e, $request, $response);
             } finally {
                 InFlightRequests::leave($cid);
                 // A stream still writing is not over: it keeps its connection.
@@ -565,6 +567,25 @@ class SwooleBootstrap
         }
 
         $response->end($errorResponse->getContent());
+    }
+
+    /**
+     * What a handler before the app threw (health, metrics, assets, CORS). Uncaught it ends
+     * the worker, and with it every request and stream the worker holds.
+     */
+    public static function answerUncaught(\Throwable $e, SwooleRequest $request, SwooleResponse $response): void
+    {
+        StaticLoggerBridge::error('core', 'A request failed before the app', [
+            'exception' => $e::class,
+            'message' => $e->getMessage(),
+            'at' => $e->getFile() . ':' . $e->getLine(),
+        ]);
+        if (!$response->isWritable()) {
+            return;
+        }
+        $response->status(HttpStatus::InternalServerError->value);
+        $response->header('Content-Type', 'text/plain');
+        RawResponse::end($request, $response, 'Internal Server Error');
     }
 
     public static function buildFatalErrorResponse(
