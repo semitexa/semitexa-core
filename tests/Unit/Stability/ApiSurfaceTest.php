@@ -50,6 +50,7 @@ final class ApiSurfaceTest extends TestCase
             'Semitexa\Core\Contract\DoctorCheckInterface',
             'Semitexa\Core\Contract\HandlesInvalidPayloadInterface',
             'Semitexa\Core\Contract\ResourceInterface',
+            'Semitexa\Core\Contract\ServedPerSiteInterface',
             'Semitexa\Core\Contract\TypedHandlerInterface',
             'Semitexa\Core\Contract\ValidatablePayloadInterface',
             'Semitexa\Core\Contract\WorkerProcessSourceInterface',

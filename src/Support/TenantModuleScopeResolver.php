@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Support;
 
+use Semitexa\Core\Contract\ServedPerSiteInterface;
 use Semitexa\Core\Tenant\TenantContextInterface;
 use Semitexa\Core\Tenant\TenantContextAccess;
 
@@ -87,6 +88,9 @@ final class TenantModuleScopeResolver
      */
     public static function isRouteAllowedForTenant(array $route, ?TenantContextInterface $context): bool
     {
+        if (!self::isServedOnSite($route, $context)) {
+            return false;
+        }
         $rawTenantScopes = $route['tenantScopes'] ?? [];
         if (!is_array($rawTenantScopes)) {
             return false;
@@ -152,8 +156,20 @@ final class TenantModuleScopeResolver
 
         return array_values(array_filter(
             $routes,
-            static fn (array $route): bool => empty($route['tenantScopes']),
+            static fn (array $route): bool => empty($route['tenantScopes']) && self::isServedOnSite($route, $context),
         ));
+    }
+
+    /**
+     * What the payload itself says of the site, {@see ServedPerSiteInterface}.
+     *
+     * @param array<string, mixed> $route
+     */
+    private static function isServedOnSite(array $route, ?TenantContextInterface $context): bool
+    {
+        $payload = is_string($route['class'] ?? null) ? $route['class'] : '';
+
+        return !is_subclass_of($payload, ServedPerSiteInterface::class) || $payload::isServedOn(TenantContextAccess::tenantIdOrDefault($context));
     }
 
     private static function tenantId(?TenantContextInterface $context): ?string
