@@ -53,4 +53,37 @@ class Str
         }
         return $first . implode('', $parts);
     }
+
+    /**
+     * Somebody else's text as UTF-8: a server's answer, a driver's message, bytes cut at a limit.
+     *
+     * A database column and json_encode() refuse the whole text over one byte that is no part of a
+     * character, and the record that was to keep it is lost. Here such a byte becomes U+FFFD; valid
+     * text comes back as it was.
+     */
+    public static function utf8(string $text): string
+    {
+        if (preg_match('//u', $text) === 1) {
+            return $text;
+        }
+
+        // ENT_SUBSTITUTE does it, and what was escaped on the way is put back. Without mbstring,
+        // which this package does not require: a failure is being recorded, no place for another.
+        return htmlspecialchars_decode(htmlspecialchars($text, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), ENT_NOQUOTES);
+    }
+
+    /** The first characters of somebody else's text, as {@see utf8()} gives it: for a VARCHAR, a log line. */
+    public static function clip(string $text, int $characters): string
+    {
+        // Four bytes a character at most, and no more characters than bytes: these hold as many, and one they cut is past the last.
+        $text = self::utf8(substr($text, 0, 4 * max(0, min($characters, strlen($text)))));
+        for ($at = 0, $begun = 0, $bytes = strlen($text); $at < $bytes; $at++) {
+            // 10xxxxxx continues a character, any other byte begins one.
+            if ((ord($text[$at]) & 0b1100_0000) !== 0b1000_0000 && ++$begun > $characters) {
+                return substr($text, 0, $at);
+            }
+        }
+
+        return $text;
+    }
 }

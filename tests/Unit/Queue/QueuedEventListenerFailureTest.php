@@ -11,6 +11,7 @@ use Semitexa\Core\Container\ContainerFactory;
 use Semitexa\Core\Container\SemitexaContainer;
 use Semitexa\Core\Event\EventDispatcher;
 use Semitexa\Core\Event\EventListenerRegistry;
+use Semitexa\Core\Pipeline\RequestTracerInterface;
 use Semitexa\Core\Queue\Message\QueuedEventListenerMessage;
 use Semitexa\Core\Queue\QueueTransportFactoryInterface;
 use Semitexa\Core\Queue\QueueTransportInterface;
@@ -92,6 +93,28 @@ final class QueuedEventListenerFailureTest extends TestCase
         self::assertSame(QueuedListenerFixture::class, $letter['listenerClass'] ?? null);
         self::assertSame(['orderId' => 'o-42'], $letter['eventPayload'] ?? null, 'the dead letter must carry the event to replay');
         self::assertSame('payment gateway timeout', $letter['error'] ?? null);
+    }
+
+    /** Two hundred characters of it, whatever they are: the journal keeps a line, the dead letter all. */
+    #[Test]
+    public function the_journal_is_told_the_beginning_of_the_reason(): void
+    {
+        $store = $this->store();
+        $before = $store->readonly;
+        $store->readonly[RequestTracerInterface::class] = $tracer = new QueuedListenerSpyTracer();
+        QueuedListenerFixture::$failWith = str_repeat('я', 300);
+        try {
+            $this->worker('payments')->processPayload($this->message(maxRetries: 0));
+        } finally {
+            $store->readonly = $before;
+        }
+
+        $said = 'Error executing event listener: ';
+        self::assertSame(
+            [['job', ['status' => 'failed', 'error' => $said . str_repeat('я', 200 - strlen($said))]]],
+            $tracer->ended,
+        );
+        self::assertSame(str_repeat('я', 300), json_decode(QueuedListenerSpyTransport::$published[0][1], true)['error'] ?? null);
     }
 
     #[Test]
@@ -368,6 +391,25 @@ final class QueuedListenerFixture
             throw new \RuntimeException(self::$failWith);
         }
         self::$received[] = $event;
+    }
+}
+
+final class QueuedListenerSpyTracer implements RequestTracerInterface
+{
+    /** @var list<array{string, array<string, mixed>}> */
+    public array $ended = [];
+
+    public function begin(string $name, array $context = []): void
+    {
+    }
+
+    public function end(string $name, array $context = []): void
+    {
+        $this->ended[] = [$name, $context];
+    }
+
+    public function mark(string $name, array $context = []): void
+    {
     }
 }
 
