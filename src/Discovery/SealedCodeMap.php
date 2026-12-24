@@ -250,11 +250,15 @@ final class SealedCodeMap
         if (!is_dir($directory) || !is_readable($directory)) {
             return [];
         }
+        // A module may be a link to its directory: a walk that starts inside it reads it, one from above does not.
+        $roots = [$directory, ...array_filter(glob($directory . '/*', GLOB_ONLYDIR) ?: [], static fn (string $module): bool => is_link($module) && is_readable($module))];
         $found = [];
-        /** @var \SplFileInfo $file */
-        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
-            if ($file->isFile() && ($file->getExtension() === 'php' || $file->getFilename() === 'composer.json')) {
-                $found[] = $file->getPathname() . '=' . @hash_file('xxh128', $file->getPathname());
+        foreach ($roots as $root) {
+            /** @var \SplFileInfo $file */
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
+                if ($file->isFile() && ($file->getExtension() === 'php' || $file->getFilename() === 'composer.json')) {
+                    $found[] = $file->getPathname() . '=' . @hash_file('xxh128', $file->getPathname());
+                }
             }
         }
         sort($found);

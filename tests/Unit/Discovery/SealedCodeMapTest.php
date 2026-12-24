@@ -215,6 +215,23 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame(['Face', 'Other', 'Part', 'Plain', 'Shelf'], self::sorted($this->start(true)['mark']), 'the same file with another class');
     }
 
+    /** Composer names the directory of a module, and the host puts a link there. */
+    #[Test]
+    public function a_module_linked_in_after_the_build_is_found(): void
+    {
+        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', "<?php return ['Semitexa\\\\Sealed\\\\' => [__DIR__ . '/../../src/Fixture'], 'App\\\\Modules\\\\Shop\\\\' => [__DIR__ . '/../../src/modules/Shop/src']];");
+        mkdir($this->root . '/apps/shop/src', 0o755, true);
+        file_put_contents($this->root . '/apps/shop/src/Page.php', "<?php\nnamespace App\Modules\Shop;\n#[\Semitexa\Sealed\Mark] final class Page {}\n");
+        $this->seal();
+        symlink($this->root . '/apps/shop', $this->root . '/src/modules/Shop');
+        try {
+            self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(false)['mark']), 'walked');
+            self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(true)['mark']), 'sealed without it');
+        } finally {
+            unlink($this->root . '/src/modules/Shop');
+        }
+    }
+
     /** It is a file among others: cut short, or with a part gone, it must not stop the start. */
     #[Test]
     public function a_damaged_map_is_said_and_the_code_is_walked(): void
