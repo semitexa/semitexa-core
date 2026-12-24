@@ -76,22 +76,22 @@ final class ComposerMaps
      * The files a walk of a mapped directory reads. It goes into the directory itself where that is a
      * link, and into no link below it.
      *
-     * @param list<string> $links the links to directories it came to
+     * @param list<string> $passed the directories it did not go into: the links, and what it may not list
      *
      * @return \Generator<string, \SplFileInfo> path => file
      */
-    public static function files(string $directory, array &$links = []): \Generator
+    public static function files(string $directory, array &$passed = []): \Generator
     {
         $tree = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::LEAVES_ONLY,
+            \RecursiveIteratorIterator::SELF_FIRST,
             \RecursiveIteratorIterator::CATCH_GET_CHILD,
         );
         foreach ($tree as $file) {
             if ($file instanceof \SplFileInfo && $file->isFile()) {
                 yield $file->getPathname() => $file;
-            } elseif ($file instanceof \SplFileInfo && $file->isDir()) {
-                $links[] = $file->getPathname();
+            } elseif ($file instanceof \SplFileInfo && $file->isDir() && ($file->isLink() || !$file->isReadable())) {
+                $passed[] = $file->getPathname();
             }
         }
     }

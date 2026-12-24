@@ -39,11 +39,14 @@ final class ProjectCode
         return array_any($this->directories, static fn (string $directory): bool => str_starts_with($file, $directory . '/'));
     }
 
-    /** Of all a class or a module is read from. */
-    public function hash(): string
+    /** Of all a class or a module is read from; null where a directory cannot be listed, and nobody knows. */
+    public function hash(): ?string
     {
         $found = [];
         foreach ($this->files() as $path => $file) {
+            if ($file->isDir()) {
+                return null;
+            }
             if (in_array($file->getExtension(), self::SOURCES, true) || $file->getFilename() === 'composer.json') {
                 $found[] = $path . '=' . @hash_file('xxh128', $path);
             }
@@ -67,7 +70,7 @@ final class ProjectCode
         $gap = '(?>\s+|/\*.*?\*/|(?://|\#)[^\r\n]*[\r\n])';
         $name = '[a-z_\x80-\xff][a-z0-9_\x80-\xff]*';
         foreach ($this->files() as $path => $file) {
-            if (!in_array($file->getExtension(), self::SOURCES, true)) {
+            if (!$file->isDir() && !in_array($file->getExtension(), self::SOURCES, true)) {
                 continue;
             }
             $source = @file_get_contents($path);
@@ -95,22 +98,27 @@ final class ProjectCode
 
     /**
      * Every file there is, a link to a directory followed: a walk does not go through one, and Composer does.
+     * A directory that cannot be listed stands for the files in it.
      *
-     * @return \Generator<string, \SplFileInfo> each file once, though one directory may be in another
+     * @return \Generator<string, \SplFileInfo> each once, though one directory may be in another
      */
     public function files(): \Generator
     {
         $seen = [];
         $directories = $this->directories;
         while (($directory = array_shift($directories)) !== null) {
-            $links = [];
-            foreach (is_dir($directory) && is_readable($directory) ? ComposerMaps::files($directory, $links) : [] as $path => $file) {
+            if (is_dir($directory) && !is_readable($directory)) {
+                yield $directory => new \SplFileInfo($directory);
+                continue;
+            }
+            $passed = [];
+            foreach (is_dir($directory) ? ComposerMaps::files($directory, $passed) : [] as $path => $file) {
                 if (!isset($seen[$path])) {
                     $seen[$path] = true;
                     yield $path => $file;
                 }
             }
-            foreach ($links as $link) {
+            foreach ($passed as $link) {
                 $target = (string) realpath($link);
                 if (!isset($seen[$target])) {
                     $seen[$target] = true;

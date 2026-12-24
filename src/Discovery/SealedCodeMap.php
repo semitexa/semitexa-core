@@ -125,7 +125,7 @@ final class SealedCodeMap
         $file = $root . '/' . self::RELATIVE_FILE;
         $stored = self::stored($root, $file, self::PARTS, 'Run code:seal as the last step of the image\'s build.');
         $walk = null;
-        if ($stored !== null && ($stored['src'] ?? null) !== $own->hash()) {
+        if ($stored !== null && (($hash = $own->hash()) === null || $hash !== ($stored['src'] ?? null))) {
             $walk = $own;
             $file = $root . '/' . self::PACKAGES_FILE;
             $stored = self::stored($root, $file, [...self::PARTS, 'asks'], 'src/ is not what the image was built with; code:seal says why there is no map of the packages alone.');
@@ -304,8 +304,8 @@ final class SealedCodeMap
         $map = self::read();
         $loaded = array_flip(get_included_files()); // PHP names the file a link leads to
         foreach ($own->files() as $path => $file) {
-            if (isset($loaded[(string) realpath($path)])) {
-                return "{$path} is loaded with the packages.";
+            if ($file->isDir() || isset($loaded[(string) realpath($path)])) {
+                return $path . ($file->isDir() ? ' cannot be read.' : ' is loaded with the packages.');
             }
         }
         // A name PHP has by now was asked for as well, and found.

@@ -383,17 +383,29 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(true)['mark']));
     }
 
-    /** A class in a file that cannot be read is not found by a walk either, and nothing says that a walk will not read it. */
+    /** A walk does not find what is in a file or a directory it cannot read. Composer takes a class by its name from a directory that cannot be listed. */
     #[Test]
-    public function a_file_that_cannot_be_read_may_declare_anything(): void
+    public function what_cannot_be_read_may_declare_anything(): void
     {
+        $this->mapped(['App\\' => 'src']);
+        $this->source('Carrier', 'if (class_exists(\App\Hidden\Feature::class)) { #[Mark] final class Carrier {} } else { final class Carrier {} }');
         $this->seal();
-        $this->project('Page.php', 'App', '#[\Semitexa\Sealed\Mark] final class Page {}');
-        chmod($this->root . '/src/Page.php', 0);
-
-        $start = $this->start(true);
-        self::assertSame(self::sorted($this->start(false)['mark']), self::sorted($start['mark']));
-        self::assertSame(is_readable($this->root . '/src/Page.php') ? 0 : 1, substr_count(implode("\n", $start['warnings']), 'src/Page.php cannot be read, so the code is walked'));
+        self::assertFileExists($this->root . '/vendor/composer/semitexa_package_map.php');
+        foreach (['Page.php' => ['App', 0o644], 'Hidden/Feature.php' => ['App\Hidden', 0o755]] as $name => [$namespace, $mode]) {
+            $this->project($name, $namespace, '#[\Semitexa\Sealed\Mark] final class ' . basename($name, '.php') . ' {}');
+            $closed = $this->root . '/src/' . strtok($name, '/');
+            chmod($closed, $mode & 0o311);
+            try {
+                $start = $this->start(true);
+                self::assertSame(self::sorted($this->start(false)['mark']), self::sorted($start['mark']), $name);
+                self::assertSame(is_readable($closed) ? 0 : 1, substr_count(implode("\n", $start['warnings']), "{$closed} cannot be read, so the code is walked"));
+                $this->seal();
+                self::assertSame(is_readable($closed) || is_file($closed), is_file($this->root . '/vendor/composer/semitexa_package_map.php'), $name);
+            } finally {
+                chmod($closed, $mode);
+                unlink($this->root . '/src/' . $name);
+            }
+        }
     }
 
     /** Composer's class map has classes of .inc files too, and its loader goes through links, which a walk does not. */
@@ -502,7 +514,7 @@ final class SealedCodeMapTest extends TestCase
         self::assertFileExists($this->root . '/' . SealedCodeMap::RELATIVE_FILE);
         if ($why !== null) {
             self::assertIsString($why);
-            self::assertMatchesRegularExpression('~^' . preg_quote($this->root, '~') . '/src/[\w/]+\.php is loaded with the packages\.$|^Semitexa.Sealed.\w+ is not the same without src/~', $why);
+            self::assertMatchesRegularExpression('~^' . preg_quote($this->root, '~') . '/src/[\w/]+(\.php is loaded with the packages| cannot be read)\.$|^Semitexa.Sealed.\w+ is not the same without src/~', $why);
         }
         self::assertSame($why === null, is_file($this->root . '/' . SealedCodeMap::PACKAGES_FILE));
 
