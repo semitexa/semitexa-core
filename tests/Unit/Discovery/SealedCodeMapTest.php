@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Tests\Unit\Discovery;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -241,6 +242,55 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame(array_diff_key($walked, ['loadedOrBroken' => 1]), array_diff_key($this->start(true), ['loadedOrBroken' => 1]), 'nothing of it is left');
     }
 
+    /**
+     * The map knows the packages alone. Where the project's code changes what is true of one, only a walk of everything is right.
+     *
+     * @param array{string, string, string}|null $before what is in src/ at the build: path, namespace, code
+     * @param array{string, string, string}|null $after  what is mounted there instead
+     * @param list<string>                       $marked
+     * @param list<string>                       $ofKind
+     */
+    #[Test]
+    #[DataProvider('codeThatChangesAPackage')]
+    public function code_of_the_project_that_changes_what_is_true_of_a_package_has_everything_walked(string $package, ?array $before, ?array $after, array $marked, array $ofKind): void
+    {
+        $this->mapped(['App\\' => 'src'], 'src/front');
+        $this->source('Carrier', $package);
+        unlink($this->root . '/packages/sealed/src/Broken.php'); // what never loads is another test's
+        if ($before !== null) {
+            $this->project(...$before);
+        }
+        $this->seal();
+        self::assertSame([], array_filter($this->start(true)['warnings'], static fn (string $warning): bool => str_contains($warning, 'is walked')), 'read as it was made');
+        if ($before !== null) {
+            unlink($this->root . '/src/' . $before[0]);
+        }
+        if ($after !== null) {
+            $this->project(...$after);
+        }
+
+        $walked = $this->start(false);
+        self::assertSame([$marked, $ofKind], [self::sorted($walked['mark']), self::sorted($walked['kind'])]);
+        $mounted = $this->start(true);
+        self::assertSame(array_diff_key($walked, ['warnings' => 1]), array_diff_key($mounted, ['warnings' => 1]));
+        $why = array_values(array_diff($mounted['warnings'], $walked['warnings']));
+        self::assertCount(1, $why);
+        self::assertStringEndsWith($before !== null ? 'Run code:seal where src/ is empty.' : 'which the packages have or carry, so the code is walked.', $why[0]);
+    }
+
+    /** @return iterable<string, array{string, array{string, string, string}|null, array{string, string, string}|null, list<string>, list<string>}> */
+    public static function codeThatChangesAPackage(): iterable
+    {
+        $all = ['Carrier', 'Face', 'Other', 'Part', 'Plain'];
+        $front = ['front/Plain.php', 'Semitexa\\Sealed', 'final class Plain {}'];
+        yield 'a class in front of the one of a package' => ['#[Mark] final class Carrier {}', null, $front, ['Carrier', 'Face', 'Other', 'Part'], ['Carrier', 'Face', 'Other', 'Part']];
+        yield 'the class of a package in sight again' => ['#[Mark] final class Carrier {}', $front, null, $all, $all];
+        $job = ['Job.php', 'App', "#[\\Attribute]\nfinal class Job extends \\Semitexa\\Sealed\\Kind {}"];
+        yield 'an attribute a package carries' => ['#[\\App\\Job] final class Carrier {}', null, $job, ['Face', 'Other', 'Part', 'Plain'], $all];
+        yield 'another attribute of that name' => ['#[\\App\\Job] final class Carrier {}', ['Job.php', 'App', "#[\\Attribute]\nfinal class Job {}"], $job, ['Face', 'Other', 'Part', 'Plain'], $all];
+        yield 'no parent for a class of a package' => ['#[Mark] final class Carrier extends \\App\\Base {}', ['Base.php', 'App', 'class Base {}'], null, ['Face', 'Other', 'Part', 'Plain'], ['Face', 'Other', 'Part', 'Plain']];
+    }
+
     /** Composer names a directory in a module, and the host puts a link there or above it. */
     #[Test]
     #[TestWith(['Shop', 'packages/shop', 'Shop/src'])]
@@ -297,11 +347,13 @@ final class SealedCodeMapTest extends TestCase
      * The package, and the project's own code, spelled as Composer spells them: a walk takes a path by how it begins.
      *
      * @param array<string, string> $project namespace => directory
+     * @param string                ...$front directories of the project mapped to the package's namespace before its own
      */
-    private function mapped(array $project): void
+    private function mapped(array $project, string ...$front): void
     {
-        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', '<?php $base = dirname(__DIR__, 2); return array_map(static fn (string $directory): array => [$base . "/" . $directory], '
-            . var_export([...$project, 'Semitexa\\Sealed\\' => 'packages/sealed/src'], true) . ');');
+        $mapped = array_map(static fn (string $directory): array => [$directory], $project) + ['Semitexa\\Sealed\\' => [...$front, 'packages/sealed/src']];
+        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', '<?php $base = dirname(__DIR__, 2); return array_map(static fn (array $directories): array => array_map(static fn (string $directory): string => $base . "/" . $directory, $directories), '
+            . var_export($mapped, true) . ');');
     }
 
     private function seal(): void

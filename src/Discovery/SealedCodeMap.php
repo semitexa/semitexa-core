@@ -20,8 +20,9 @@ use Semitexa\Core\Support\ProjectRoot;
  * says that the code does not change after the build, and when the map was made by this PHP from
  * these installed packages. Otherwise discovery walks the tree as it always does. The project's own
  * code, src/, a host may mount into an image built without it: where it is not what the map was made
- * with, the map answers for the packages and a walk reads src/ alone ({@see self::$walk}). The file
- * lies beside Composer's own maps, since `var` is often a volume.
+ * with, the map answers for the packages and a walk reads src/ alone ({@see self::$walk}), unless an
+ * answer for a package would be another one with this src/ ({@see self::isOutdone()}). The file lies
+ * beside Composer's own maps, since `var` is often a volume.
  *
  * @internal
  */
@@ -117,10 +118,15 @@ final class SealedCodeMap
                 return null;
             }
         }
-        /** @var array{classMap: array<class-string, string>, attributes: array<class-string, list<string>>, kinds: array<string, list<string>>, unloadable: array<class-string, string>, notClasses: list<class-string>, src?: string} $stored */
+        /** @var array{classMap: array<class-string, string>, attributes: array<class-string, list<string>>, kinds: array<string, list<string>>, unloadable: array<class-string, string>, notClasses: list<class-string>, src?: string, alone?: bool} $stored */
         $map = new self($stored['classMap'], $stored['attributes'], $stored['kinds'], $stored['unloadable'], $stored['notClasses']);
         $own = self::projectDirectories($root);
         if (($stored['src'] ?? null) !== self::contentOf($own)) {
+            if (($stored['alone'] ?? null) !== true) {
+                BootDiagnostics::current()->skip('SealedCodeMap', "{$file} was made with other code in src/, which classes of the packages depended on, so the code is walked. Run code:seal where src/ is empty.");
+
+                return null;
+            }
             $map = $map->without($own);
         }
         foreach (array_keys($map->unloadable) as $class) {
@@ -181,8 +187,10 @@ final class SealedCodeMap
             }
         }
         $map = new self($discovery->getClassMap(), $attributes, $kinds, $unloadable, $notClasses);
+        $own = self::projectDirectories($root);
+        $alone = $map->standsAlone($root, $own);
         $php = "<?php\n\n// Written by `bin/semitexa code:seal`. Read when " . self::ENV . "=1.\nreturn " . var_export(
-            ['made for' => self::context($root), 'src' => self::contentOf(self::projectDirectories($root)), ...array_intersect_key(get_object_vars($map), array_flip(self::PARTS))],
+            ['made for' => self::context($root), 'src' => self::contentOf($own), 'alone' => $alone, ...array_intersect_key(get_object_vars($map), array_flip(self::PARTS))],
             true,
         ) . ";\n";
         $temporary = $file . '.' . getmypid();
@@ -296,15 +304,73 @@ final class SealedCodeMap
         return $found === [] ? $known : array_keys(array_intersect_key($classMap, array_flip([...$known, ...$found])));
     }
 
+    /**
+     * Whether the project's code, walked now, makes an answer for a package another one: it declares a
+     * class in front of a package's, or an attribute that a class of a package carries. The map is then
+     * no longer read, and the caller walks everything.
+     *
+     * @param array<class-string, string> $classMap what the packages and the project have together
+     */
+    public function isOutdone(array $classMap): bool
+    {
+        $carried = array_fill_keys(array_map(strtolower(...), array_keys($this->kinds)), true);
+        foreach ($classMap as $class => $file) {
+            if (isset($this->classMap[$class]) ? $this->classMap[$class] === $file : !isset($carried[strtolower($class)])) {
+                continue;
+            }
+            BootDiagnostics::current()->skip('SealedCodeMap', "{$file} declares {$class}, which the packages have or carry, so the code is walked.");
+            self::$current[ProjectRoot::get()] = null;
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the packages have the same classes, with the same attributes, whatever is in src/: no
+     * class of the project stands in front of a package's, is above one, or is an attribute of one.
+     *
+     * @param list<string> $own
+     */
+    private function standsAlone(string $root, array $own): bool
+    {
+        $ours = array_filter($this->classMap, static fn (string $file): bool => self::isIn($own, $file));
+        if ($ours === []) {
+            return true;
+        }
+        foreach (array_diff_key($this->classMap, $ours, $this->unloadable) as $class => $file) {
+            $above = [...(class_parents($class) ?: []), ...(class_implements($class) ?: []), ...(class_uses($class) ?: [])];
+            foreach ($this->attributes[$class] ?? [] as $attribute) {
+                $above = [...$above, ...$this->kinds[$attribute]];
+            }
+            if (array_intersect_key($ours, array_flip($above)) !== []) {
+                return false;
+            }
+        }
+        // The packages walked as if src/ were empty: a class the project's stood in front of comes to light.
+        ClassDiscovery::resetSharedCache();
+        $packages = [];
+        foreach (ComposerMaps::psr4($root . '/vendor/composer/autoload_psr4.php') as $mapped) {
+            $packages = [...$packages, ...array_diff((array) $mapped, $own)];
+        }
+        self::$current[ProjectRoot::get()] = new self([], [], [], [], [], $packages);
+        $hidden = array_intersect_key((new ClassDiscovery())->getClassMap(), $ours);
+        ClassDiscovery::resetSharedCache();
+
+        return $hidden === [];
+    }
+
     /** @param list<string> $directories */
     private function without(array $directories): self
     {
         $kept = array_filter($this->classMap, static fn (string $file): bool => !self::isIn($directories, $file));
+        $attributes = array_intersect_key($this->attributes, $kept);
 
         return new self(
             $kept,
-            array_intersect_key($this->attributes, $kept),
-            $this->kinds,
+            $attributes,
+            array_intersect_key($this->kinds, array_flip(array_merge(...array_values($attributes)))),
             array_intersect_key($this->unloadable, $kept),
             $this->notClasses,
             $directories,
