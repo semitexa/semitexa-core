@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.24.0813 — 2026-12-24
 
 ### Added
 - `bin/semitexa app:check` checks an app's code with no database, no Redis and no network, also when the app cannot start: files parse, classes load, the container builds, handlers, routes and templates hold together. `--json` prints one report, and every problem names its file and line.
