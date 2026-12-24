@@ -100,7 +100,7 @@ final class SealedCodeMapTest extends TestCase
 
         $start = $this->start(true);
         self::assertContains('Later', $start['mark']);
-        self::assertStringContainsString('other code, PHP or packages', implode("\n", $start['warnings']), 'a slow start says why');
+        self::assertStringContainsString('other modules, PHP or packages', implode("\n", $start['warnings']), 'a slow start says why');
     }
 
     /** The build may lack what the server has: a map that does not know the class must not hide it. */
@@ -189,6 +189,30 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame($expected, $this->php($ask, false), 'walked');
         $this->seal();
         self::assertSame($expected, $this->php($ask, true), 'sealed');
+    }
+
+    /** A host builds one image and mounts each customer's app into it: a map that does not know the app must not hide it. */
+    #[Test]
+    public function a_module_added_or_changed_after_the_build_is_found(): void
+    {
+        $module = $this->root . '/src/modules/Shop/src/Application';
+        $write = static function (string $class) use ($module): void {
+            file_put_contents($module . '/Page.php', "<?php\nnamespace App\Modules\Shop\Application;\n#[\Semitexa\Sealed\Mark] final class {$class} {}\n");
+        };
+        $this->seal();
+        mkdir($module, 0o755, true);
+        $write('Page');
+        $start = $this->start(true);
+        self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($start['mark']));
+        self::assertStringContainsString('other modules, PHP or packages', implode("\n", $start['warnings']));
+
+        $this->seal();
+        $sealed = $this->start(true);
+        self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($sealed['mark']));
+        self::assertSame(['Broken'], $sealed['loadedOrBroken'], 'the new map is read');
+
+        $write('Shelf');
+        self::assertSame(['Face', 'Other', 'Part', 'Plain', 'Shelf'], self::sorted($this->start(true)['mark']), 'the same file with another class');
     }
 
     /** It is a file among others: cut short, or with a part gone, it must not stop the start. */
