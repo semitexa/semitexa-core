@@ -132,11 +132,12 @@ final class ExceptionMapperTest extends TestCase
             new Request('GET', '/broken', [], ['_format' => 'txt'], [], [], []),
             new Request('GET', '/broken', ['Accept' => 'text/plain'], [], [], [], []),
         ] as $request) {
-            $response = (new ExceptionMapper())->map(new \Semitexa\Core\Exception\NotFoundException('Page', 7), $request, $this->makeMetadata(null));
+            $response = (new ExceptionMapper())->map(new \Semitexa\Core\Exception\NotFoundException('Сторінка', 7), $request, $this->makeMetadata(null));
 
             self::assertSame(404, $response->getStatusCode());
-            self::assertStringStartsWith('text/plain', $response->getHeaders()['Content-Type'] ?? '');
-            self::assertSame('Page #7 not found.', $response->getContent());
+            // Without the charset a browser guesses one, and guesses wrong for a message in another script.
+            self::assertSame('text/plain; charset=utf-8', $response->getHeaders()['Content-Type'] ?? '');
+            self::assertSame('Сторінка #7 not found.', $response->getContent());
         }
     }
 
