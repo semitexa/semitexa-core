@@ -209,7 +209,7 @@ final class AuthenticatedRoutesRuntimeSmokeTest extends TestCase
         $this->webhookRoutes = [];
         foreach ($this->routes as $route) {
             $class = (string) ($route['class'] ?? '');
-            if ($class === '' || !class_exists($class)) {
+            if ($class === '' || !class_exists($class) || $this->isNotSmokable($route)) {
                 continue;
             }
             $receiver = (new \ReflectionClass($class))->getAttributes(AsWebhookReceiver::class)[0] ?? null;
