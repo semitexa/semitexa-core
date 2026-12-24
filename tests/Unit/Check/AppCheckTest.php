@@ -165,12 +165,15 @@ final class AppCheckTest extends TestCase
     #[Test]
     public function a_buffer_that_cannot_be_removed_does_not_hold_the_check(): void
     {
-        $this->write('Stuck', 'ob_start(null, 0, 0); final class Stuck {} class Bad extends \\App\\Nowhere {}');
+        $this->write('Stuck', "echo 'A'; ob_start(null, 0, 0); echo 'B'; final class Stuck {}\nfinal class Wrong3 extends \\App\\Nowhere {}");
 
         [$said, $exit] = $this->command();
 
         self::assertSame(1, $exit);
-        self::assertStringContainsString('semitexa-core.app-check/v1', $said);
+        /** @var array{artifact: string, ok: bool, problems: list<array{check: string, file: string|null, line: int|null, message: string}>} $report */
+        $report = json_decode($said, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(['semitexa-core.app-check/v1', false], [$report['artifact'], $report['ok']]);
+        self::assertSame([['classes', $this->file('Stuck'), 5]], self::places($report));
     }
 
     /** The container throws it from the framework's own file, about a class of the app. */

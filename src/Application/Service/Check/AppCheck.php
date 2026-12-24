@@ -53,6 +53,9 @@ final class AppCheck
     {
         try {
             $this->check();
+        } catch (\Throwable $failure) {
+            // Whatever the app's code threw where nothing above expected it: the report says so.
+            $this->finish($this->running, [$this->from($this->running, $failure)]);
         } finally {
             $this->running = ''; // not reached by an exit in the app's code: that is how one is told apart
         }
@@ -215,11 +218,12 @@ final class AppCheck
         /** @var class-string $class */
         foreach ((new ClassDiscovery())->findClassesWithAttribute(AsCommand::class) as $class) {
             foreach ((new \ReflectionClass($class))->getAttributes(AsCommand::class) as $attribute) {
-                $given = $attribute->getArguments();
+                $given = [];
                 try {
+                    $given = $attribute->getArguments();
                     $declared = $attribute->newInstance()->name;
                 } catch (\Throwable) {
-                    // The console has said so already; here the name as written is enough.
+                    // The console has said so already; here the name as written is enough, where it can be read.
                     $declared = $given['name'] ?? $given[0] ?? null;
                 }
                 if ($declared === $name) {

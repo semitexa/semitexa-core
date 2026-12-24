@@ -52,7 +52,7 @@ final class AppCheckCommand extends Command
 
         // What a file prints when it is loaded is not part of the report.
         $level = ob_get_level();
-        ob_start();
+        ob_start(static fn (): string => ''); // also what PHP itself flushes from it at the end
         try {
             $check->run();
         } finally {
@@ -66,7 +66,7 @@ final class AppCheckCommand extends Command
         return $check->problems() === [] ? self::SUCCESS : self::FAILURE;
     }
 
-    /** One that refuses to be removed (ob_start with no flags) stays, and what is under it with it. */
+    /** One that refuses to be removed (ob_start with no flags) stays, and the one of this command under it, which prints nothing. */
     private static function closeBuffers(int $downTo): void
     {
         while (ob_get_level() > $downTo && @ob_end_clean()) {
