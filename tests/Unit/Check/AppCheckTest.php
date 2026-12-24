@@ -191,6 +191,7 @@ final class AppCheckTest extends TestCase
         try {
             BootDiagnostics::begin();
             BootDiagnostics::current()->skip('Console', "Skip {$class}: " . $failure->getMessage(), $failure);
+            BootDiagnostics::current()->skip('Console', "Skip App\\Modules\\{$this->module}\\Application\\Bad: a part it needs is absent", new \RuntimeException('absent'));
             BootDiagnostics::current()->skip('Console', 'Skip ' . AppCheck::class . ': an optional part is absent', new \RuntimeException('absent'));
             /** @var list<AppProblem> $problems */
             $problems = (new \ReflectionMethod($check, 'bootProblems'))->invoke($check);
@@ -201,6 +202,36 @@ final class AppCheckTest extends TestCase
         self::assertCount(1, $problems);
         self::assertSame([$this->file('Cmd'), 5], [$problems[0]->file, $problems[0]->line]);
         self::assertStringContainsString('::$port', $problems[0]->message);
+    }
+
+    /** The class is the app's though PHP names its file outside the app's directory. */
+    #[Test]
+    public function a_boot_warning_about_a_linked_module_is_the_apps_problem(): void
+    {
+        $elsewhere = $this->root . '-elsewhere';
+        mkdir($elsewhere . '/src', 0o777, true);
+        $linked = $this->module . 'Linked';
+        file_put_contents($elsewhere . '/src/Near.php', "<?php\n\nnamespace App\\Modules\\{$linked};\n\nfinal class Near {}\n");
+        symlink($elsewhere, $this->root . '/src/modules/' . $linked);
+        $current = new \ReflectionProperty(BootDiagnostics::class, 'current');
+        $held = $current->getValue();
+        try {
+            $check = new AppCheck($this->root);
+            $check->run();
+            require_once $elsewhere . '/src/Near.php';
+            BootDiagnostics::begin();
+            BootDiagnostics::current()->skip('Console', "Skip App\\Modules\\{$linked}\\Near: it could not be built", new \RuntimeException('no'));
+            /** @var list<AppProblem> $problems */
+            $problems = (new \ReflectionMethod($check, 'bootProblems'))->invoke($check);
+        } finally {
+            $current->setValue(null, $held);
+            unlink($elsewhere . '/src/Near.php');
+            rmdir($elsewhere . '/src');
+            rmdir($elsewhere);
+        }
+
+        self::assertCount(1, $problems);
+        self::assertSame(["src/modules/{$linked}/src/Near.php", 5], [$problems[0]->file, $problems[0]->line]);
     }
 
     /** PHP ends the process on this one; the command still answers, as JSON on stdout, and fails. */

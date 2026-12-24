@@ -16,6 +16,9 @@ final class AppSources
     /** @var array<string, list<class-string>> relative file => the classes it declares, tests left out */
     private array $classes = [];
 
+    /** @var array<string, string> where a file of a linked module really is => its place in the app, relative */
+    private array $linked = [];
+
     private int $files = 0;
 
     public function __construct(private readonly string $root)
@@ -71,6 +74,12 @@ final class AppSources
         return $this->classes;
     }
 
+    /** @return array<string, string> */
+    public function linked(): array
+    {
+        return $this->linked;
+    }
+
     public function files(): int
     {
         return $this->files;
@@ -80,6 +89,10 @@ final class AppSources
     {
         $this->files++;
         $file = $this->relative($path);
+        $real = realpath($path);
+        if ($real !== false && $real !== $path) {
+            $this->linked[$real] ??= $file;
+        }
         $code = @file_get_contents($path);
         if ($code === false) {
             $this->problems[] = new AppProblem('syntax', 'The file could not be read.', $file);

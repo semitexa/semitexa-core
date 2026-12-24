@@ -37,6 +37,9 @@ final class AppCheck
     /** @var array<string, string> check => 'ok' | 'failed' | why it did not run */
     private array $checks = [];
 
+    /** @var array<string, string> PHP names a file of a linked module where it really is; this is its place in the app */
+    private array $linked = [];
+
     private int $files = 0;
 
     private int $classes = 0;
@@ -70,6 +73,7 @@ final class AppCheck
     {
         $sources = new AppSources($this->root);
         $this->files = $sources->files();
+        $this->linked = $sources->linked();
         $this->finish('syntax', $sources->problems());
 
         $this->running = 'classes';
@@ -223,10 +227,10 @@ final class AppCheck
                     $given = $attribute->getArguments();
                     $declared = $attribute->newInstance()->name;
                 } catch (\Throwable) {
-                    // Here the name as written is enough; where PHP cannot read any of it, the file still says it.
+                    // Here the name as written is enough; where PHP cannot read any of it, the attribute in the file still says it.
                     $file = (string) (new \ReflectionClass($class))->getFileName();
                     $declared = $given['name'] ?? $given[0]
-                        ?? (preg_match('/[\'"]' . preg_quote($name, '/') . '[\'"]/', (string) @file_get_contents($file)) === 1 ? $name : null);
+                        ?? (preg_match('/AsCommand\s*\((?:\s*|[^\]]*?\bname\s*:\s*)[\'"]' . preg_quote($name, '/') . '[\'"]/', (string) @file_get_contents($file)) === 1 ? $name : null);
                 }
                 if ($declared === $name) {
                     return $class;
@@ -293,7 +297,7 @@ final class AppCheck
     private function located(string $check, string $message, ?string $subject = null): AppProblem
     {
         $subject ??= $message;
-        if (preg_match('~(?<![\w\\\\])((?:[A-Za-z_]\w*\\\\)+[A-Za-z_]\w*)(?:::\$?(\w+))?~', $subject, $match) === 1 && self::exists($match[1])) {
+        if (preg_match('~(?<![\w\\\\])((?:[A-Za-z_]\w*\\\\)+[A-Za-z_]\w*)(?:::\$?(\w+))?~', $subject, $match) === 1 && self::loads($match[1])) {
             /** @var class-string $class */
             $class = $match[1];
             $reflection = new \ReflectionClass($class);
@@ -318,10 +322,6 @@ final class AppCheck
         $at = $this->relative($failure->getFile());
         if (str_starts_with($at, 'src/')) {
             return new AppProblem($check, $failure->getMessage(), $at, $failure->getLine());
-        }
-        if ($file !== null && realpath($this->root . '/' . $file) === $failure->getFile()) {
-            // A linked module: PHP names the file where it really is.
-            return new AppProblem($check, $failure->getMessage(), $file, $failure->getLine());
         }
 
         // Thrown by the framework about the app: the file it was asked about, or the class it names.
@@ -356,7 +356,7 @@ final class AppCheck
 
     private function relative(string $path): string
     {
-        return str_starts_with($path, $this->root . '/') ? substr($path, strlen($this->root) + 1) : $path;
+        return $this->linked[$path] ?? (str_starts_with($path, $this->root . '/') ? substr($path, strlen($this->root) + 1) : $path);
     }
 
     /** @param class-string $class */
@@ -374,5 +374,15 @@ final class AppCheck
     private static function exists(string $class): bool
     {
         return class_exists($class) || interface_exists($class) || trait_exists($class) || enum_exists($class);
+    }
+
+    /** A message may name a package's class for an optional part this install lacks: that one has no place to point at. */
+    private static function loads(string $class): bool
+    {
+        try {
+            return self::exists($class);
+        } catch (\Throwable) {
+            return false;
+        }
     }
 }
