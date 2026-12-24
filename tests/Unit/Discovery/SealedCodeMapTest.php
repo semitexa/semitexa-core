@@ -71,6 +71,22 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame(['Other', 'Plain'], self::sorted($this->start(true)['mark']), 'a sealed one is not');
     }
 
+    /** An attribute of an optional part this install lacks: a walk names it and goes on, and so must the image's build. */
+    #[Test]
+    public function an_attribute_that_does_not_load_does_not_stop_the_seal(): void
+    {
+        $this->source('Opt', "#[\\Attribute]\nfinal class Opt extends \\Absent\\Constraint {}");
+        $this->source('Optional', '#[Opt] #[Mark] final class Optional {}');
+        $walked = $this->start(false);
+        self::assertSame(['Optional', 'Other', 'Plain'], self::sorted($walked['mark']));
+
+        $this->seal();
+        $sealed = $this->start(true);
+
+        self::assertSame($walked['mark'], $sealed['mark']);
+        self::assertSame(['Broken', 'Opt'], self::sorted(array_keys($sealed['unloadable'])));
+    }
+
     #[Test]
     public function a_map_made_for_other_packages_is_not_read(): void
     {
@@ -78,7 +94,9 @@ final class SealedCodeMapTest extends TestCase
         $this->source('Later', '#[Mark] final class Later {}');
         file_put_contents($this->root . '/vendor/composer/installed.php', "<?php return ['changed' => true];");
 
-        self::assertContains('Later', $this->start(true)['mark']);
+        $start = $this->start(true);
+        self::assertContains('Later', $start['mark']);
+        self::assertStringContainsString('other code, PHP or packages', implode("\n", $start['warnings']), 'a slow start says why');
     }
 
     /** The image's ENV is set before the command runs: the map it replaces must not answer for the code. */

@@ -96,6 +96,9 @@ final class SealedCodeMap
             return null;
         }
         if (!is_array($stored) || ($stored['made for'] ?? null) !== self::context($root)) {
+            BootDiagnostics::current()->skip('SealedCodeMap', self::ENV . '=1 and ' . ($stored === null ? 'there is no ' : 'other code, PHP or packages than those of ')
+                . "{$file}, so the code is walked. Run code:seal as the last step of the image's build.");
+
             return null;
         }
         foreach (['classMap', 'attributes', 'kinds', 'unloadable'] as $part) {
@@ -133,9 +136,7 @@ final class SealedCodeMap
             foreach ((new \ReflectionClass($class))->getAttributes() as $attribute) {
                 $name = $attribute->getName();
                 $attributes[$class][] = $name;
-                $kinds[$name] ??= class_exists($name)
-                    ? [$name, ...array_values(class_parents($name) ?: []), ...array_values(class_implements($name) ?: [])]
-                    : [$name];
+                $kinds[$name] ??= self::kindsOf($name);
             }
         }
         $map = new self($discovery->getClassMap(), $attributes, $kinds, $unloadable);
@@ -150,6 +151,19 @@ final class SealedCodeMap
         }
 
         return $map;
+    }
+
+    /** @return list<string> */
+    private static function kindsOf(string $attribute): array
+    {
+        try {
+            return class_exists($attribute)
+                ? [$attribute, ...array_values(class_parents($attribute) ?: []), ...array_values(class_implements($attribute) ?: [])]
+                : [$attribute];
+        } catch (\Throwable) {
+            // One of an optional part this install lacks: a walk finds it by its name too.
+            return [$attribute];
+        }
     }
 
     /**
