@@ -241,13 +241,26 @@ final class SealedCodeMapTest extends TestCase
             self::assertSame(['Carrier', 'Face', 'Other', 'Part', 'Plain'], self::sorted($start['mark']));
             // Nothing is hidden from root, for whom the file is one more.
             self::assertStringContainsString(is_readable($hidden) ? 'other code in src/' : "so the code is walked: {$hidden} cannot be read", implode("\n", $start['warnings']));
-            self::assertSame(
-                is_readable($hidden) ? 'sealed' : "{$hidden} cannot be read",
-                $this->php('try { \Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd()); $said = "sealed"; } catch (\RuntimeException $refused) { $said = $refused->getMessage(); } echo json_encode($said);', true),
-                'and there is no sealing it',
-            );
+            self::assertSame(is_readable($hidden) ? 'sealed' : "{$hidden} cannot be read", $this->sealing(), 'and there is no sealing it');
         } finally {
             chmod($hidden, 0o755);
+        }
+    }
+
+    /** A file nobody could read at the build and at the start is not known to be the same. */
+    #[Test]
+    public function a_file_that_cannot_be_read_is_not_sealed(): void
+    {
+        $this->seal();
+        $this->project('Locked.inc', 'App', 'final class Locked {}');
+        $locked = $this->root . '/src/Locked.inc';
+        chmod($locked, 0);
+        try {
+            $open = is_readable($locked); // to root it is
+            self::assertStringContainsString($open ? 'other code in src/' : "so the code is walked: {$locked} cannot be read", implode("\n", $this->start(true)['warnings']));
+            self::assertSame($open ? 'sealed' : "{$locked} cannot be read", $this->sealing());
+        } finally {
+            chmod($locked, 0o644);
         }
     }
 
@@ -416,6 +429,12 @@ final class SealedCodeMapTest extends TestCase
     {
         self::assertSame('sealed', $this->php('\Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd()); echo json_encode("sealed");', true));
         self::assertFileExists($this->root . '/' . SealedCodeMap::RELATIVE_FILE);
+    }
+
+    /** What sealing says, "sealed" or why not. */
+    private function sealing(): mixed
+    {
+        return $this->php('try { \Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd()); $said = "sealed"; } catch (\RuntimeException $refused) { $said = $refused->getMessage(); } echo json_encode($said);', true);
     }
 
     /**

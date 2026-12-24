@@ -163,7 +163,7 @@ final class SealedCodeMap
     /**
      * Reads the code as it is now, whatever an earlier map said, and writes the map.
      *
-     * @throws \RuntimeException when a directory of src/ cannot be read or the file cannot be written
+     * @throws \RuntimeException when a file or a directory of src/ cannot be read, or the map cannot be written
      */
     public static function seal(string $root): self
     {
@@ -293,7 +293,7 @@ final class SealedCodeMap
      *
      * @return list<string> each file with what it says, each link with where it leads
      *
-     * @throws \RuntimeException when a directory cannot be listed: Composer takes a class from it by name, and nobody knows which are there
+     * @throws \RuntimeException when a file cannot be read, or a directory listed: Composer takes a class from it by name, and nobody knows which are there
      */
     private static function project(string $root): array
     {
@@ -316,7 +316,7 @@ final class SealedCodeMap
                         $found[] = $path . '>' . realpath($path);
                     }
                 } elseif ($file->isFile() && (in_array($file->getExtension(), self::SOURCES, true) || $file->getFilename() === 'composer.json')) {
-                    $found[] = $path . '=' . @hash_file('xxh128', $path);
+                    $found[] = self::said($path);
                 }
             }
         }
@@ -324,11 +324,19 @@ final class SealedCodeMap
         foreach (is_file($loadedAtOnce) ? (array) include $loadedAtOnce : [] as $path) {
             // Whatever its name is.
             if (is_string($path) && isset($seen[(string) realpath(dirname($path))])) {
-                $found[] = $path . '=' . @hash_file('xxh128', $path);
+                $found[] = self::said($path);
             }
         }
         sort($found);
 
         return $found;
+    }
+
+    /** The file and what it says. Two that could not be read are not the same code. */
+    private static function said(string $path): string
+    {
+        $hash = @hash_file('xxh128', $path);
+
+        return $hash !== false ? "{$path}={$hash}" : throw new \RuntimeException("{$path} cannot be read");
     }
 }
