@@ -44,8 +44,14 @@ use Semitexa\Core\Container\BrokenContainerReport;
 use Semitexa\Core\Container\Exception\CircularDependencyException;
 use Semitexa\Core\Container\Exception\ContainerBuildException;
 use Semitexa\Core\Container\Exception\InjectionException;
+use Semitexa\Core\Discovery\SealedCodeMap;
 use Semitexa\Core\Exception\BootstrapException;
 use Semitexa\Core\Exception\ContainerException;
+
+if (in_array('code:seal', $argv, true)) {
+    // The map it replaces must not answer while the console itself starts.
+    putenv(SealedCodeMap::ENV . '=0');
+}
 
 if (semitexaIsLifecycleCommand($argv[1] ?? '')) {
     exit(semitexaRunLifecycleCommand($argv));

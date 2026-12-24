@@ -187,9 +187,16 @@ class ClassDiscovery
             return;
         }
 
+        if (($sealed = SealedCodeMap::current()) !== null) {
+            // Nothing for Composer's loader to catch up with: it read the same files a moment ago.
+            self::$sharedClassMaps[$projectRoot] = $this->classMap = $sealed->classMap;
+
+            return;
+        }
+
         $composerDir = $projectRoot . '/vendor/composer';
-        $composerClassMap = $this->loadComposerClassMap($composerDir . '/autoload_classmap.php');
-        $composerPsr4Map = $this->loadComposerPsr4Map($composerDir . '/autoload_psr4.php');
+        $composerClassMap = ComposerMaps::classes($composerDir . '/autoload_classmap.php');
+        $composerPsr4Map = ComposerMaps::psr4($composerDir . '/autoload_psr4.php');
 
         $composerClassMap = array_filter(
             $composerClassMap,
@@ -224,72 +231,12 @@ class ClassDiscovery
         self::$sharedClassMaps = [];
         self::$sharedAttributeCaches = [];
         self::$sharedUnloadable = [];
+        SealedCodeMap::forget();
         // The gates go with them. A closed gate left behind by a completed production would
         // outlive the cache it guarded: the next caller finds the predicate false, finds a
         // gate, pops a closed channel (which returns at once), loops, and spins forever.
         self::$coroutineGates = [];
         self::$coroutineGateOwners = [];
-    }
-
-    /**
-     * @return array<class-string, string>
-     */
-    private function loadComposerClassMap(string $path): array
-    {
-        if (!is_file($path) || !is_readable($path)) {
-            return [];
-        }
-
-        $loaded = require $path;
-        if (!is_array($loaded)) {
-            return [];
-        }
-
-        $classMap = [];
-        foreach ($loaded as $className => $filePath) {
-            if (is_string($className) && is_string($filePath)) {
-                /** @var class-string $className */
-                $classMap[$className] = $filePath;
-            }
-        }
-
-        return $classMap;
-    }
-
-    /**
-     * @return array<string, list<string>|string>
-     */
-    private function loadComposerPsr4Map(string $path): array
-    {
-        if (!is_file($path) || !is_readable($path)) {
-            return [];
-        }
-
-        $loaded = require $path;
-        if (!is_array($loaded)) {
-            return [];
-        }
-
-        $psr4Map = [];
-        foreach ($loaded as $namespace => $dirs) {
-            if (!is_string($namespace)) {
-                continue;
-            }
-
-            if (is_string($dirs)) {
-                $psr4Map[$namespace] = $dirs;
-                continue;
-            }
-
-            if (!is_array($dirs)) {
-                continue;
-            }
-
-            $normalizedDirs = array_values(array_filter($dirs, static fn (mixed $dir): bool => is_string($dir)));
-            $psr4Map[$namespace] = $normalizedDirs;
-        }
-
-        return $psr4Map;
     }
 
     /**
@@ -387,6 +334,12 @@ class ClassDiscovery
         $drop = static function (string $className, string $reason) use ($root): void {
             self::$sharedUnloadable[$root][$className] = $reason;
         };
+
+        if (($sealed = SealedCodeMap::current()) !== null) {
+            self::$sharedUnloadable[$root] = $sealed->reportUnloadable();
+
+            return $sealed->classesWith($attributeClass, $instanceof);
+        }
 
         $scanned = 0;
         foreach ($this->classMap as $className => $filePath) {

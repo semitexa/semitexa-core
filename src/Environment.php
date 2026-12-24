@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core;
 
+use Semitexa\Core\Discovery\SealedCodeMap;
 use Semitexa\Core\Server\SwooleLogRetention;
 
 use Semitexa\Core\Support\EnvFileCache;
@@ -311,9 +312,10 @@ readonly class Environment
 
     /**
      * Keys only whoever starts the process may set, never a project file: a preview's egress
-     * grant must not come from the project it sandboxes (review, core#330).
+     * grant must not come from the project it sandboxes (review, core#330), and that the code is
+     * sealed is true of an image, not of a project (core#344).
      */
-    public const OPERATOR_ONLY_KEYS = ['PREVIEW_ALLOWED_HOSTS'];
+    public const OPERATOR_ONLY_KEYS = ['PREVIEW_ALLOWED_HOSTS', SealedCodeMap::ENV];
 
     /**
      * Copy env-file values into the process environment, leaving what is already set and the
