@@ -18,7 +18,8 @@ use Semitexa\Core\Support\ProjectRoot;
  *
  * Read only when SEMITEXA_SEALED_CODE in the process's own environment, never in a project's .env,
  * says that the code does not change after the build, and when the map was made by this PHP from
- * these installed packages. Otherwise discovery walks the tree as
+ * these installed packages and these modules of src/modules, which a host may mount into an image
+ * built without them. Otherwise discovery walks the tree as
  * it always does. The file lies beside Composer's own maps, since `var` is often a volume.
  *
  * @internal
@@ -99,7 +100,7 @@ final class SealedCodeMap
             return null;
         }
         if (!is_array($stored) || ($stored['made for'] ?? null) !== self::context($root)) {
-            BootDiagnostics::current()->skip('SealedCodeMap', self::ENV . '=1 and ' . ($stored === null ? 'there is no ' : 'other code, PHP or packages than those of ')
+            BootDiagnostics::current()->skip('SealedCodeMap', self::ENV . '=1 and ' . ($stored === null ? 'there is no ' : 'other modules, PHP or packages than those of ')
                 . "{$file}, so the code is walked. Run code:seal as the last step of the image's build.");
 
             return null;
@@ -232,7 +233,7 @@ final class SealedCodeMap
         return $classesOnly ? array_values(array_diff($found, $this->notClasses)) : $found;
     }
 
-    /** The paths, the PHP and the installed packages the map was read under. */
+    /** The paths, the PHP, the installed packages and the project's modules the map was read under. */
     private static function context(string $root): string
     {
         $parts = [(string) self::FORMAT, $root, \PHP_VERSION, implode(',', get_loaded_extensions())];
@@ -240,6 +241,29 @@ final class SealedCodeMap
             $parts[] = (string) @hash_file('xxh128', $root . '/vendor/composer/' . $name);
         }
 
-        return hash('xxh128', implode("\0", $parts));
+        return hash('xxh128', implode("\0", [...$parts, ...self::modules($root . '/src/modules')]));
+    }
+
+    /** @return list<string> each file that declares code of a module, with what it says */
+    private static function modules(string $directory): array
+    {
+        if (!is_dir($directory) || !is_readable($directory)) {
+            return [];
+        }
+        // A module, or the src in it, may be a link to a directory: a walk that starts inside reads it, one from above does not.
+        $directories = [...(glob($directory . '/*', GLOB_ONLYDIR) ?: []), ...(glob($directory . '/*/src', GLOB_ONLYDIR) ?: [])];
+        $roots = [$directory, ...array_filter($directories, static fn (string $path): bool => is_link($path) && is_readable($path))];
+        $found = [];
+        foreach ($roots as $root) {
+            /** @var \SplFileInfo $file */
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
+                if ($file->isFile() && ($file->getExtension() === 'php' || $file->getFilename() === 'composer.json')) {
+                    $found[] = $file->getPathname() . '=' . @hash_file('xxh128', $file->getPathname());
+                }
+            }
+        }
+        sort($found);
+
+        return $found;
     }
 }
