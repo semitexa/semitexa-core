@@ -11,6 +11,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - `bin/semitexa app:check` checks an app's code with no database, no Redis and no network, also when the app cannot start: files parse, classes load, the container builds, handlers, routes and templates hold together. `--json` prints one report, and every problem names its file and line.
 - `bin/semitexa code:seal`, the last step of an image's build, writes a map of the code beside Composer's own. With `SEMITEXA_SEALED_CODE=1` a start reads it and no longer reads every source file and loads every class: a start from an image did that each time, since unpacking gives the files a new ctime. Seal again after any change of the code; without the variable nothing changes.
 - `lint:handlers`, `lint:di`, `lint:scoping`, `lint:responses` and `lint:resources` take `--json`.
+- `Semitexa\Core\Contract\ServedPerSiteInterface` on a payload says on which sites its route is there; on the others it answers 404, to a visitor who is not signed in as well.
 
 ### Changed
 - With `REDIS_HOST` set, where sessions are kept in Redis, a server no longer reserves about 20 MB of shared memory for the session table. `SWOOLE_SESSION_TABLE_SIZE`, when set, is used as before.

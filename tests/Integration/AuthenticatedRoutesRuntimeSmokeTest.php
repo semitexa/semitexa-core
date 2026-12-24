@@ -11,6 +11,7 @@ use Semitexa\Core\Application;
 use Semitexa\Core\Attribute\TransportType;
 use Semitexa\Core\Auth\PayloadAccessType;
 use Semitexa\Core\Container\ContainerFactory;
+use Semitexa\Core\Contract\ServedPerSiteInterface;
 use Semitexa\Core\Discovery\AttributeDiscovery;
 use Semitexa\Core\Request;
 use Semitexa\Core\Support\TenantModuleScopeResolver;
@@ -95,6 +96,10 @@ final class AuthenticatedRoutesRuntimeSmokeTest extends TestCase
 
         if (isset(self::SKIP[$path])) {
             return true;
+        }
+        $payload = (string) ($route['class'] ?? '');
+        if (is_subclass_of($payload, ServedPerSiteInterface::class) && !$payload::isServedOn('default')) {
+            return true; // not on this site: its 404 is the right answer (RouteServedPerSiteTest)
         }
 
         $transport = $route['transport'] ?? null;

@@ -12,6 +12,7 @@ use Semitexa\Core\Application;
 use Semitexa\Core\Attribute\AbstractPayloadRoute;
 use Semitexa\Core\Auth\PayloadAccessType;
 use Semitexa\Core\Container\ContainerFactory;
+use Semitexa\Core\Contract\ServedPerSiteInterface;
 use Semitexa\Core\Discovery\AttributeDiscovery;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Request;
@@ -263,6 +264,12 @@ final class AllRoutesRuntimeSmokeTest extends TestCase
             if (($route['exposure'] ?? 'public') === 'hug') {
                 // Reached only by name through HUG; there is no path to request.
                 $skipped[] = ($route['name'] ?? '?') . ' :: exposure: Hug';
+                continue;
+            }
+
+            if (is_subclass_of($class, ServedPerSiteInterface::class) && !$class::isServedOn('default')) {
+                // Not on this site: its 404 is the right answer (RouteServedPerSiteTest).
+                $skipped[] = $path . ' :: not served on this site';
                 continue;
             }
 
