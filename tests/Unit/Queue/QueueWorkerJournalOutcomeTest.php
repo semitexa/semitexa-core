@@ -45,21 +45,16 @@ final class QueueWorkerJournalOutcomeTest extends TestCase
         self::assertSame('Handler App\\Nope not found', $this->read($worker, 'messageProblem'));
     }
 
+    /** A driver's message in its own charset left the record of the failure with no reason. */
     #[Test]
-    public function truncation_needs_no_mbstring_and_keeps_utf8_whole(): void
+    public function a_reason_that_is_not_utf8_is_still_a_reason(): void
     {
-        $method = new ReflectionMethod(QueueWorker::class, 'truncate');
+        // verify:accept-test-change the cut moved to Str::clip(): StrTest checks it, on more texts
+        $worker = $this->worker();
 
-        $cut = $method->invoke(null, str_repeat('я', 300));
+        $this->log($worker, "❌ Error executing handler: acc\xe8s refus\xe9", 'error');
 
-        self::assertSame(200, mb_strlen($cut), 'the limit counts characters');
-        self::assertSame(str_repeat('я', 200), $cut, 'a multi-byte character is never split in half');
-        self::assertSame('short', $method->invoke(null, 'short'));
-
-        // Invalid UTF-8 makes PCRE fail rather than throw; the fallback still returns bytes.
-        $invalid = $method->invoke(null, "\xC3\x28" . str_repeat('a', 400));
-        self::assertNotSame('', $invalid);
-        self::assertLessThanOrEqual(200, strlen($invalid));
+        self::assertSame("Error executing handler: acc\u{FFFD}s refus\u{FFFD}", $this->read($worker, 'messageProblem'));
     }
 
     private function worker(): QueueWorker

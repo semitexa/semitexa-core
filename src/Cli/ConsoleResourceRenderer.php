@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Cli;
 
+use Semitexa\Core\Support\Str;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
@@ -113,9 +114,7 @@ final class ConsoleResourceRenderer
     private static function plain(string $text): string
     {
         // Made valid UTF-8 first, so the C1 controls (U+009B, a CSI) are found in any text, not
-        // only in valid text (review, core#332). JSON is always there, unlike mbstring.
-        $valid = json_decode(json_encode($text, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), flags: JSON_THROW_ON_ERROR);
-
-        return (string) preg_replace('/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}]/u', '?', is_string($valid) ? $valid : '');
+        // only in valid text (review, core#332).
+        return (string) preg_replace('/[\x{0}-\x{8}\x{B}-\x{1F}\x{7F}-\x{9F}]/u', '?', Str::utf8($text));
     }
 }

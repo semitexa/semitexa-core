@@ -16,6 +16,7 @@ use Semitexa\Core\Support\CoroutineLocal;
 use Semitexa\Core\Support\PayloadSerializer;
 use Semitexa\Core\Container\ContainerFactory;
 use Semitexa\Core\Support\ProjectRoot;
+use Semitexa\Core\Support\Str;
 
 class QueueWorker
 {
@@ -72,8 +73,9 @@ class QueueWorker
     {
         if (($level === 'error' || $level === 'warning') && !$this->messageProblemIsError) {
             // First error wins, and a warning never displaces one. Strip the
-            // emoji prefix: the journal line is read by a machine.
-            $this->messageProblem = trim((string) preg_replace('/^[^\\p{L}\\p{N}]+/u', '', $message));
+            // emoji prefix: the journal line is read by a machine. An error in
+            // another charset matched nothing with /u, and left no reason at all.
+            $this->messageProblem = trim((string) preg_replace('/^[^\\p{L}\\p{N}]+/u', '', Str::utf8($message)));
             $this->messageProblemIsError = $level === 'error';
         }
         if ($this->output) {
@@ -182,7 +184,7 @@ class QueueWorker
             $failed = $this->messageStatus === 'failed' || $this->messageRetried || $this->messageLeftOnQueue;
             $tracer?->end('job', array_filter([
                 'status' => $failed ? 'failed' : 'success',
-                'error' => $failed ? self::truncate((string) $this->messageProblem) : null,
+                'error' => $failed ? Str::clip((string) $this->messageProblem, 200) : null,
                 'retry' => $this->messageRetried ? true : null,
             ], static fn ($v) => $v !== null && $v !== ''));
             $this->recordStats($startedAt, $publishedAt);
@@ -516,21 +518,6 @@ class QueueWorker
     private function deliverAsyncResult(string $sessionId, object $responseDto, string $handlerClass = ''): void
     {
         AsyncResultDeliverer::deliver($sessionId, $responseDto, $handlerClass);
-    }
-
-    /**
-     * Truncate for the journal without reaching for mbstring.
-     *
-     * The extension is not in this package's requirements, and this runs while
-     * a job failure is already being handled — inside a finally block, before
-     * the per-message state reset. A fatal there would take the cleanup with
-     * it. PCRE's /u does the same job and ships with PHP; an invalid-UTF-8
-     * subject makes preg_match fail rather than throw, and the byte-wise
-     * fallback covers it.
-     */
-    private static function truncate(string $text, int $limit = 200): string
-    {
-        return preg_match('/^.{0,' . $limit . '}/us', $text, $m) === 1 ? $m[0] : substr($text, 0, $limit);
     }
 
     /** One finished attempt into the per-queue counters (queue:stats). */
