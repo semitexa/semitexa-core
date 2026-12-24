@@ -213,6 +213,7 @@ class LintTemplatesCommand extends BaseCommand
             $errors[] = [
                 'module'  => $module,
                 'path'    => $this->relativePath($file, $projectRoot),
+                'line'    => $line,
                 'message' => self::postFormMessage($line, $methodIsExpression, $postsElsewhereToo),
             ];
         }

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Application\Console\Command;
 
-use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Attribute\AsPayloadHandler;
@@ -14,13 +13,12 @@ use Semitexa\Core\Discovery\AttributeDiscovery;
 use Semitexa\Core\HttpResponse;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
-use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
  * Validate all handler signatures, return types, and payload/resource bindings.
  */
 #[AsCommand(name: 'lint:handlers', description: 'Validate handler signatures, return types, and payload/resource bindings')]
-final class LintHandlersCommand extends BaseCommand
+final class LintHandlersCommand extends SentenceLintCommand
 {
     /** Why this check exists, and what taught us; ai:verify prints it when the lint fails. */
     public const RATIONALE = 'Why: handler signatures and payload/resource bindings are resolved by reflection, so a wrong one is otherwise found by the boot or request that first reaches it rather than before the change lands. Policy since 2026-04-30; no incident on record.';
@@ -30,7 +28,7 @@ final class LintHandlersCommand extends BaseCommand
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $io = new SymfonyStyle($input, $output);
+        $io = $this->styleFor($input, $output);
         $io->title('Lint: Handlers');
 
         $handlerClasses = $this->attributeDiscovery->getDiscoveredPayloadHandlerClassNames();
@@ -119,6 +117,7 @@ final class LintHandlersCommand extends BaseCommand
             }
         }
 
+        $this->writeJson($input, $output, $errors, count($handlerClasses));
         if ($errors === []) {
             $io->success(sprintf('All %d handlers are valid.', count($handlerClasses)));
             return self::SUCCESS;

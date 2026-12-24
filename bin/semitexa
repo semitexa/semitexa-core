@@ -90,6 +90,8 @@ function semitexaIsLifecycleCommand(string $command): bool
         'server:restart',
         'server:reload',
         'server:stop',
+        // It looks for what keeps the container from building.
+        'app:check',
     ], true);
 }
 
@@ -103,6 +105,7 @@ function semitexaRunLifecycleCommand(array $argv): int
         'server:restart' => \Semitexa\Core\Application\Console\Command\ServerRestartCommand::class,
         'server:reload' => \Semitexa\Core\Application\Console\Command\ServerReloadCommand::class,
         'server:stop' => \Semitexa\Core\Application\Console\Command\ServerStopCommand::class,
+        'app:check' => \Semitexa\Core\Application\Console\Command\AppCheckCommand::class,
     ];
 
     $commandName = $argv[1] ?? '';

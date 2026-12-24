@@ -57,12 +57,15 @@ class Application extends SymfonyApplication
         }
     }
 
-    public function __construct()
+    /** @param bool $listeners false to look at the code only: a ConsoleStart listener may open a connection */
+    public function __construct(bool $listeners = true)
     {
         parent::__construct('Semitexa', '1.1.31');
 
         $container = ContainerFactory::get();
-        self::bootLifecycle($container);
+        if ($listeners) {
+            self::bootLifecycle($container);
+        }
         /** @var ClassDiscovery $classDiscovery */
         $classDiscovery = $container->get(ClassDiscovery::class);
         $commandClasses = $classDiscovery->findClassesWithAttribute(AsCommand::class);

@@ -4,27 +4,25 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Application\Console\Command;
 
-use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Contract\ResourceInterface;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\HttpResponse;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
-use Symfony\Component\Console\Style\SymfonyStyle;
 
 /**
  * Verify no HttpResponse construction or static factory usage in application code.
  */
 #[AsCommand(name: 'lint:responses', description: 'Verify no HttpResponse construction in application code')]
-final class LintResponsesCommand extends BaseCommand
+final class LintResponsesCommand extends SentenceLintCommand
 {
     /** Why this check exists, and what taught us; ai:verify prints it when the lint fails. */
     public const RATIONALE = 'Why: a response built in application code skips the renderer, so content negotiation, the CSP nonce and the deferred-region manifest never reach that route. Policy since 2026-04-30; no incident on record.';
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $io = new SymfonyStyle($input, $output);
+        $io = $this->styleFor($input, $output);
         $io->title('Lint: HttpResponse Construction');
 
         $errors = [];
@@ -141,6 +139,7 @@ final class LintResponsesCommand extends BaseCommand
             }
         }
 
+        $this->writeJson($input, $output, $errors, $filesChecked);
         if ($errors === []) {
             $io->success(sprintf('No forbidden HttpResponse construction found in %d files.', $filesChecked));
             return self::SUCCESS;
