@@ -56,7 +56,7 @@ readonly class HttpResponse implements ResourceInterface
         return new self(
             content: $content,
             statusCode: $statusCode,
-            headers: ['Content-Type' => 'text/plain']
+            headers: ['Content-Type' => 'text/plain; charset=utf-8']
         );
     }
 
