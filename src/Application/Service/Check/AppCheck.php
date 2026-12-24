@@ -223,8 +223,10 @@ final class AppCheck
                     $given = $attribute->getArguments();
                     $declared = $attribute->newInstance()->name;
                 } catch (\Throwable) {
-                    // The console has said so already; here the name as written is enough, where it can be read.
-                    $declared = $given['name'] ?? $given[0] ?? null;
+                    // Here the name as written is enough; where PHP cannot read any of it, the file still says it.
+                    $file = (string) (new \ReflectionClass($class))->getFileName();
+                    $declared = $given['name'] ?? $given[0]
+                        ?? (preg_match('/[\'"]' . preg_quote($name, '/') . '[\'"]/', (string) @file_get_contents($file)) === 1 ? $name : null);
                 }
                 if ($declared === $name) {
                     return $class;
