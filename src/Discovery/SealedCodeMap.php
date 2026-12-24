@@ -23,9 +23,10 @@ use Symfony\Component\Process\Process;
  * these installed packages. Otherwise discovery walks the tree as it always does.
  *
  * The project's own code, src/, a host may mount into an image built without it. There a second map
- * answers for the packages alone, and a walk reads src/ ({@see self::$walk}). It was made where no
- * class was loaded yet, and it has every name the packages asked for while they loaded. A src/ that
+ * answers for the packages alone, and a walk reads src/ ({@see self::$walk}). It was made without any
+ * file of src/, and it has every class name the packages asked for while they loaded. A src/ that
  * declares none of these changes nothing that is true of a package; with any other, all is walked.
+ * What a package makes of a function or a constant of src/, or of class_exists($name, false), is not known.
  *
  * The files lie beside Composer's own maps, since `var` is often a volume.
  *
@@ -58,8 +59,8 @@ final class SealedCodeMap
      * @param array<class-string, string>       $unloadable class => why it does not load
      * @param list<class-string>                $notClasses the interfaces and traits among those with attributes
      * @param array<class-string, string>       $others     what the same files declare beside the class discovery has of each
-     * @param list<string>                      $walk       directories the map says nothing of, and a walk reads
-     * @param bool                              $inside     false where a walk reads all but these directories
+     * @param ProjectCode|null                  $walk       code the map says nothing of, and a walk reads
+     * @param bool                              $inside     false where a walk reads all but that code
      */
     public function __construct(
         public readonly array $classMap,
@@ -68,7 +69,7 @@ final class SealedCodeMap
         public readonly array $unloadable,
         public readonly array $notClasses,
         public readonly array $others,
-        public readonly array $walk = [],
+        public readonly ?ProjectCode $walk = null,
         private readonly bool $inside = true,
     ) {}
 
@@ -120,15 +121,15 @@ final class SealedCodeMap
         if (filter_var(getenv(self::ENV), FILTER_VALIDATE_BOOLEAN) !== true) {
             return null;
         }
-        $own = self::projectDirectories($root);
+        $own = ProjectCode::of($root);
         $file = $root . '/' . self::RELATIVE_FILE;
         $stored = self::stored($root, $file, self::PARTS, 'Run code:seal as the last step of the image\'s build.');
-        $walk = [];
-        if ($stored !== null && ($stored['src'] ?? null) !== self::contentOf($own)) {
+        $walk = null;
+        if ($stored !== null && ($stored['src'] ?? null) !== $own->hash()) {
             $walk = $own;
             $file = $root . '/' . self::PACKAGES_FILE;
             $stored = self::stored($root, $file, [...self::PARTS, 'asks'], 'src/ is not what the image was built with; code:seal says why there is no map of the packages alone.');
-            $why = $stored === null ? null : self::declaring($own, array_change_key_case($stored['classMap'] + $stored['others']) + array_fill_keys($stored['asks'] ?? [], true));
+            $why = $stored === null ? null : $own->declares(self::names($stored));
             if ($why !== null) {
                 BootDiagnostics::current()->skip('SealedCodeMap', "{$why}, so the code is walked.");
 
@@ -186,38 +187,13 @@ final class SealedCodeMap
     }
 
     /**
-     * Which file of the project declares one of these classes, or may. It reads the text, in a quarter of the
-     * time the tokens take, so a name in a comment counts as well: that costs a walk, and no answer is wrong.
+     * @param array{classMap: array<class-string, string>, others: array<class-string, string>, asks?: list<string>} $packages
      *
-     * @param list<string>         $directories
-     * @param array<string, mixed> $names in lower case
+     * @return array<string, mixed> in lower case, what the packages have or ask for
      */
-    private static function declaring(array $directories, array $names): ?string
+    private static function names(array $packages): array
     {
-        $gap = '(?:\s|/\*.*?\*/|(?://|\#)[^\n]*\n)';
-        $name = '[a-z_\x80-\xff][a-z0-9_\x80-\xff]*';
-        foreach (self::sources($directories) as $path => $file) {
-            if ($file->getExtension() !== 'php') {
-                continue;
-            }
-            $source = (string) @file_get_contents($path);
-            if (stripos($source, 'class_alias') !== false
-                || preg_match_all("~\\bnamespace{$gap}*({$name}(?:\\\\{$name})*)?{$gap}*[;{]~is", $source, $namespaces) === false
-                || preg_match_all("~\\b(?:class|interface|trait|enum){$gap}+({$name})~is", $source, $declared) === false
-            ) {
-                return "{$path} may declare any class (class_alias)";
-            }
-            foreach ($namespaces[1] === [] ? [''] : array_unique($namespaces[1]) as $namespace) {
-                foreach ($declared[1] as $class) {
-                    $class = ltrim($namespace . '\\' . $class, '\\');
-                    if (isset($names[strtolower($class)])) {
-                        return "{$path} declares {$class}, which the packages have or ask for";
-                    }
-                }
-            }
-        }
-
-        return null;
+        return array_change_key_case($packages['classMap'] + $packages['others']) + array_fill_keys($packages['asks'] ?? [], true);
     }
 
     /** @param class-string $class */
@@ -248,53 +224,93 @@ final class SealedCodeMap
         }
         ClassDiscovery::resetSharedCache();
         $map = self::read();
-        $map->write($root, self::RELATIVE_FILE, ['src' => self::contentOf(self::projectDirectories($root))]);
+        $map->write($root, self::RELATIVE_FILE, ['src' => ProjectCode::of($root)->hash()]);
 
         return $map;
     }
 
     /**
      * Writes the map of the packages alone, after {@see self::seal()}. In a process of its own: in this one
-     * most classes are loaded, and what they asked for on the way is no longer to be heard.
+     * most classes are loaded, and what they asked for on the way is no longer to be heard. It listens
+     * before Composer's loader is there, since that may load files at once.
      *
      * @return string|null why there is none; a start with other code in src/ then walks everything
      */
     public static function sealPackages(string $root): ?string
     {
         try {
-            $process = new Process([
-                \PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), '-r',
-                'define("SEMITEXA_PROJECT_ROOT", $argv[1]); require $argv[1] . "/vendor/autoload.php"; echo ' . self::class . '::readPackages($argv[1]);',
-                '--', $root,
-            ], $root, timeout: null);
+            $process = new Process([\PHP_BINARY, '-d', 'memory_limit=' . ini_get('memory_limit'), '-r', <<<'PHP'
+                define('SEMITEXA_PROJECT_ROOT', $argv[1]);
+                $asked = [];
+                spl_autoload_register(static function (string $class) use (&$asked): void { $asked[] = $class; });
+                require $argv[1] . '/vendor/autoload.php';
+                echo \Semitexa\Core\Discovery\SealedCodeMap::readPackages($argv[1], $asked);
+                PHP, '--', $root], $root, timeout: null);
             $process->run();
         } catch (ExceptionInterface $failure) {
             return $failure->getMessage();
         }
+        if (!is_file($root . '/' . self::PACKAGES_FILE)) {
+            return trim($process->getOutput() . $process->getErrorOutput()) ?: "PHP ended with {$process->getExitCode()}.";
+        }
+        $class = self::unlikeAlone($root);
+        if ($class !== null) {
+            @unlink($root . '/' . self::PACKAGES_FILE);
 
-        return is_file($root . '/' . self::PACKAGES_FILE) ? null : (trim($process->getOutput() . $process->getErrorOutput()) ?: "PHP ended with {$process->getExitCode()}.");
+            return "{$class} is not the same without src/, and src/ declares nothing the packages ask for.";
+        }
+
+        return null;
     }
 
     /**
-     * What {@see self::sealPackages()} runs: a walk of all but src/, in which a package can still load from src/.
+     * Tries the rule the second map stands on with the src/ there is: when it declares none of their names,
+     * the packages are what they are alone. One that asks for a function of src/, say, is not.
+     *
+     * @return string|null a class that breaks it
+     */
+    private static function unlikeAlone(string $root): ?string
+    {
+        $own = ProjectCode::of($root);
+        $whole = self::stored($root, $root . '/' . self::RELATIVE_FILE, self::PARTS, '');
+        $alone = self::stored($root, $root . '/' . self::PACKAGES_FILE, self::PARTS, '');
+        if ($whole === null || $alone === null || $own->declares(self::names($alone)) !== null) {
+            return null;
+        }
+        $said = [];
+        foreach ([$whole, $alone] as $i => $map) {
+            foreach ($map['classMap'] + $map['others'] as $class => $file) {
+                if (!$own->has($file)) {
+                    $carried = $map['attributes'][$class] ?? [];
+                    $said[$class][$i] = [$file, $carried, array_intersect_key($map['kinds'], array_flip($carried)), $map['unloadable'][$class] ?? null, in_array($class, $map['notClasses'], true)];
+                }
+            }
+        }
+
+        return array_find_key($said, static fn (array $both): bool => ($both[0] ?? null) !== ($both[1] ?? null));
+    }
+
+    /**
+     * What {@see self::sealPackages()} runs: a walk of all but src/, in which a file of src/ can still be loaded.
+     *
+     * @param list<string> $asked the names Composer finds no class for, from the start of the process and while this runs
      *
      * @return string why nothing was written, if so
      */
-    public static function readPackages(string $root): string
+    public static function readPackages(string $root, array &$asked): string
     {
-        $asked = [];
-        spl_autoload_register(static function (string $class) use (&$asked): void { $asked[strtolower($class)] = true; }, prepend: true);
-        $before = get_included_files();
-        $own = self::projectDirectories($root);
+        $own = ProjectCode::of($root);
         self::$current[ProjectRoot::get()] = new self([], [], [], [], [], [], $own, inside: false);
         $map = self::read();
-        $own = [...$own, ...array_filter(array_map(realpath(...), $own))];
-        foreach (array_diff(get_included_files(), $before) as $file) {
-            if (self::isIn($own, $file)) {
-                return "the packages load {$file}.";
+        $loaded = array_flip(get_included_files()); // PHP names the file a link leads to
+        foreach ($own->files() as $path => $file) {
+            if (isset($loaded[(string) realpath($path)])) {
+                return "{$path} is loaded with the packages.";
             }
         }
-        $map->write($root, self::PACKAGES_FILE, ['asks' => array_map(strval(...), array_keys(array_diff_key($asked, array_change_key_case($map->classMap + $map->others))))]);
+        // A name PHP has by now was asked for as well, and found.
+        $asks = array_flip(array_map(strtolower(...), [...$asked, ...self::declared()]));
+        $map->write($root, self::PACKAGES_FILE, ['asks' => array_map(strval(...), array_keys(array_diff_key($asks, array_change_key_case($map->classMap + $map->others))))]);
 
         return '';
     }
@@ -323,14 +339,23 @@ final class SealedCodeMap
 
         $others = [];
         $files = array_flip(array_filter(array_map(realpath(...), $discovery->getClassMap())));
-        foreach ([...get_declared_classes(), ...get_declared_interfaces(), ...get_declared_traits()] as $class) {
-            $declared = new \ReflectionClass($class);
-            if (isset($files[$declared->getFileName()]) && !isset($discovery->getClassMap()[$class]) && !$declared->isAnonymous()) {
-                $others[$class] = (string) $declared->getFileName();
+        foreach (self::declared() as $class) {
+            $file = (string) (new \ReflectionClass($class))->getFileName();
+            if (isset($files[$file]) && !isset($discovery->getClassMap()[$class])) {
+                $others[$class] = $file;
             }
         }
 
         return new self($discovery->getClassMap(), $attributes, $kinds, $unloadable, $notClasses, $others);
+    }
+
+    /** @return list<class-string> what PHP has of classes, interfaces and traits that are in files, under their names */
+    private static function declared(): array
+    {
+        return array_values(array_filter(
+            [...get_declared_classes(), ...get_declared_interfaces(), ...get_declared_traits()],
+            static fn (string $class): bool => ($declared = new \ReflectionClass($class))->isUserDefined() && !$declared->isAnonymous(),
+        ));
     }
 
     /** @param array<string, mixed> $more */
@@ -433,7 +458,7 @@ final class SealedCodeMap
      */
     public function unknown(array $classMap): array
     {
-        return $this->walk === [] ? [] : array_diff_assoc($classMap, $this->classMap);
+        return $this->walk === null ? [] : array_diff_assoc($classMap, $this->classMap);
     }
 
     /**
@@ -452,13 +477,7 @@ final class SealedCodeMap
 
     private function isWalked(string $path): bool
     {
-        return $this->walk !== [] && self::isIn($this->walk, $path) === $this->inside;
-    }
-
-    /** @param list<string> $directories */
-    private static function isIn(array $directories, string $file): bool
-    {
-        return array_any($directories, static fn (string $directory): bool => str_starts_with($file, $directory . '/'));
+        return $this->walk !== null && $this->walk->has($path) === $this->inside;
     }
 
     /** The paths, the PHP and the installed packages the map was read under. */
@@ -470,53 +489,5 @@ final class SealedCodeMap
         }
 
         return hash('xxh128', implode("\0", $parts));
-    }
-
-    /** @return list<string> src/ and what Composer maps in it, as Composer spells it: a link there is read only where it is mapped */
-    private static function projectDirectories(string $root): array
-    {
-        $src = (realpath($root) ?: $root) . '/src';
-        $directories = [$src];
-        foreach (ComposerMaps::psr4($root . '/vendor/composer/autoload_psr4.php') as $mapped) {
-            foreach ((array) $mapped as $directory) {
-                if (str_starts_with($directory . '/', $src . '/') || str_starts_with(realpath($directory) . '/', $src . '/')) {
-                    $directories[] = $directory;
-                }
-            }
-        }
-
-        return array_values(array_unique($directories));
-    }
-
-    /** @param list<string> $directories */
-    private static function contentOf(array $directories): string
-    {
-        $found = [];
-        foreach (self::sources($directories) as $path => $file) {
-            if ($file->getExtension() === 'php' || $file->getFilename() === 'composer.json') {
-                $found[] = $path . '=' . @hash_file('xxh128', $path);
-            }
-        }
-        sort($found);
-
-        return hash('xxh128', implode("\0", $found));
-    }
-
-    /**
-     * @param list<string> $directories
-     *
-     * @return \Generator<string, \SplFileInfo> each file once, though one directory may be in another
-     */
-    private static function sources(array $directories): \Generator
-    {
-        $seen = [];
-        foreach ($directories as $directory) {
-            foreach (is_dir($directory) && is_readable($directory) ? ComposerMaps::files($directory) : [] as $path => $file) {
-                if (!isset($seen[$path])) {
-                    $seen[$path] = true;
-                    yield $path => $file;
-                }
-            }
-        }
     }
 }

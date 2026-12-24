@@ -188,7 +188,7 @@ class ClassDiscovery
         }
 
         $sealed = SealedCodeMap::current();
-        if ($sealed?->walk === []) {
+        if ($sealed !== null && $sealed->walk === null) {
             self::$sharedClassMaps[$projectRoot] = $this->classMap = $sealed->classMap;
 
             return;

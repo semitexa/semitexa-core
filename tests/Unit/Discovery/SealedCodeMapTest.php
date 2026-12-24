@@ -276,7 +276,7 @@ final class SealedCodeMapTest extends TestCase
     #[DataProvider('codeThatChangesAPackage')]
     public function code_of_the_project_that_changes_what_is_true_of_a_package_is_noticed(string $package, ?array $before, ?array $after, array $marked, array $ofKind, ?string $says): void
     {
-        $this->mapped(['App\\' => 'src'], 'src/front');
+        $this->mapped(['App\\' => 'src', '' => 'src/global'], 'src/front');
         $this->source('Carrier', $package);
         unlink($this->root . '/packages/sealed/src/Broken.php'); // what never loads is another test's
         if ($before !== null) {
@@ -320,6 +320,7 @@ final class SealedCodeMapTest extends TestCase
         $job = ['Job.php', 'App', $kind];
         yield 'an attribute a package carries' => ['#[\\App\\Job] final class Carrier {}', null, $job, $others, $all, $declares('Job.php', 'App\\Job')];
         yield 'an attribute in a file of another name' => ['#[\\App\\Job] final class Carrier {}', null, ['Jobs.php', 'App', "final class Jobs {}\n{$kind}"], $others, $all, $declares('Jobs.php', 'App\\Job')];
+        yield 'an attribute below a comment that ends in the word' => ['#[\\App\\Job] final class Carrier {}', null, ['Job.php', 'App', "#[\\Attribute]\n// the job class\nclass Job extends \\Semitexa\\Sealed\\Kind {}"], $others, $all, $declares('Job.php', 'App\\Job')];
         yield 'an attribute under a second name' => ['#[\\App\\Job] final class Carrier {}', null, ['Task.php', 'App', "#[\\Attribute]\nfinal class Task extends \\Semitexa\\Sealed\\Kind {}\nclass_alias(Task::class, 'App\\Job');"], $others, $all, 'src/Task.php may declare any class (class_alias)'];
         yield 'another attribute of that name' => ['#[\\App\\Job] final class Carrier {}', ['Job.php', 'App', "#[\\Attribute]\nfinal class Job {}"], $job, $others, $all, $used];
         yield 'an attribute in another case' => ['#[\\app\\job] final class Carrier {}', null, $job, $others, $all, $declares('Job.php', 'App\\Job')];
@@ -334,7 +335,99 @@ final class SealedCodeMapTest extends TestCase
         yield 'a class a package asks for' => [$asks, null, $feature, $others, $others, $declares('Feature.php', 'App\\Feature')];
         yield 'a class a package asked for' => [$asks, $feature, null, $all, $all, $used];
         yield 'a class a package asks for, in a comment' => [$asks, null, ['Notes.php', 'App', "// the class Feature is not here\nfinal class Notes {}"], $all, $all, $declares('Notes.php', 'App\\Feature')];
+        yield 'a class of no namespace, below a comment that has the word' => ['if (class_exists(\\Feature::class)) { final class Carrier {} } else { #[Mark] final class Carrier {} }', null, ['global/Feature.php', '', "// no namespace here\nfinal class Feature {}"], $others, $others, $declares('global/Feature.php', 'Feature')];
         yield 'nothing a package knows of' => [$asks, null, ['Page.php', 'App', 'final class Page {}'], $all, $all, null];
+    }
+
+    /**
+     * Composer loads its `files` before anyone can listen: what they declare is there, and what they ask for is not said again.
+     *
+     * @param array{non-empty-string, string, string} $before
+     * @param array{non-empty-string, string, string} $after
+     * @param list<string>                            $marked
+     */
+    #[Test]
+    #[TestWith(['src/helpers.php', ['helpers.php', 'App', 'final class Feature {}'], ['helpers.php', 'App', 'function helper(): void {}'], ['Face', 'Other', 'Part', 'Plain'], 'semitexa_package_map.php, so the code is walked'])]
+    #[TestWith(['packages/sealed/src/Carrier.php', ['Page.php', 'App', 'final class Page {}'], ['Feature.php', 'App', 'final class Feature {}'], ['Carrier', 'Face', 'Other', 'Part', 'Plain'], 'src/Feature.php declares App\\Feature, which the packages have or ask for'])]
+    public function a_file_composer_loads_at_once_counts_as_well(string $file, array $before, array $after, array $marked, string $says): void
+    {
+        $this->mapped(['App\\' => 'src']);
+        $this->source('Carrier', 'if (class_exists(\App\Feature::class)) { #[Mark] final class Carrier {} } else { final class Carrier {} }');
+        file_put_contents($this->root . '/vendor/autoload.php', str_replace('return $loader;', 'require_once ' . var_export($this->root . '/' . $file, true) . '; return $loader;', (string) file_get_contents($this->root . '/vendor/autoload.php')));
+        $this->project(...$before);
+        $this->seal();
+        $this->project(...$after);
+
+        self::assertSame($marked, self::sorted($this->start(false)['mark']));
+        $mounted = $this->start(true);
+        self::assertSame($marked, self::sorted($mounted['mark']));
+        self::assertStringContainsString($says, implode("\n", $mounted['warnings']));
+    }
+
+    /**
+     * What a package makes of the project without asking for a class cannot be heard. With the project there is, it
+     * shows: a walk comes to the longer namespace first, so this module is loaded before the packages.
+     */
+    #[Test]
+    #[TestWith(['class_exists(\App\Modules\Warehouse\Feature::class, false)'])]
+    #[TestWith(['function_exists(\'App\Modules\Warehouse\helper\')'])]
+    public function packages_that_are_not_the_same_alone_get_no_map(string $asks): void
+    {
+        $this->mapped(['App\Modules\Warehouse\\' => 'src/modules/Warehouse/src']);
+        $this->source('Carrier', "if ({$asks}) { final class Carrier {} } else { #[Mark] final class Carrier {} }");
+        $this->project('modules/Warehouse/src/Feature.php', 'App\Modules\Warehouse', "final class Feature {}\nfunction helper(): void {}");
+        self::assertSame('Semitexa\Sealed\Carrier is not the same without src/, and src/ declares nothing the packages ask for.', $this->seal());
+        $this->project('modules/Warehouse/src/Page.php', 'App\Modules\Warehouse', '#[\Semitexa\Sealed\Mark] final class Page {}');
+
+        self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(false)['mark']));
+        self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(true)['mark']));
+    }
+
+    /** A class in a file that cannot be read is not found by a walk either, and nothing says that a walk will not read it. */
+    #[Test]
+    public function a_file_that_cannot_be_read_may_declare_anything(): void
+    {
+        $this->seal();
+        $this->project('Page.php', 'App', '#[\Semitexa\Sealed\Mark] final class Page {}');
+        chmod($this->root . '/src/Page.php', 0);
+
+        $start = $this->start(true);
+        self::assertSame(self::sorted($this->start(false)['mark']), self::sorted($start['mark']));
+        self::assertSame(is_readable($this->root . '/src/Page.php') ? 0 : 1, substr_count(implode("\n", $start['warnings']), 'src/Page.php cannot be read, so the code is walked'));
+    }
+
+    /** Composer's class map has classes of .inc files too, and its loader goes through links, which a walk does not. */
+    #[Test]
+    public function every_file_composer_can_take_a_class_from_is_looked_at(): void
+    {
+        $this->mapped(['App\\' => 'src']);
+        file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return ["App\\\\Old" => dirname(__DIR__, 2) . "/src/Old.inc"];');
+        $this->source('Carrier', 'if (class_exists(\App\Shared\Feature::class)) { #[Mark] final class Carrier {} } else { final class Carrier {} }');
+        $this->project('Old.inc', 'App', '#[\Semitexa\Sealed\Mark] final class Old {}');
+        mkdir($this->root . '/shared');
+        file_put_contents($this->root . '/shared/Feature.php', "<?php\nnamespace App\\Shared;\nfinal class Feature {}\n");
+        $this->seal();
+        self::assertSame(['Face', 'Old', 'Other', 'Part', 'Plain'], self::sorted($this->start(true)['mark']));
+
+        $this->project('Old.inc', 'App', 'final class Old {}');
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(false)['mark']));
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(true)['mark']), 'the file has another ending');
+
+        symlink($this->root . '/shared', $this->root . '/src/Shared');
+        symlink($this->root . '/src', $this->root . '/shared/round');
+        try {
+            self::assertSame(['Carrier', 'Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(false)['mark']));
+            $linked = $this->start(true);
+            self::assertSame(['Carrier', 'Face', 'Other', 'Part', 'Plain'], self::sorted($linked['mark']), 'the file is behind a link');
+            self::assertStringContainsString('src/Shared/Feature.php declares App\Shared\Feature', implode("\n", $linked['warnings']));
+            $this->seal();
+            unlink($this->root . '/shared/Feature.php');
+            self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(false)['mark']));
+            self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(true)['mark']), 'it was there when the packages were read');
+        } finally {
+            unlink($this->root . '/shared/round');
+            unlink($this->root . '/src/Shared');
+        }
     }
 
     /** Composer names a directory in a module, and the host puts a link there or above it. */
@@ -386,7 +479,7 @@ final class SealedCodeMapTest extends TestCase
         if (!is_dir(dirname($file))) {
             mkdir(dirname($file), 0o755, true);
         }
-        file_put_contents($file, "<?php\nnamespace {$namespace};\n{$code}\n");
+        file_put_contents($file, "<?php\n" . ($namespace === '' ? '' : "namespace {$namespace};\n") . "{$code}\n");
     }
 
     /**
@@ -402,15 +495,18 @@ final class SealedCodeMapTest extends TestCase
             . var_export($mapped, true) . ');');
     }
 
-    private function seal(): void
+    /** @return string|null why there is no map of the packages alone */
+    private function seal(): ?string
     {
         $why = $this->php('\Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd()); echo json_encode(\Semitexa\Core\Discovery\SealedCodeMap::sealPackages(getcwd()));', true);
         self::assertFileExists($this->root . '/' . SealedCodeMap::RELATIVE_FILE);
         if ($why !== null) {
             self::assertIsString($why);
-            self::assertMatchesRegularExpression('~^the packages load ' . preg_quote($this->root, '~') . '/src/[\w/]+\.php\.$~', $why);
+            self::assertMatchesRegularExpression('~^' . preg_quote($this->root, '~') . '/src/[\w/]+\.php is loaded with the packages\.$|^Semitexa.Sealed.\w+ is not the same without src/~', $why);
         }
         self::assertSame($why === null, is_file($this->root . '/' . SealedCodeMap::PACKAGES_FILE));
+
+        return $why;
     }
 
     /**
