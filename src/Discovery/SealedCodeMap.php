@@ -18,9 +18,10 @@ use Semitexa\Core\Support\ProjectRoot;
  *
  * Read only when SEMITEXA_SEALED_CODE in the process's own environment, never in a project's .env,
  * says that the code does not change after the build, and when the map was made by this PHP from
- * these installed packages and these modules of src/modules, which a host may mount into an image
- * built without them. Otherwise discovery walks the tree as
- * it always does. The file lies beside Composer's own maps, since `var` is often a volume.
+ * these installed packages. Otherwise discovery walks the tree as it always does. The project's own
+ * code, src/, a host may mount into an image built without it: where it is not what the map was made
+ * with, the map answers for the packages and a walk reads src/ alone ({@see self::$walk}). The file
+ * lies beside Composer's own maps, since `var` is often a volume.
  *
  * @internal
  */
@@ -31,7 +32,9 @@ final class SealedCodeMap
     public const string RELATIVE_FILE = 'vendor/composer/semitexa_code_map.php';
 
     /** Bump when the shape of the file changes. */
-    private const int FORMAT = 1;
+    private const int FORMAT = 2;
+
+    private const array PARTS = ['classMap', 'attributes', 'kinds', 'unloadable', 'notClasses'];
 
     /** @var array<string, self|null> asked once a root: null where the tree is walked */
     #[WorkerState('The map of a sealed image, keyed by project root; made when the image was built.')]
@@ -43,6 +46,7 @@ final class SealedCodeMap
      * @param array<string, list<string>>       $kinds      attribute => itself, its parents and interfaces
      * @param array<class-string, string>       $unloadable class => why it does not load
      * @param list<class-string>                $notClasses the interfaces and traits among those with attributes
+     * @param list<string>                      $walk       directories the map says nothing of, and a walk reads
      */
     public function __construct(
         public readonly array $classMap,
@@ -50,6 +54,7 @@ final class SealedCodeMap
         public readonly array $kinds,
         public readonly array $unloadable,
         public readonly array $notClasses,
+        public readonly array $walk = [],
     ) {}
 
     public static function current(): ?self
@@ -100,20 +105,24 @@ final class SealedCodeMap
             return null;
         }
         if (!is_array($stored) || ($stored['made for'] ?? null) !== self::context($root)) {
-            BootDiagnostics::current()->skip('SealedCodeMap', self::ENV . '=1 and ' . ($stored === null ? 'there is no ' : 'other modules, PHP or packages than those of ')
+            BootDiagnostics::current()->skip('SealedCodeMap', self::ENV . '=1 and ' . ($stored === null ? 'there is no ' : 'other PHP or packages than those of ')
                 . "{$file}, so the code is walked. Run code:seal as the last step of the image's build.");
 
             return null;
         }
-        foreach (['classMap', 'attributes', 'kinds', 'unloadable', 'notClasses'] as $part) {
+        foreach (self::PARTS as $part) {
             if (!is_array($stored[$part] ?? null)) {
                 BootDiagnostics::current()->skip('SealedCodeMap', "{$file} has no {$part}, so the code is walked. Run code:seal again.");
 
                 return null;
             }
         }
-        /** @var array{classMap: array<class-string, string>, attributes: array<class-string, list<string>>, kinds: array<string, list<string>>, unloadable: array<class-string, string>, notClasses: list<class-string>} $stored */
+        /** @var array{classMap: array<class-string, string>, attributes: array<class-string, list<string>>, kinds: array<string, list<string>>, unloadable: array<class-string, string>, notClasses: list<class-string>, src?: string} $stored */
         $map = new self($stored['classMap'], $stored['attributes'], $stored['kinds'], $stored['unloadable'], $stored['notClasses']);
+        $own = self::projectDirectories($root);
+        if (($stored['src'] ?? null) !== self::contentOf($own)) {
+            $map = $map->without($own);
+        }
         foreach (array_keys($map->unloadable) as $class) {
             // What was missing at the build may be here now, and the map does not know what the class carries.
             if (self::loads($class, $map->classMap[$class] ?? '')) {
@@ -173,7 +182,7 @@ final class SealedCodeMap
         }
         $map = new self($discovery->getClassMap(), $attributes, $kinds, $unloadable, $notClasses);
         $php = "<?php\n\n// Written by `bin/semitexa code:seal`. Read when " . self::ENV . "=1.\nreturn " . var_export(
-            ['made for' => self::context($root), ...get_object_vars($map)],
+            ['made for' => self::context($root), 'src' => self::contentOf(self::projectDirectories($root)), ...array_intersect_key(get_object_vars($map), array_flip(self::PARTS))],
             true,
         ) . ";\n";
         $temporary = $file . '.' . getmypid();
@@ -233,7 +242,82 @@ final class SealedCodeMap
         return $classesOnly ? array_values(array_diff($found, $this->notClasses)) : $found;
     }
 
-    /** The paths, the PHP, the installed packages and the project's modules the map was read under. */
+    /**
+     * The classes the map has of a directory Composer maps, in the order a walk of it found them.
+     *
+     * @return array<class-string, string>|null null where a walk has to read it
+     */
+    public function classesIn(string $directory): ?array
+    {
+        return in_array($directory, $this->walk, true)
+            ? null
+            : array_filter($this->classMap, static fn (string $file): bool => str_starts_with($file, $directory . '/'));
+    }
+
+    /**
+     * Composer's class map without the files that are not there: the map knows those of the packages.
+     *
+     * @param array<class-string, string> $classMap
+     *
+     * @return array<class-string, string>
+     */
+    public function present(array $classMap): array
+    {
+        return array_filter(
+            $classMap,
+            fn (string $file, string $class): bool => ($this->classMap[$class] ?? null) === $file || (self::isIn($this->walk, $file) && is_file($file)),
+            ARRAY_FILTER_USE_BOTH,
+        );
+    }
+
+    /**
+     * The part of the whole class map that is not of this one: a walk looks at it.
+     *
+     * @param array<class-string, string> $classMap
+     *
+     * @return array<class-string, string>
+     */
+    public function unknown(array $classMap): array
+    {
+        return $this->walk === [] ? [] : array_diff_assoc($classMap, $this->classMap);
+    }
+
+    /**
+     * What this map answered with what a walk of the rest found, in the order of the whole class map.
+     *
+     * @param list<class-string>          $known
+     * @param list<class-string>          $found
+     * @param array<class-string, string> $classMap
+     *
+     * @return list<class-string>
+     */
+    public function withFound(array $known, array $found, array $classMap): array
+    {
+        return $found === [] ? $known : array_keys(array_intersect_key($classMap, array_flip([...$known, ...$found])));
+    }
+
+    /** @param list<string> $directories */
+    private function without(array $directories): self
+    {
+        $kept = array_filter($this->classMap, static fn (string $file): bool => !self::isIn($directories, $file));
+
+        return new self(
+            $kept,
+            array_intersect_key($this->attributes, $kept),
+            $this->kinds,
+            array_intersect_key($this->unloadable, $kept),
+            $this->notClasses,
+            $directories,
+        );
+    }
+
+    /** @param list<string> $directories */
+    private static function isIn(array $directories, string $file): bool
+    {
+        return array_any($directories, static fn (string $directory): bool => str_starts_with($file, $directory . '/'));
+    }
+
+    /** The paths, the PHP and the installed packages the map was read under. */
     private static function context(string $root): string
     {
         $parts = [(string) self::FORMAT, $root, \PHP_VERSION, implode(',', get_loaded_extensions())];
@@ -241,29 +325,38 @@ final class SealedCodeMap
             $parts[] = (string) @hash_file('xxh128', $root . '/vendor/composer/' . $name);
         }
 
-        return hash('xxh128', implode("\0", [...$parts, ...self::modules($root . '/src/modules')]));
+        return hash('xxh128', implode("\0", $parts));
     }
 
-    /** @return list<string> each file that declares code of a module, with what it says */
-    private static function modules(string $directory): array
+    /** @return list<string> src/ and what Composer maps in it, as Composer spells it: a link there is read only where it is mapped */
+    private static function projectDirectories(string $root): array
     {
-        if (!is_dir($directory) || !is_readable($directory)) {
-            return [];
+        $src = (realpath($root) ?: $root) . '/src';
+        $directories = [$src];
+        foreach (ComposerMaps::psr4($root . '/vendor/composer/autoload_psr4.php') as $mapped) {
+            foreach ((array) $mapped as $directory) {
+                if (str_starts_with($directory . '/', $src . '/') || str_starts_with(realpath($directory) . '/', $src . '/')) {
+                    $directories[] = $directory;
+                }
+            }
         }
-        // A module, or the src in it, may be a link to a directory: a walk that starts inside reads it, one from above does not.
-        $directories = [...(glob($directory . '/*', GLOB_ONLYDIR) ?: []), ...(glob($directory . '/*/src', GLOB_ONLYDIR) ?: [])];
-        $roots = [$directory, ...array_filter($directories, static fn (string $path): bool => is_link($path) && is_readable($path))];
+
+        return array_values(array_unique($directories));
+    }
+
+    /** @param list<string> $directories */
+    private static function contentOf(array $directories): string
+    {
         $found = [];
-        foreach ($roots as $root) {
-            /** @var \SplFileInfo $file */
-            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $file) {
-                if ($file->isFile() && ($file->getExtension() === 'php' || $file->getFilename() === 'composer.json')) {
-                    $found[] = $file->getPathname() . '=' . @hash_file('xxh128', $file->getPathname());
+        foreach ($directories as $directory) {
+            foreach (is_dir($directory) && is_readable($directory) ? ComposerMaps::files($directory) : [] as $path => $file) {
+                if ($file->getExtension() === 'php' || $file->getFilename() === 'composer.json') {
+                    $found[$path] ??= $path . '=' . @hash_file('xxh128', $path);
                 }
             }
         }
         sort($found);
 
-        return $found;
+        return hash('xxh128', implode("\0", $found));
     }
 }

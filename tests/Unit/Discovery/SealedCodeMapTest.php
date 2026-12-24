@@ -22,12 +22,12 @@ final class SealedCodeMapTest extends TestCase
     {
         $this->root = sys_get_temp_dir() . '/semitexa-sealed-' . bin2hex(random_bytes(6));
         mkdir($this->root . '/src/modules', 0o755, true);
-        mkdir($this->root . '/src/Fixture');
+        mkdir($this->root . '/packages/sealed/src', 0o755, true);
         mkdir($this->root . '/vendor/composer', 0o755, true);
         file_put_contents($this->root . '/composer.json', '{}');
         file_put_contents($this->root . '/vendor/composer/installed.php', '<?php return [];');
         file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return [];');
-        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', "<?php return ['Semitexa\\\\Sealed\\\\' => [__DIR__ . '/../../src/Fixture'], 'App\\\\' => [__DIR__ . '/../../src']];");
+        $this->mapped(['App\\' => 'src']);
         $this->source('Kind', "#[\\Attribute]\nabstract class Kind {}");
         $this->source('Mark', "#[\\Attribute]\nfinal class Mark extends Kind {}");
         $this->source('Plain', '#[Mark] final class Plain {}');
@@ -101,7 +101,7 @@ final class SealedCodeMapTest extends TestCase
 
         $start = $this->start(true);
         self::assertContains('Later', $start['mark']);
-        self::assertStringContainsString('other modules, PHP or packages', implode("\n", $start['warnings']), 'a slow start says why');
+        self::assertStringContainsString('other PHP or packages', implode("\n", $start['warnings']), 'a slow start says why');
     }
 
     /** The build may lack what the server has: a map that does not know the class must not hide it. */
@@ -149,7 +149,7 @@ final class SealedCodeMapTest extends TestCase
         ) . ';');
         $this->source('Service', '#[\Semitexa\Core\Attribute\AsService] final class Service {}');
         $this->seal();
-        unlink($this->root . '/src/Fixture/Service.php');
+        unlink($this->root . '/packages/sealed/src/Service.php');
         $loader = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
         self::assertIsString($loader);
 
@@ -192,41 +192,66 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame($expected, $this->php($ask, true), 'sealed');
     }
 
-    /** A host builds one image and mounts each customer's app into it: a map that does not know the app must not hide it. */
+    /**
+     * A host builds one image and mounts each customer's app into it: the app is read, the packages are not.
+     *
+     * @param array<string, string> $classMap what Composer lists by name after `dump-autoload --optimize`
+     */
     #[Test]
-    public function a_module_added_or_changed_after_the_build_is_found(): void
+    #[TestWith([[]])]
+    #[TestWith([['Semitexa\\Sealed\\Plain' => 'packages/sealed/src/Plain.php', 'App\\Kernel' => 'src/Kernel.php', 'Semitexa\\Sealed\\Bare' => 'packages/sealed/src/Bare.php', 'App\\Gone' => 'src/Gone.php']])]
+    public function code_of_the_project_mounted_after_the_build_is_read_alone(array $classMap): void
     {
-        $module = $this->root . '/src/modules/Shop/src/Application';
-        $write = static function (string $class) use ($module): void {
-            file_put_contents($module . '/Page.php', "<?php\nnamespace App\Modules\Shop\Application;\n#[\Semitexa\Sealed\Mark] final class {$class} {}\n");
-        };
+        $this->mapped(['App\\Registry\\Contracts\\' => 'src/registry', 'App\\' => 'src']);
+        file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php $base = dirname(__DIR__, 2); return array_map(static fn (string $file): string => $base . "/" . $file, ' . var_export($classMap, true) . ');');
         $this->seal();
-        mkdir($module, 0o755, true);
-        $write('Page');
-        $start = $this->start(true);
-        self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($start['mark']));
-        self::assertStringContainsString('other modules, PHP or packages', implode("\n", $start['warnings']));
+        $this->project('Kernel.php', 'App', '#[\Semitexa\Sealed\Mark] final class Kernel {}');
+        $this->project('registry/Table.php', 'App\Registry\Contracts', '#[\Semitexa\Sealed\Mark] final class Table {}');
+        $this->project('modules/Shop/src/Page.php', 'App\Modules\Shop', '#[\Semitexa\Sealed\Mark] final class Page {}');
+        $this->project('modules/Shop/src/Shelf.php', 'App\Modules\Shop', 'final class Shelf {}');
+        $this->project('modules/Shop/src/Torn.php', 'App\Modules\Shop', '#[\Semitexa\Sealed\Mark] final class Torn extends Missing {}');
 
+        $walked = $this->start(false);
+        self::assertSame(['Face', 'Kernel', 'Other', 'Page', 'Part', 'Plain', 'Table'], self::sorted($walked['mark']));
+        $mounted = $this->start(true);
+
+        self::assertSame(array_diff_key($walked, ['loadedOrBroken' => 1]), array_diff_key($mounted, ['loadedOrBroken' => 1]), 'the same answers in the same order, and the same warnings');
+        self::assertSame(['Broken', 'Kernel', 'Page', 'Shelf', 'Table', 'Torn'], self::sorted($mounted['loadedOrBroken']), 'no class of a package was loaded');
+        $this->source('Later', '#[Mark] final class Later {}');
+        self::assertSame($mounted, $this->start(true), 'nor any directory of one read');
+    }
+
+    #[Test]
+    public function code_of_the_project_changed_or_removed_after_the_build_is_read_again(): void
+    {
+        $this->project('modules/Shop/src/Page.php', 'App\Modules\Shop', '#[\Semitexa\Sealed\Mark] final class Page {}');
+        $this->project('modules/Shop/src/Torn.php', 'App\Modules\Shop', '#[\Semitexa\Sealed\Mark] final class Torn extends Missing {}');
         $this->seal();
         $sealed = $this->start(true);
         self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($sealed['mark']));
-        self::assertSame(['Broken'], $sealed['loadedOrBroken'], 'the new map is read');
+        self::assertSame(['Broken', 'Torn'], self::sorted($sealed['loadedOrBroken']), 'the map knows what it was made with');
 
-        $write('Shelf');
+        $this->project('modules/Shop/src/Page.php', 'App\Modules\Shop', '#[\Semitexa\Sealed\Mark] final class Shelf {}');
         self::assertSame(['Face', 'Other', 'Part', 'Plain', 'Shelf'], self::sorted($this->start(true)['mark']), 'the same file with another class');
+
+        unlink($this->root . '/src/modules/Shop/src/Page.php');
+        unlink($this->root . '/src/modules/Shop/src/Torn.php');
+        $walked = $this->start(false);
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($walked['mark']));
+        self::assertSame(array_diff_key($walked, ['loadedOrBroken' => 1]), array_diff_key($this->start(true), ['loadedOrBroken' => 1]), 'nothing of it is left');
     }
 
-    /** Composer names the directory of a module, and the host puts a link there. */
+    /** Composer names a directory in a module, and the host puts a link there or above it. */
     #[Test]
-    #[TestWith(['Shop', 'packages/shop'])]
-    #[TestWith(['Shop/src', 'packages/shop/src'])]
-    public function a_module_linked_in_after_the_build_is_found(string $link, string $target): void
+    #[TestWith(['Shop', 'packages/shop', 'Shop/src'])]
+    #[TestWith(['Shop/src', 'packages/shop/src', 'Shop/src'])]
+    #[TestWith(['Shop/src/Extra', 'packages/shop/src', 'Shop/src/Extra'])]
+    public function a_module_linked_in_after_the_build_is_found(string $link, string $target, string $mapped): void
     {
-        // Spelled as Composer spells it: the walk takes a path by how it begins.
-        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', "<?php \$base = dirname(__DIR__, 2); return ['Semitexa\\\\Sealed\\\\' => [\$base . '/src/Fixture'], 'App\\\\Modules\\\\Shop\\\\' => [\$base . '/src/modules/Shop/src']];");
+        $this->mapped(['App\\Modules\\Shop\\' => 'src/modules/' . $mapped]);
         mkdir($this->root . '/packages/shop/src', 0o755, true);
         file_put_contents($this->root . '/packages/shop/src/Page.php', "<?php\nnamespace App\Modules\Shop;\n#[\Semitexa\Sealed\Mark] final class Page {}\n");
-        @mkdir(dirname($this->root . '/src/modules/' . $link));
+        @mkdir(dirname($this->root . '/src/modules/' . $link), 0o755, true);
         $this->seal();
         symlink($this->root . '/' . $target, $this->root . '/src/modules/' . $link);
         try {
@@ -255,7 +280,28 @@ final class SealedCodeMapTest extends TestCase
 
     private function source(string $class, string $code): void
     {
-        file_put_contents($this->root . "/src/Fixture/{$class}.php", "<?php\nnamespace Semitexa\\Sealed;\n{$code}\n");
+        file_put_contents($this->root . "/packages/sealed/src/{$class}.php", "<?php\nnamespace Semitexa\\Sealed;\n{$code}\n");
+    }
+
+    /** @param non-empty-string $path in src/ */
+    private function project(string $path, string $namespace, string $code): void
+    {
+        $file = $this->root . '/src/' . $path;
+        if (!is_dir(dirname($file))) {
+            mkdir(dirname($file), 0o755, true);
+        }
+        file_put_contents($file, "<?php\nnamespace {$namespace};\n{$code}\n");
+    }
+
+    /**
+     * The package, and the project's own code, spelled as Composer spells them: a walk takes a path by how it begins.
+     *
+     * @param array<string, string> $project namespace => directory
+     */
+    private function mapped(array $project): void
+    {
+        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', '<?php $base = dirname(__DIR__, 2); return array_map(static fn (string $directory): array => [$base . "/" . $directory], '
+            . var_export([...$project, 'Semitexa\\Sealed\\' => 'packages/sealed/src'], true) . ');');
     }
 
     private function seal(): void
@@ -267,15 +313,16 @@ final class SealedCodeMapTest extends TestCase
     /**
      * @param array<string, string> $env
      *
-     * @return array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>}
+     * @return array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>, map: array<string, string>}
      */
     private function start(bool $sealed, array $env = []): array
     {
-        /** @var array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>} $answers */
+        /** @var array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>, map: array<string, string>} $answers */
         $answers = $this->php(<<<'PHP'
             $short = static fn (array $classes): array => array_map(static fn (string $class): string => substr((string) strrchr($class, "\\"), 1), $classes);
             $d = new \Semitexa\Core\Discovery\ClassDiscovery();
             $answers = [
+                'map' => $d->getClassMap(),
                 'mark' => $short($d->findClassesWithAttribute('Semitexa\Sealed\Mark')),
                 'gone' => $short($d->findClassesWithAttribute('Semitexa\Sealed\Gone')),
                 'unloadable' => array_combine($short(array_keys($d->unloadableClasses())), $d->unloadableClasses()),

@@ -5,6 +5,14 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Changed
+- One sealed image can serve many apps. With `SEMITEXA_SEALED_CODE=1` a start takes the packages from the map whatever is mounted at `src/modules`, or at all of `src`, and looks through `src/` alone when it is not what the image was sealed with. Until now any difference there made the start read every file of every package again. Seal the image again after the update: a map of an earlier version is not read.
+
+### Fixed
+- A directory linked in under `src/modules` deeper than a module's own `src` was missed by a sealed start, without a word, when it was put there after `code:seal`.
+
 ## 2026.12.24.0813 — 2026-12-24
 
 ### Added
