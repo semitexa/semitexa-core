@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Session;
 
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Core\Environment;
 
 /**
  * Holds the Swoole Table used for session storage, and the locks its writers
@@ -24,6 +25,25 @@ final class SwooleSessionTableHolder
     /** @var list<\Swoole\Lock> */
     #[WorkerState('The shared-memory locks of the session table, created with it before workers start.')]
     private static array $locks = [];
+
+    /** With Redis no session is kept in the table: enough rows for it to exist. */
+    private const ROWS_BESIDE_REDIS = 64;
+
+    /**
+     * A row costs a page of memory before anything is in it, about 20 MB for the default 4096: with
+     * Redis the table is made small, unless SWOOLE_SESSION_TABLE_SIZE is set.
+     */
+    public static function createTable(Environment $environment): \Swoole\Table
+    {
+        $unasked = trim((string) Environment::getEnvValue('SWOOLE_SESSION_TABLE_SIZE', '')) === '';
+        $redis = (string) Environment::getEnvValue('REDIS_HOST', '') !== ''; // as SessionPhase chooses the store
+        $table = new \Swoole\Table($unasked && $redis ? self::ROWS_BESIDE_REDIS : $environment->swooleSessionTableSize);
+        $table->column('data', \Swoole\Table::TYPE_STRING, $environment->swooleSessionMaxBytes);
+        $table->column('expires_at', \Swoole\Table::TYPE_INT, 4);
+        $table->create();
+
+        return $table;
+    }
 
     /**
      * Must run before the server forks its workers: the table and the locks

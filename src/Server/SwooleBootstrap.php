@@ -31,7 +31,6 @@ use Swoole\Coroutine;
 use Swoole\Http\Request as SwooleRequest;
 use Swoole\Http\Response as SwooleResponse;
 use Swoole\Http\Server;
-use Swoole\Table;
 class SwooleBootstrap
 {
     /** @internal shared with ShadowRequestHandler */
@@ -39,9 +38,6 @@ class SwooleBootstrap
 
     /** How long a request that reached a still-booting worker waits before a 503. */
     private const WORKER_BOOT_WAIT_SECONDS = 30.0;
-
-    /** Swoole Table: integer column size in bytes (32-bit). */
-    private const TABLE_COLUMN_INT_SIZE = 4;
 
     /** @return array{0: SwooleRequest, 1: SwooleResponse, 2: Server}|null */
     /**
@@ -143,11 +139,7 @@ class SwooleBootstrap
         $server->set($config->getServerOptions());
 
         // Session storage table (worker-shared, per-session data)
-        $sessionTable = new Table($env->swooleSessionTableSize);
-        $sessionTable->column('data', Table::TYPE_STRING, $env->swooleSessionMaxBytes);
-        $sessionTable->column('expires_at', Table::TYPE_INT, self::TABLE_COLUMN_INT_SIZE);
-        $sessionTable->create();
-        SwooleSessionTableHolder::setTable($sessionTable);
+        SwooleSessionTableHolder::setTable(SwooleSessionTableHolder::createTable($env));
 
         // Allocated BEFORE start() so the shared table survives the fork: the manager
         // writes each crash, and the worker Swoole respawns in its place reads its own

@@ -12,6 +12,9 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - `bin/semitexa code:seal`, the last step of an image's build, writes a map of the code beside Composer's own. With `SEMITEXA_SEALED_CODE=1` a start reads it and no longer reads every source file and loads every class: a start from an image did that each time, since unpacking gives the files a new ctime. Seal again after any change of the code; without the variable nothing changes.
 - `lint:handlers`, `lint:di`, `lint:scoping`, `lint:responses` and `lint:resources` take `--json`.
 
+### Changed
+- With `REDIS_HOST` set, where sessions are kept in Redis, a server no longer reserves about 20 MB of shared memory for the session table. `SWOOLE_SESSION_TABLE_SIZE`, when set, is used as before.
+
 ### Fixed
 - The server starts with `proc_open` and the other program functions switched off (`disable_functions`), as a site that runs its owner's code in a sandbox needs.
 - One request with two `Origin` headers ended the worker process, and every request and stream it held. It gets no CORS answer now.
