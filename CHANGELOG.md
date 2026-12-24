@@ -7,11 +7,8 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ## Unreleased
 
-### Changed
-- One sealed image can serve many apps. `code:seal` now writes a second map, of the packages alone. With `SEMITEXA_SEALED_CODE=1` a start reads that one when what is mounted at `src/modules`, or at all of `src`, is not what the image was sealed with, and looks through `src/` alone. Until now any difference there made the start read every file of every package again. It still does, and says why, for an app that declares a class the packages have or ask for, calls `class_alias()` or has a file or a directory that cannot be read, and where `code:seal` said that it could not make the second map. Seal the image again after the update: a map of an earlier version is not read.
-
 ### Fixed
-- A directory linked in under `src/modules` deeper than a module's own `src` was missed by a sealed start, without a word, when it was put there after `code:seal`.
+- A sealed start (`SEMITEXA_SEALED_CODE=1`) answered from the map in the image, without a word, when code was put into `src/` after `code:seal` where it did not look: outside of `src/modules`, behind a link deeper than a module's own `src`, in an `.inc` or `.hh` file of Composer's class map, in a file Composer loads at once, in a directory the server may not list. It now looks at every file of `src/` that Composer takes code from, and reads the code when one of them is not what the image was sealed with. `code:seal` fails where it cannot list a directory of `src/`. Seal the image again after the update: a map of an earlier version is not read.
 - A sealed start did not find a class named in another case, or one that is not the first in its file, unless that file was already loaded. A start that reads the code finds both.
 
 ## 2026.12.24.0813 — 2026-12-24

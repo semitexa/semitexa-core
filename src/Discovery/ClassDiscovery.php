@@ -187,8 +187,8 @@ class ClassDiscovery
             return;
         }
 
-        $sealed = SealedCodeMap::current();
-        if ($sealed !== null && $sealed->walk === null) {
+        if (($sealed = SealedCodeMap::current()) !== null) {
+            // Nothing for Composer's loader to catch up with: it read the same files a moment ago.
             self::$sharedClassMaps[$projectRoot] = $this->classMap = $sealed->classMap;
 
             return;
@@ -198,13 +198,12 @@ class ClassDiscovery
         $composerClassMap = ComposerMaps::classes($composerDir . '/autoload_classmap.php');
         $composerPsr4Map = ComposerMaps::psr4($composerDir . '/autoload_psr4.php');
 
-        if ($sealed !== null) {
-            // Nothing for Composer's loader to catch up with: it read the same files a moment ago.
-            $composerClassMap = $sealed->present($composerClassMap);
-        } else {
-            $composerClassMap = array_filter($composerClassMap, is_file(...));
-            $this->refreshComposerAutoloader($composerDir, $composerClassMap);
-        }
+        $composerClassMap = array_filter(
+            $composerClassMap,
+            static fn (string $filePath): bool => is_file($filePath),
+        );
+
+        $this->refreshComposerAutoloader($composerDir, $composerClassMap);
 
         foreach ($composerClassMap as $className => $filePath) {
             if ($this->isNamespaceAllowed($className)
@@ -216,7 +215,7 @@ class ClassDiscovery
         }
 
         $fileIndex = new DiscoveryFileIndex(DiscoveryCacheStore::forProjectRoot($projectRoot));
-        $this->mergePsr4ClassCandidates($composerPsr4Map, $fileIndex, $sealed);
+        $this->mergePsr4ClassCandidates($composerPsr4Map, $fileIndex);
         self::$sharedClassMaps[$projectRoot] = $this->classMap = $fileIndex->finish($this->classMap);
     }
 
@@ -337,11 +336,13 @@ class ClassDiscovery
         };
 
         if (($sealed = SealedCodeMap::current()) !== null) {
-            self::$sharedUnloadable[$root] = $sealed->reportUnloadable() + (self::$sharedUnloadable[$root] ?? []);
+            self::$sharedUnloadable[$root] = $sealed->reportUnloadable();
+
+            return $sealed->classesWith($attributeClass, $instanceof);
         }
 
         $scanned = 0;
-        foreach ($sealed?->unknown($this->classMap) ?? $this->classMap as $className => $filePath) {
+        foreach ($this->classMap as $className => $filePath) {
             // Same contract as the PSR-4 scan: between units, never inside one. Each
             // iteration autoloads a class, which is file I/O and therefore uncancellable.
             if ($this->shouldAbortScan()) {
@@ -396,7 +397,7 @@ class ClassDiscovery
             }
         }
 
-        return $sealed?->withFound($sealed->classesWith($attributeClass, $instanceof), $classes, $this->classMap) ?? $classes;
+        return $classes;
     }
 
     /**
@@ -551,7 +552,7 @@ class ClassDiscovery
     /**
      * @param array<string, list<string>|string> $psr4Map
      */
-    private function mergePsr4ClassCandidates(array $psr4Map, DiscoveryFileIndex $fileIndex, ?SealedCodeMap $sealed): void
+    private function mergePsr4ClassCandidates(array $psr4Map, DiscoveryFileIndex $fileIndex): void
     {
         uksort($psr4Map, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
 
@@ -566,13 +567,18 @@ class ClassDiscovery
                 if (!$this->shouldMergePsr4Directory($dir)) {
                     continue;
                 }
-                if (($known = $sealed?->classesIn($dir)) !== null) {
-                    $this->classMap += $known;
-                    continue;
-                }
 
-                foreach (ComposerMaps::files($dir) as $fileInfo) {
-                    if ($fileInfo->getExtension() !== 'php') {
+                $iterator = new \RecursiveIteratorIterator(
+                    new \RecursiveDirectoryIterator(
+                        $dir,
+                        \FilesystemIterator::SKIP_DOTS,
+                    ),
+                    \RecursiveIteratorIterator::LEAVES_ONLY,
+                    \RecursiveIteratorIterator::CATCH_GET_CHILD,
+                );
+
+                foreach ($iterator as $fileInfo) {
+                    if (!$fileInfo instanceof \SplFileInfo || !$fileInfo->isFile() || $fileInfo->getExtension() !== 'php') {
                         continue;
                     }
 
