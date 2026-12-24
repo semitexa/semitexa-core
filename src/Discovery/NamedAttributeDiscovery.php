@@ -33,7 +33,7 @@ final class NamedAttributeDiscovery extends ClassDiscovery
             return $this->found[$attributeClass];
         }
         if (($sealed = SealedCodeMap::current()) !== null) {
-            return $this->found[$attributeClass] = $sealed->classesWith($attributeClass, false);
+            return $this->found[$attributeClass] = $sealed->classesWith($attributeClass, false, classesOnly: true);
         }
         $name = substr((string) strrchr('\\' . $attributeClass, '\\'), 1);
         $classes = [];

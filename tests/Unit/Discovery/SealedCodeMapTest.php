@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Unit\Discovery;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Application\Console\Command\CodeSealCommand;
 use Semitexa\Core\Discovery\SealedCodeMap;
 
 /**
@@ -31,6 +32,8 @@ final class SealedCodeMapTest extends TestCase
         $this->source('Plain', '#[Mark] final class Plain {}');
         $this->source('Other', '#[Mark] #[Gone] final class Other {}');
         $this->source('Bare', 'final class Bare {}');
+        $this->source('Face', '#[Mark] interface Face {}');
+        $this->source('Part', '#[Mark] trait Part {}');
         $this->source('Broken', '#[Mark] final class Broken extends Missing {}');
     }
 
@@ -48,8 +51,9 @@ final class SealedCodeMapTest extends TestCase
     public function a_sealed_start_answers_as_a_walk_does_and_loads_no_class_for_it(): void
     {
         $walked = $this->start(false);
-        self::assertSame(['Other', 'Plain'], self::sorted($walked['mark']));
-        self::assertSame(['Other', 'Plain'], self::sorted($walked['kind']));
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($walked['mark']));
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($walked['kind']));
+        self::assertSame(['Other', 'Plain'], self::sorted($walked['named']), 'the master asks for classes only');
         self::assertSame(['Other'], $walked['gone'], 'an attribute whose class is not there');
         self::assertSame(['Broken'], array_keys($walked['unloadable']));
         self::assertSame(['Bare', 'Broken', 'Kind', 'Mark', 'Other', 'Plain'], self::sorted($walked['loadedOrBroken']));
@@ -68,7 +72,7 @@ final class SealedCodeMapTest extends TestCase
         $this->source('Later', '#[Mark] final class Later {}');
 
         self::assertContains('Later', $this->start(false)['mark'], 'a tree that can change is walked');
-        self::assertSame(['Other', 'Plain'], self::sorted($this->start(true)['mark']), 'a sealed one is not');
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(true)['mark']), 'a sealed one is not');
     }
 
     /** An attribute of an optional part this install lacks: a walk names it and goes on, and so must the image's build. */
@@ -78,7 +82,7 @@ final class SealedCodeMapTest extends TestCase
         $this->source('Opt', "#[\\Attribute]\nfinal class Opt extends \\Absent\\Constraint {}");
         $this->source('Optional', '#[Opt] #[Mark] final class Optional {}');
         $walked = $this->start(false);
-        self::assertSame(['Optional', 'Other', 'Plain'], self::sorted($walked['mark']));
+        self::assertSame(['Face', 'Optional', 'Other', 'Part', 'Plain'], self::sorted($walked['mark']));
 
         $this->seal();
         $sealed = $this->start(true);
@@ -99,6 +103,30 @@ final class SealedCodeMapTest extends TestCase
         self::assertStringContainsString('other code, PHP or packages', implode("\n", $start['warnings']), 'a slow start says why');
     }
 
+    /** The build may lack what the server has: a map that does not know the class must not hide it. */
+    #[Test]
+    public function a_class_that_loads_now_and_did_not_at_the_build_is_found(): void
+    {
+        $this->source('Late', "if (getenv('PART') === 'here') { class Late {} }");
+        $this->source('NeedsLate', '#[Mark] final class NeedsLate extends Late {}');
+        $this->seal();
+
+        self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($this->start(true)['mark']));
+        $start = $this->start(true, ['PART' => 'here']);
+        self::assertSame(['Face', 'NeedsLate', 'Other', 'Part', 'Plain'], self::sorted($start['mark']));
+        self::assertStringContainsString('did not load when', implode("\n", $start['warnings']));
+    }
+
+    /** Sealed is what an image is. A line left in a project's .env must not come on in the workers alone. */
+    #[Test]
+    public function a_project_file_cannot_declare_the_code_sealed(): void
+    {
+        self::assertSame(
+            [false, 'yes'],
+            $this->php("putenv('SEMITEXA_SEALED_CODE'); \Semitexa\Core\Environment::promoteFileValues(['SEMITEXA_SEALED_CODE' => '1', 'OTHER_KEY' => 'yes']); echo json_encode([getenv('SEMITEXA_SEALED_CODE'), getenv('OTHER_KEY')]);", false),
+        );
+    }
+
     /** The image's ENV is set before the command runs: the map it replaces must not answer for the code. */
     #[Test]
     public function sealing_again_reads_the_code_and_not_the_old_map(): void
@@ -108,6 +136,39 @@ final class SealedCodeMapTest extends TestCase
         $this->seal();
 
         self::assertContains('Later', $this->start(true)['mark']);
+    }
+
+    /** The console starts on the map too, and a service of it whose file is gone would end the start before the command ran. */
+    #[Test]
+    public function the_command_replaces_a_map_that_names_a_class_since_removed(): void
+    {
+        file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return ' . var_export(
+            [CodeSealCommand::class => (new \ReflectionClass(CodeSealCommand::class))->getFileName()],
+            true,
+        ) . ';');
+        $this->source('Service', '#[\Semitexa\Core\Attribute\AsService] final class Service {}');
+        $this->seal();
+        unlink($this->root . '/src/Fixture/Service.php');
+        $loader = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
+        self::assertIsString($loader);
+
+        $said = $this->inAProcess(sprintf(
+            '$GLOBALS["_composer_autoload_path"] = %s; $argv = $_SERVER["argv"] = ["semitexa", "code:seal"]; $argc = 2; require %s;',
+            var_export(dirname($loader, 2) . '/autoload.php', true),
+            var_export(dirname(__DIR__, 3) . '/bin/semitexa', true),
+        ), true);
+
+        self::assertStringContainsString('It is read when', $said);
+        $map = include $this->root . '/' . SealedCodeMap::RELATIVE_FILE;
+        self::assertIsArray($map);
+        self::assertIsArray($map['attributes']);
+        self::assertSame(
+            ['Face', 'Kind', 'Mark', 'Other', 'Part', 'Plain'],
+            self::sorted(array_values(array_filter(array_map(
+                static fn (int|string $class): string => str_starts_with((string) $class, 'Semitexa\\Sealed\\') ? substr((string) $class, 16) : '',
+                array_keys($map['attributes']),
+            )))),
+        );
     }
 
     /** Neither is Composer's to find. A walk loads them from their files, so their listeners and handlers are there. */
@@ -141,7 +202,7 @@ final class SealedCodeMapTest extends TestCase
             file_put_contents($file, $damaged);
             $start = $this->start(true);
 
-            self::assertSame(['Other', 'Plain'], self::sorted($start['mark']));
+            self::assertSame(['Face', 'Other', 'Part', 'Plain'], self::sorted($start['mark']));
             self::assertStringContainsString('so the code is walked', implode("\n", $start['warnings']));
         }
     }
@@ -157,8 +218,12 @@ final class SealedCodeMapTest extends TestCase
         self::assertFileExists($this->root . '/' . SealedCodeMap::RELATIVE_FILE);
     }
 
-    /** @return array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>} */
-    private function start(bool $sealed): array
+    /**
+     * @param array<string, string> $env
+     *
+     * @return array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>}
+     */
+    private function start(bool $sealed, array $env = []): array
     {
         /** @var array{mark: list<string>, kind: list<string>, gone: list<string>, named: list<string>, unloadable: array<string, string>, warnings: list<string>, loadedOrBroken: list<string>} $answers */
         $answers = $this->php(<<<'PHP'
@@ -174,12 +239,19 @@ final class SealedCodeMapTest extends TestCase
                 'named' => $short((new \Semitexa\Core\Discovery\NamedAttributeDiscovery())->findClassesWithAttribute('Semitexa\Sealed\Mark')),
             ];
             echo json_encode($answers);
-            PHP, $sealed);
+            PHP, $sealed, $env);
 
         return $answers;
     }
 
-    private function php(string $code, bool $sealed): mixed
+    /** @param array<string, string> $env */
+    private function php(string $code, bool $sealed, array $env = []): mixed
+    {
+        return json_decode($this->inAProcess($code, $sealed, $env), true, 16, JSON_THROW_ON_ERROR);
+    }
+
+    /** @param array<string, string> $env */
+    private function inAProcess(string $code, bool $sealed, array $env = []): string
     {
         $loader = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
         self::assertIsString($loader);
@@ -188,14 +260,14 @@ final class SealedCodeMapTest extends TestCase
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->root,
-            [SealedCodeMap::ENV => $sealed ? '1' : '0', 'PATH' => (string) getenv('PATH')],
+            [SealedCodeMap::ENV => $sealed ? '1' : '0', 'PATH' => (string) getenv('PATH'), ...$env],
         );
         self::assertIsResource($process);
         $said = (string) stream_get_contents($pipes[1]);
         $errors = (string) stream_get_contents($pipes[2]);
         self::assertSame(0, proc_close($process), $said . $errors);
 
-        return json_decode($said, true, 16, JSON_THROW_ON_ERROR);
+        return $said;
     }
 
     /**

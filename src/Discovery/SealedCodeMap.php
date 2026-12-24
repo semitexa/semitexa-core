@@ -16,8 +16,9 @@ use Semitexa\Core\Support\ProjectRoot;
  * while the file's ctime is the same, and unpacking an image gives every file a new one: each start
  * read and tokenised every source again, and then loaded every class to look for attributes.
  *
- * Read only when SEMITEXA_SEALED_CODE says that the code does not change after the build, and when
- * the map was made by this PHP from these installed packages. Otherwise discovery walks the tree as
+ * Read only when SEMITEXA_SEALED_CODE in the process's own environment, never in a project's .env,
+ * says that the code does not change after the build, and when the map was made by this PHP from
+ * these installed packages. Otherwise discovery walks the tree as
  * it always does. The file lies beside Composer's own maps, since `var` is often a volume.
  *
  * @internal
@@ -39,13 +40,15 @@ final class SealedCodeMap
      * @param array<class-string, string>       $classMap   class => file, in the order discovery found them
      * @param array<class-string, list<string>> $attributes class => the attributes it carries, in the same order
      * @param array<string, list<string>>       $kinds      attribute => itself, its parents and interfaces
-     * @param array<string, string>             $unloadable class => why it does not load
+     * @param array<class-string, string>       $unloadable class => why it does not load
+     * @param list<class-string>                $notClasses the interfaces and traits among those with attributes
      */
     public function __construct(
         public readonly array $classMap,
         public readonly array $attributes,
         public readonly array $kinds,
         public readonly array $unloadable,
+        public readonly array $notClasses,
     ) {}
 
     public static function current(): ?self
@@ -101,15 +104,39 @@ final class SealedCodeMap
 
             return null;
         }
-        foreach (['classMap', 'attributes', 'kinds', 'unloadable'] as $part) {
+        foreach (['classMap', 'attributes', 'kinds', 'unloadable', 'notClasses'] as $part) {
             if (!is_array($stored[$part] ?? null)) {
                 BootDiagnostics::current()->skip('SealedCodeMap', "{$file} has no {$part}, so the code is walked. Run code:seal again.");
 
                 return null;
             }
         }
-        /** @var array{classMap: array<class-string, string>, attributes: array<class-string, list<string>>, kinds: array<string, list<string>>, unloadable: array<string, string>} $stored */
-        return new self($stored['classMap'], $stored['attributes'], $stored['kinds'], $stored['unloadable']);
+        /** @var array{classMap: array<class-string, string>, attributes: array<class-string, list<string>>, kinds: array<string, list<string>>, unloadable: array<class-string, string>, notClasses: list<class-string>} $stored */
+        $map = new self($stored['classMap'], $stored['attributes'], $stored['kinds'], $stored['unloadable'], $stored['notClasses']);
+        foreach (array_keys($map->unloadable) as $class) {
+            // What was missing at the build may be here now, and the map does not know what the class carries.
+            if (self::loads($class, $map->classMap[$class] ?? '')) {
+                BootDiagnostics::current()->skip('SealedCodeMap', "{$class} did not load when {$file} was made and does now, so the code is walked. Run code:seal where it loads.");
+
+                return null;
+            }
+        }
+
+        return $map;
+    }
+
+    /** @param class-string $class */
+    private static function loads(string $class, string $file): bool
+    {
+        try {
+            if (!class_exists($class) && !interface_exists($class, false) && !trait_exists($class, false) && is_file($file)) {
+                (static function (string $path): void { require_once $path; })($file);
+            }
+        } catch (\Throwable) {
+            return false;
+        }
+
+        return class_exists($class, false) || interface_exists($class, false) || trait_exists($class, false);
     }
 
     /**
@@ -127,8 +154,9 @@ final class SealedCodeMap
         $discovery = new ClassDiscovery();
         // Any attribute: a scan looks at every class, and records the ones that do not load.
         $discovery->findClassesWithAttribute(\Attribute::class);
+        /** @var array<class-string, string> $unloadable */
         $unloadable = $discovery->unloadableClasses();
-        $attributes = $kinds = [];
+        $attributes = $kinds = $notClasses = [];
         foreach (array_keys($discovery->getClassMap()) as $class) {
             if (isset($unloadable[$class])) {
                 continue;
@@ -138,8 +166,11 @@ final class SealedCodeMap
                 $attributes[$class][] = $name;
                 $kinds[$name] ??= self::kindsOf($name);
             }
+            if (isset($attributes[$class]) && !class_exists($class, false)) {
+                $notClasses[] = $class;
+            }
         }
-        $map = new self($discovery->getClassMap(), $attributes, $kinds, $unloadable);
+        $map = new self($discovery->getClassMap(), $attributes, $kinds, $unloadable, $notClasses);
         $php = "<?php\n\n// Written by `bin/semitexa code:seal`. Read when " . self::ENV . "=1.\nreturn " . var_export(
             ['made for' => self::context($root), ...get_object_vars($map)],
             true,
@@ -182,8 +213,8 @@ final class SealedCodeMap
         return $this->unloadable;
     }
 
-    /** @return list<class-string> the classes that carry $attribute, or with $instanceof one of its kind */
-    public function classesWith(string $attribute, bool $instanceof): array
+    /** @return list<class-string> the classes, and unless $classesOnly the interfaces and traits, that carry $attribute, or with $instanceof one of its kind */
+    public function classesWith(string $attribute, bool $instanceof, bool $classesOnly = false): array
     {
         $attribute = strtolower(ltrim($attribute, '\\'));
         $names = [];
@@ -196,7 +227,9 @@ final class SealedCodeMap
             return [];
         }
 
-        return array_keys(array_filter($this->attributes, static fn (array $carried): bool => array_intersect($carried, $names) !== []));
+        $found = array_keys(array_filter($this->attributes, static fn (array $carried): bool => array_intersect($carried, $names) !== []));
+
+        return $classesOnly ? array_values(array_diff($found, $this->notClasses)) : $found;
     }
 
     /** The paths, the PHP and the installed packages the map was read under. */
