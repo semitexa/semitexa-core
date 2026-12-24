@@ -250,8 +250,9 @@ final class SealedCodeMap
         if (!is_dir($directory) || !is_readable($directory)) {
             return [];
         }
-        // A module may be a link to its directory: a walk that starts inside it reads it, one from above does not.
-        $roots = [$directory, ...array_filter(glob($directory . '/*', GLOB_ONLYDIR) ?: [], static fn (string $module): bool => is_link($module) && is_readable($module))];
+        // A module, or the src in it, may be a link to a directory: a walk that starts inside reads it, one from above does not.
+        $directories = [...(glob($directory . '/*', GLOB_ONLYDIR) ?: []), ...(glob($directory . '/*/src', GLOB_ONLYDIR) ?: [])];
+        $roots = [$directory, ...array_filter($directories, static fn (string $path): bool => is_link($path) && is_readable($path))];
         $found = [];
         foreach ($roots as $root) {
             /** @var \SplFileInfo $file */

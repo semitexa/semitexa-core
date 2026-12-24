@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Tests\Unit\Discovery;
 
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Application\Console\Command\CodeSealCommand;
 use Semitexa\Core\Discovery\SealedCodeMap;
@@ -217,18 +218,22 @@ final class SealedCodeMapTest extends TestCase
 
     /** Composer names the directory of a module, and the host puts a link there. */
     #[Test]
-    public function a_module_linked_in_after_the_build_is_found(): void
+    #[TestWith(['Shop', 'packages/shop'])]
+    #[TestWith(['Shop/src', 'packages/shop/src'])]
+    public function a_module_linked_in_after_the_build_is_found(string $link, string $target): void
     {
-        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', "<?php return ['Semitexa\\\\Sealed\\\\' => [__DIR__ . '/../../src/Fixture'], 'App\\\\Modules\\\\Shop\\\\' => [__DIR__ . '/../../src/modules/Shop/src']];");
-        mkdir($this->root . '/apps/shop/src', 0o755, true);
-        file_put_contents($this->root . '/apps/shop/src/Page.php', "<?php\nnamespace App\Modules\Shop;\n#[\Semitexa\Sealed\Mark] final class Page {}\n");
+        // Spelled as Composer spells it: the walk takes a path by how it begins.
+        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', "<?php \$base = dirname(__DIR__, 2); return ['Semitexa\\\\Sealed\\\\' => [\$base . '/src/Fixture'], 'App\\\\Modules\\\\Shop\\\\' => [\$base . '/src/modules/Shop/src']];");
+        mkdir($this->root . '/packages/shop/src', 0o755, true);
+        file_put_contents($this->root . '/packages/shop/src/Page.php', "<?php\nnamespace App\Modules\Shop;\n#[\Semitexa\Sealed\Mark] final class Page {}\n");
+        @mkdir(dirname($this->root . '/src/modules/' . $link));
         $this->seal();
-        symlink($this->root . '/apps/shop', $this->root . '/src/modules/Shop');
+        symlink($this->root . '/' . $target, $this->root . '/src/modules/' . $link);
         try {
             self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(false)['mark']), 'walked');
             self::assertSame(['Face', 'Other', 'Page', 'Part', 'Plain'], self::sorted($this->start(true)['mark']), 'sealed without it');
         } finally {
-            unlink($this->root . '/src/modules/Shop');
+            unlink($this->root . '/src/modules/' . $link);
         }
     }
 
