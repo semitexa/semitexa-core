@@ -290,7 +290,7 @@ final class SealedCodeMapTest extends TestCase
             $this->seal();
         }
 
-        self::assertStringNotContainsString('other code in src/', implode("\n", $this->start(true)['warnings']));
+        self::assertSame('read', $this->php('echo json_encode(\Semitexa\Core\Discovery\SealedCodeMap::current() === null ? "walked" : "read");', true), 'the map just sealed fits');
         file_put_contents($this->root . '/src/modules/composer.json', '{}');
         self::assertStringContainsString('other code in src/', implode("\n", $this->start(true)['warnings']));
     }
