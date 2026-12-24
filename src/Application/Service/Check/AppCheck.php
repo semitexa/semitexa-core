@@ -215,7 +215,14 @@ final class AppCheck
         /** @var class-string $class */
         foreach ((new ClassDiscovery())->findClassesWithAttribute(AsCommand::class) as $class) {
             foreach ((new \ReflectionClass($class))->getAttributes(AsCommand::class) as $attribute) {
-                if ($attribute->newInstance()->name === $name) {
+                $given = $attribute->getArguments();
+                try {
+                    $declared = $attribute->newInstance()->name;
+                } catch (\Throwable) {
+                    // The console has said so already; here the name as written is enough.
+                    $declared = $given['name'] ?? $given[0] ?? null;
+                }
+                if ($declared === $name) {
                     return $class;
                 }
             }
@@ -305,6 +312,10 @@ final class AppCheck
         $at = $this->relative($failure->getFile());
         if (str_starts_with($at, 'src/')) {
             return new AppProblem($check, $failure->getMessage(), $at, $failure->getLine());
+        }
+        if ($file !== null && realpath($this->root . '/' . $file) === $failure->getFile()) {
+            // A linked module: PHP names the file where it really is.
+            return new AppProblem($check, $failure->getMessage(), $file, $failure->getLine());
         }
 
         // Thrown by the framework about the app: the file it was asked about, or the class it names.

@@ -40,9 +40,7 @@ final class AppCheckCommand extends Command
                 return;
             }
             $error = error_get_last();
-            while (ob_get_level() > 0) {
-                ob_end_clean();
-            }
+            self::closeBuffers(0);
             if ($error !== null && ($error['type'] & (E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR)) !== 0) {
                 $check->endedBy(strtok($error['message'], "\n") ?: $error['message'], $error['file'], $error['line']);
             } else {
@@ -58,9 +56,7 @@ final class AppCheckCommand extends Command
         try {
             $check->run();
         } finally {
-            while (ob_get_level() > $level) {
-                ob_end_clean(); // a loaded file may have left one of its own open
-            }
+            self::closeBuffers($level); // a loaded file may have left one of its own open
             if ($shown !== false) {
                 ini_set('display_errors', $shown);
             }
@@ -68,6 +64,13 @@ final class AppCheckCommand extends Command
         self::write($check, $output, $json);
 
         return $check->problems() === [] ? self::SUCCESS : self::FAILURE;
+    }
+
+    /** One that refuses to be removed (ob_start with no flags) stays, and what is under it with it. */
+    private static function closeBuffers(int $downTo): void
+    {
+        while (ob_get_level() > $downTo && @ob_end_clean()) {
+        }
     }
 
     private static function write(AppCheck $check, OutputInterface $output, bool $json): void

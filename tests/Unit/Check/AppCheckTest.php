@@ -137,7 +137,40 @@ final class AppCheckTest extends TestCase
         [$said, $exit] = $this->command();
 
         self::assertSame(1, $exit);
-        self::assertIsArray(json_decode($said, true), $said);
+        /** @var array{artifact: string, ok: bool, problems: list<array{check: string, file: string|null, line: int|null, message: string}>} $report */
+        $report = json_decode($said, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(['semitexa-core.app-check/v1', false], [$report['artifact'], $report['ok']]);
+        self::assertSame([['classes', $this->file('Loud'), 5]], self::places($report));
+    }
+
+    /** PHP names the file where it really is; the report names it where the app has it, with the line. */
+    #[Test]
+    public function a_mistake_in_a_module_linked_from_elsewhere_keeps_its_line(): void
+    {
+        $elsewhere = $this->root . '-elsewhere';
+        mkdir($elsewhere . '/src', 0o777, true);
+        $linked = $this->module . 'Linked';
+        file_put_contents($elsewhere . '/src/Far.php', "<?php\n\nnamespace App\\Modules\\{$linked};\n\nfinal class Far extends \\App\\Nowhere {}\n");
+        symlink($elsewhere, $this->root . '/src/modules/' . $linked);
+        try {
+            self::assertSame([['classes', "src/modules/{$linked}/src/Far.php", 5]], self::places($this->check()));
+        } finally {
+            unlink($elsewhere . '/src/Far.php');
+            rmdir($elsewhere . '/src');
+            rmdir($elsewhere);
+        }
+    }
+
+    /** ob_start() without flags cannot be undone: the report still goes out, and the check ends. */
+    #[Test]
+    public function a_buffer_that_cannot_be_removed_does_not_hold_the_check(): void
+    {
+        $this->write('Stuck', 'ob_start(null, 0, 0); final class Stuck {} class Bad extends \\App\\Nowhere {}');
+
+        [$said, $exit] = $this->command();
+
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('semitexa-core.app-check/v1', $said);
     }
 
     /** The container throws it from the framework's own file, about a class of the app. */
