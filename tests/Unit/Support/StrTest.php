@@ -64,6 +64,7 @@ final class StrTest extends TestCase
             "\xe9t\xe9 d\xe9j\xe0" => [-1 => '', 0 => '', 1 => "\u{FFFD}", 2 => "\u{FFFD}t", 3 => "\u{FFFD}t\u{FFFD}", 4 => "\u{FFFD}t\u{FFFD} ", 5 => "\u{FFFD}t\u{FFFD} d", 6 => "\u{FFFD}t\u{FFFD} d\u{FFFD}"],
         ], $clipped);
         self::assertSame(str_repeat('я', 200), Str::clip(str_repeat('я', 300), 200), 'the journal of a queue message');
+        self::assertSame(["їжак\u{FFFD}", ''], [Str::clip("їжак\xe9", PHP_INT_MAX), Str::clip("їжак\xe9", PHP_INT_MIN)], 'the ends of what a limit can be');
         self::assertSame(70000, preg_match_all('/./us', Str::clip(str_repeat('😀', 80000), 70000)), 'past what a pattern can repeat');
     }
 }

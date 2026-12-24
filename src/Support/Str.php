@@ -75,8 +75,8 @@ class Str
     /** The first characters of somebody else's text, as {@see utf8()} gives it: for a VARCHAR, a log line. */
     public static function clip(string $text, int $characters): string
     {
-        // Four bytes a character at most, so these hold as many; one they cut is past the last.
-        $text = self::utf8(substr($text, 0, 4 * $characters));
+        // Four bytes a character at most, and no more characters than bytes: these hold as many, and one they cut is past the last.
+        $text = self::utf8(substr($text, 0, 4 * max(0, min($characters, strlen($text)))));
         for ($at = 0, $begun = 0, $bytes = strlen($text); $at < $bytes; $at++) {
             // 10xxxxxx continues a character, any other byte begins one.
             if ((ord($text[$at]) & 0b1100_0000) !== 0b1000_0000 && ++$begun > $characters) {
