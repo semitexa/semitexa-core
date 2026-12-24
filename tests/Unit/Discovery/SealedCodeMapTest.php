@@ -28,6 +28,12 @@ final class SealedCodeMapTest extends TestCase
         file_put_contents($this->root . '/composer.json', '{}');
         file_put_contents($this->root . '/vendor/composer/installed.php', '<?php return [];');
         file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return [];');
+        $loader = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
+        self::assertIsString($loader);
+        file_put_contents($this->root . '/vendor/autoload.php', '<?php $loader = require ' . var_export(dirname($loader, 2) . '/autoload.php', true) . ';
+            foreach (require __DIR__ . "/composer/autoload_psr4.php" as $namespace => $directories) { $loader->setPsr4($namespace, $directories); }
+            $loader->addClassMap(require __DIR__ . "/composer/autoload_classmap.php");
+            return $loader;');
         $this->mapped(['App\\' => 'src']);
         $this->source('Kind', "#[\\Attribute]\nabstract class Kind {}");
         $this->source('Mark', "#[\\Attribute]\nfinal class Mark extends Kind {}");
@@ -151,16 +157,15 @@ final class SealedCodeMapTest extends TestCase
         $this->source('Service', '#[\Semitexa\Core\Attribute\AsService] final class Service {}');
         $this->seal();
         unlink($this->root . '/packages/sealed/src/Service.php');
-        $loader = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
-        self::assertIsString($loader);
 
         $said = $this->inAProcess(sprintf(
             '$GLOBALS["_composer_autoload_path"] = %s; $argv = $_SERVER["argv"] = ["semitexa", "code:seal"]; $argc = 2; require %s;',
-            var_export(dirname($loader, 2) . '/autoload.php', true),
+            var_export($this->root . '/vendor/autoload.php', true),
             var_export(dirname(__DIR__, 3) . '/bin/semitexa', true),
         ), true);
 
         self::assertStringContainsString('It is read when', $said);
+        self::assertStringContainsString('semitexa_package_map.php: the packages alone', $said);
         $map = include $this->root . '/' . SealedCodeMap::RELATIVE_FILE;
         self::assertIsArray($map);
         self::assertIsArray($map['attributes']);
@@ -173,20 +178,21 @@ final class SealedCodeMapTest extends TestCase
         );
     }
 
-    /** Neither is Composer's to find. A walk loads them from their files, so their listeners and handlers are there. */
+    /** None is Composer's to find. A walk loads them from their files, so their listeners and handlers are there. */
     #[Test]
     public function a_class_composer_cannot_find_loads_from_its_file(): void
     {
         mkdir($this->root . '/src/modules/Shop/src/Model', 0o755, true);
-        file_put_contents($this->root . '/src/modules/Shop/src/Tables.php', "<?php\nnamespace App\Modules\Shop;\n#[\Semitexa\Sealed\Mark] final class Tables {}\n");
+        file_put_contents($this->root . '/src/modules/Shop/src/Tables.php', "<?php\nnamespace App\Modules\Shop;\n#[\Semitexa\Sealed\Mark] final class Tables {}\nfinal class Rows {}\n");
         file_put_contents($this->root . '/src/modules/Shop/src/Model/Moved.php', "<?php\nnamespace App\Modules\Shop\Odd;\n#[\Semitexa\Sealed\Mark] final class Moved {}\n");
         $ask = <<<'PHP'
             $discovery = new \Semitexa\Core\Discovery\NamedAttributeDiscovery();
             $found = array_values(array_filter($discovery->findClassesWithAttribute('Semitexa\Sealed\Mark'), static fn (string $class): bool => str_starts_with($class, 'App')));
             sort($found);
-            echo json_encode([$found, array_map(static fn (string $class): string => (new \ReflectionClass($class))->getShortName(), $found)]);
+            $asked = ['App\Modules\Shop\Rows', ...$found, 'semitexa\sealed\plain'];
+            echo json_encode([$found, array_map(static fn (string $class): string => class_exists($class) ? (new \ReflectionClass($class))->getShortName() : 'not found', $asked)]);
             PHP;
-        $expected = [['App\Modules\Shop\Odd\Moved', 'App\Modules\Shop\Tables'], ['Moved', 'Tables']];
+        $expected = [['App\Modules\Shop\Odd\Moved', 'App\Modules\Shop\Tables'], ['Rows', 'Moved', 'Tables', 'Plain']];
 
         self::assertSame($expected, $this->php($ask, false), 'walked');
         $this->seal();
@@ -222,6 +228,21 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame($mounted, $this->start(true), 'nor any directory of one read');
     }
 
+    /** By the time a walk comes to the app, the packages are loaded: PHP has their every class, under a name in any case. */
+    #[Test]
+    public function a_mounted_class_finds_what_a_walk_has_loaded_of_the_packages(): void
+    {
+        $this->source('Tools', "final class Tools {}\nclass Tool {}");
+        $this->seal();
+        $this->project('Uses.php', 'App', '#[\Semitexa\Sealed\mark] final class Uses extends \Semitexa\Sealed\Tool {}');
+        $this->project('Task.php', 'App', '#[\semitexa\sealed\MARK] final class Task {}');
+
+        $walked = $this->start(false);
+        self::assertSame(['Face', 'Other', 'Part', 'Plain', 'Task', 'Uses'], self::sorted($walked['kind']));
+        self::assertSame(['Broken'], array_keys($walked['unloadable']));
+        self::assertSame(array_diff_key($walked, ['loadedOrBroken' => 1]), array_diff_key($this->start(true), ['loadedOrBroken' => 1]));
+    }
+
     #[Test]
     public function code_of_the_project_changed_or_removed_after_the_build_is_read_again(): void
     {
@@ -243,16 +264,17 @@ final class SealedCodeMapTest extends TestCase
     }
 
     /**
-     * The map knows the packages alone. Where the project's code changes what is true of one, only a walk of everything is right.
+     * What is true of a package can depend on the project through the name of a class. Whatever is mounted, the answers are those of a walk.
      *
-     * @param array{string, string, string}|null $before what is in src/ at the build: path, namespace, code
-     * @param array{string, string, string}|null $after  what is mounted there instead
+     * @param array{non-empty-string, string, string}|null $before what is in src/ at the build: path, namespace, code
+     * @param array{non-empty-string, string, string}|null $after  what is mounted there instead
      * @param list<string>                       $marked
      * @param list<string>                       $ofKind
+     * @param string|null                        $says   why everything was walked; null where the map of the packages holds
      */
     #[Test]
     #[DataProvider('codeThatChangesAPackage')]
-    public function code_of_the_project_that_changes_what_is_true_of_a_package_has_everything_walked(string $package, ?array $before, ?array $after, array $marked, array $ofKind): void
+    public function code_of_the_project_that_changes_what_is_true_of_a_package_is_noticed(string $package, ?array $before, ?array $after, array $marked, array $ofKind, ?string $says): void
     {
         $this->mapped(['App\\' => 'src'], 'src/front');
         $this->source('Carrier', $package);
@@ -272,23 +294,47 @@ final class SealedCodeMapTest extends TestCase
         $walked = $this->start(false);
         self::assertSame([$marked, $ofKind], [self::sorted($walked['mark']), self::sorted($walked['kind'])]);
         $mounted = $this->start(true);
-        self::assertSame(array_diff_key($walked, ['warnings' => 1]), array_diff_key($mounted, ['warnings' => 1]));
-        $why = array_values(array_diff($mounted['warnings'], $walked['warnings']));
-        self::assertCount(1, $why);
-        self::assertStringEndsWith($before !== null ? 'Run code:seal where src/ is empty.' : 'which the packages have or carry, so the code is walked.', $why[0]);
+        $but = ['warnings' => 1] + ($says === null ? ['loadedOrBroken' => 1] : []);
+        self::assertSame(array_diff_key($walked, $but), array_diff_key($mounted, $but));
+        self::assertSame($says === null ? [] : [$says], array_map(
+            fn (string $warning): string => str_replace([$this->root . '/', 'SEMITEXA_SEALED_CODE=1 and '], '', explode(', so the code is walked', $warning)[0]),
+            array_values(array_diff($mounted['warnings'], $walked['warnings'])),
+        ));
     }
 
-    /** @return iterable<string, array{string, array{string, string, string}|null, array{string, string, string}|null, list<string>, list<string>}> */
+    /** @return iterable<string, array{string, array{non-empty-string, string, string}|null, array{non-empty-string, string, string}|null, list<string>, list<string>, string|null}> */
     public static function codeThatChangesAPackage(): iterable
     {
         $all = ['Carrier', 'Face', 'Other', 'Part', 'Plain'];
+        $others = ['Face', 'Other', 'Part', 'Plain'];
+        $marked = '#[Mark] final class Carrier {}';
+        $used = 'there is no vendor/composer/semitexa_package_map.php';
+        $declares = static fn (string $file, string $class): string => "src/{$file} declares {$class}, which the packages have or ask for";
+        $kind = "#[\\Attribute]\nfinal class Job extends \\Semitexa\\Sealed\\Kind {}";
+
         $front = ['front/Plain.php', 'Semitexa\\Sealed', 'final class Plain {}'];
-        yield 'a class in front of the one of a package' => ['#[Mark] final class Carrier {}', null, $front, ['Carrier', 'Face', 'Other', 'Part'], ['Carrier', 'Face', 'Other', 'Part']];
-        yield 'the class of a package in sight again' => ['#[Mark] final class Carrier {}', $front, null, $all, $all];
-        $job = ['Job.php', 'App', "#[\\Attribute]\nfinal class Job extends \\Semitexa\\Sealed\\Kind {}"];
-        yield 'an attribute a package carries' => ['#[\\App\\Job] final class Carrier {}', null, $job, ['Face', 'Other', 'Part', 'Plain'], $all];
-        yield 'another attribute of that name' => ['#[\\App\\Job] final class Carrier {}', ['Job.php', 'App', "#[\\Attribute]\nfinal class Job {}"], $job, ['Face', 'Other', 'Part', 'Plain'], $all];
-        yield 'no parent for a class of a package' => ['#[Mark] final class Carrier extends \\App\\Base {}', ['Base.php', 'App', 'class Base {}'], null, ['Face', 'Other', 'Part', 'Plain'], ['Face', 'Other', 'Part', 'Plain']];
+        yield 'a class in front of the one of a package' => [$marked, null, $front, ['Carrier', 'Face', 'Other', 'Part'], ['Carrier', 'Face', 'Other', 'Part'], $declares('front/Plain.php', 'Semitexa\\Sealed\\Plain')];
+        yield 'the class of a package in sight again' => [$marked, $front, null, $all, $all, $used];
+        yield 'a class of a package in another case' => [$marked, null, ['front/x.php', 'Semitexa\\Sealed', 'final class plain {}'], ['Carrier', 'Face', 'Other', 'Part'], ['Carrier', 'Face', 'Other', 'Part'], $declares('front/x.php', 'Semitexa\\Sealed\\plain')];
+
+        $job = ['Job.php', 'App', $kind];
+        yield 'an attribute a package carries' => ['#[\\App\\Job] final class Carrier {}', null, $job, $others, $all, $declares('Job.php', 'App\\Job')];
+        yield 'an attribute in a file of another name' => ['#[\\App\\Job] final class Carrier {}', null, ['Jobs.php', 'App', "final class Jobs {}\n{$kind}"], $others, $all, $declares('Jobs.php', 'App\\Job')];
+        yield 'an attribute under a second name' => ['#[\\App\\Job] final class Carrier {}', null, ['Task.php', 'App', "#[\\Attribute]\nfinal class Task extends \\Semitexa\\Sealed\\Kind {}\nclass_alias(Task::class, 'App\\Job');"], $others, $all, 'src/Task.php may declare any class (class_alias)'];
+        yield 'another attribute of that name' => ['#[\\App\\Job] final class Carrier {}', ['Job.php', 'App', "#[\\Attribute]\nfinal class Job {}"], $job, $others, $all, $used];
+        yield 'an attribute in another case' => ['#[\\app\\job] final class Carrier {}', null, $job, $others, $all, $declares('Job.php', 'App\\Job')];
+        yield 'an attribute in another case, gone' => ['#[\\app\\job] final class Carrier {}', $job, null, $others, $others, null];
+
+        yield 'no parent for a class of a package' => ['#[Mark] final class Carrier extends \\App\\Base {}', ['Base.php', 'App', "final class Helper {}\nclass Base {}"], null, $others, $others, $used];
+        yield 'no parent, and it did not load' => ['#[Mark] final class Carrier extends \\App\\Base {}', ['Base.php', 'App', 'class Base extends Missing {}'], null, $others, $others, $used];
+        yield 'no parent, and it was in a file of another name' => ['#[Mark] final class Carrier extends \\App\\Base {}', ['Bases.php', 'App', "final class Bases {}\nclass Base {}"], null, $others, $others, null];
+
+        $asks = 'if (class_exists(\\App\\Feature::class)) { final class Carrier {} } else { #[Mark] final class Carrier {} }';
+        $feature = ['Feature.php', 'App', 'final class Feature {}'];
+        yield 'a class a package asks for' => [$asks, null, $feature, $others, $others, $declares('Feature.php', 'App\\Feature')];
+        yield 'a class a package asked for' => [$asks, $feature, null, $all, $all, $used];
+        yield 'a class a package asks for, in a comment' => [$asks, null, ['Notes.php', 'App', "// the class Feature is not here\nfinal class Notes {}"], $all, $all, $declares('Notes.php', 'App\\Feature')];
+        yield 'nothing a package knows of' => [$asks, null, ['Page.php', 'App', 'final class Page {}'], $all, $all, null];
     }
 
     /** Composer names a directory in a module, and the host puts a link there or above it. */
@@ -358,8 +404,13 @@ final class SealedCodeMapTest extends TestCase
 
     private function seal(): void
     {
-        self::assertSame('sealed', $this->php('\Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd()); echo json_encode("sealed");', true));
+        $why = $this->php('\Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd()); echo json_encode(\Semitexa\Core\Discovery\SealedCodeMap::sealPackages(getcwd()));', true);
         self::assertFileExists($this->root . '/' . SealedCodeMap::RELATIVE_FILE);
+        if ($why !== null) {
+            self::assertIsString($why);
+            self::assertMatchesRegularExpression('~^the packages load ' . preg_quote($this->root, '~') . '/src/[\w/]+\.php\.$~', $why);
+        }
+        self::assertSame($why === null, is_file($this->root . '/' . SealedCodeMap::PACKAGES_FILE));
     }
 
     /**
@@ -398,10 +449,8 @@ final class SealedCodeMapTest extends TestCase
     /** @param array<string, string> $env */
     private function inAProcess(string $code, bool $sealed, array $env = []): string
     {
-        $loader = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
-        self::assertIsString($loader);
         $process = proc_open(
-            [PHP_BINARY, '-r', 'require ' . var_export(dirname($loader, 2) . '/autoload.php', true) . '; ' . $code],
+            [PHP_BINARY, '-r', 'require ' . var_export($this->root . '/vendor/autoload.php', true) . '; ' . $code],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->root,

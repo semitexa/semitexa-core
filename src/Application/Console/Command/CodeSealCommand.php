@@ -18,6 +18,7 @@ final class CodeSealCommand extends BaseCommand
     {
         try {
             $map = SealedCodeMap::seal($this->getProjectRoot());
+            $alone = SealedCodeMap::sealPackages($this->getProjectRoot());
         } catch (\RuntimeException $failure) {
             $output->writeln('<error>' . $failure->getMessage() . '</error>');
 
@@ -27,6 +28,9 @@ final class CodeSealCommand extends BaseCommand
             $output->writeln("Does not load: {$class}: {$why}", OutputInterface::OUTPUT_RAW);
         }
         $output->writeln(sprintf('%s: %d classes, %d with attributes.', SealedCodeMap::RELATIVE_FILE, count($map->classMap), count($map->attributes)));
+        $output->writeln($alone === null
+            ? SealedCodeMap::PACKAGES_FILE . ': the packages alone, for an image that gets another src/.'
+            : "No map of the packages alone, so a start with another src/ reads every file: {$alone}", OutputInterface::OUTPUT_RAW);
         $output->writeln('It is read when ' . SealedCodeMap::ENV . '=1. Seal again after any change of the code.');
 
         return self::SUCCESS;

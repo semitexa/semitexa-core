@@ -217,12 +217,6 @@ class ClassDiscovery
 
         $fileIndex = new DiscoveryFileIndex(DiscoveryCacheStore::forProjectRoot($projectRoot));
         $this->mergePsr4ClassCandidates($composerPsr4Map, $fileIndex, $sealed);
-        if ($sealed?->isOutdone($this->classMap) === true) {
-            $this->classMap = [];
-            $this->runInitialization();
-
-            return;
-        }
         self::$sharedClassMaps[$projectRoot] = $this->classMap = $fileIndex->finish($this->classMap);
     }
 

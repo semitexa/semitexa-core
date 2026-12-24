@@ -8,10 +8,11 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Changed
-- One sealed image can serve many apps. With `SEMITEXA_SEALED_CODE=1` a start takes the packages from the map whatever is mounted at `src/modules`, or at all of `src`, and looks through `src/` alone when it is not what the image was sealed with. Until now any difference there made the start read every file of every package again. It still does, and says why, for an app that declares a class or an attribute the packages use. Seal the image again after the update: a map of an earlier version is not read.
+- One sealed image can serve many apps. `code:seal` now writes a second map, of the packages alone. With `SEMITEXA_SEALED_CODE=1` a start reads that one when what is mounted at `src/modules`, or at all of `src`, is not what the image was sealed with, and looks through `src/` alone. Until now any difference there made the start read every file of every package again. It still does, and says why, for an app that declares a class the packages have or ask for, or that calls `class_alias()`. Seal the image again after the update: a map of an earlier version is not read.
 
 ### Fixed
 - A directory linked in under `src/modules` deeper than a module's own `src` was missed by a sealed start, without a word, when it was put there after `code:seal`.
+- A sealed start did not find a class named in another case, or one that is not the first in its file, unless that file was already loaded. A start that reads the code finds both.
 
 ## 2026.12.24.0813 — 2026-12-24
 

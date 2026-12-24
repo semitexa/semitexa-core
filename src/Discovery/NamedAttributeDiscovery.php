@@ -32,11 +32,10 @@ final class NamedAttributeDiscovery extends ClassDiscovery
         if (isset($this->found[$attributeClass])) {
             return $this->found[$attributeClass];
         }
-        $classMap = $this->getClassMap();
         $sealed = SealedCodeMap::current();
         $name = substr((string) strrchr('\\' . $attributeClass, '\\'), 1);
         $classes = [];
-        foreach ($sealed?->unknown($classMap) ?? $classMap as $class => $file) {
+        foreach ($sealed?->unknown($this->getClassMap()) ?? $this->getClassMap() as $class => $file) {
             $source = is_file($file) ? file_get_contents($file) : false;
             // Case-insensitive, as PHP matches attribute names (review, core#232).
             if ($source === false || stripos($source, $name) === false) {
@@ -59,6 +58,6 @@ final class NamedAttributeDiscovery extends ClassDiscovery
             }
         }
 
-        return $this->found[$attributeClass] = $sealed?->withFound($sealed->classesWith($attributeClass, false, classesOnly: true), $classes, $classMap) ?? $classes;
+        return $this->found[$attributeClass] = $sealed?->withFound($sealed->classesWith($attributeClass, false, classesOnly: true), $classes, $this->getClassMap()) ?? $classes;
     }
 }
