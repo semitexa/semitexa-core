@@ -308,6 +308,46 @@ final class SealedCodeMapTest extends TestCase
         }
     }
 
+    /** The same file elsewhere: the map must not send PHP to where the link led when the image was built. */
+    #[Test]
+    public function a_class_beside_another_loads_through_the_link_to_their_file(): void
+    {
+        $code = "<?php\nnamespace App;\n#[\Semitexa\Sealed\Mark] final class Tables {}\nfinal class Rows {}\n";
+        foreach (['one', 'two'] as $at) {
+            mkdir($this->root . '/' . $at);
+            file_put_contents($this->root . '/' . $at . '/Tables.php', $code);
+        }
+        $link = $this->root . '/src/Tables.php';
+        symlink($this->root . '/one/Tables.php', $link);
+        try {
+            $this->seal();
+            unlink($link);
+            symlink($this->root . '/two/Tables.php', $link);
+            unlink($this->root . '/one/Tables.php');
+
+            self::assertSame(['read', $this->root . '/two/Tables.php'], $this->php(<<<'PHP'
+                $map = \Semitexa\Core\Discovery\SealedCodeMap::current();
+                echo json_encode([$map === null ? 'walked' : 'read', class_exists('App\Rows') ? (new \ReflectionClass('App\Rows'))->getFileName() : 'not found']);
+                PHP, true));
+        } finally {
+            unlink($link);
+        }
+    }
+
+    /** A pipe answers nobody who reads it: with a source file's name it must hold up neither the seal nor a start. */
+    #[Test]
+    public function what_is_no_regular_file_is_not_read(): void
+    {
+        self::assertTrue(posix_mkfifo($this->root . '/src/Pipe.php', 0o644));
+
+        self::assertSame('read', $this->php(<<<'PHP'
+            pcntl_alarm(30);
+            \Semitexa\Core\Discovery\SealedCodeMap::seal(getcwd());
+            \Semitexa\Core\Discovery\SealedCodeMap::forget();
+            echo json_encode(\Semitexa\Core\Discovery\SealedCodeMap::current() === null ? 'walked' : 'read');
+            PHP, true));
+    }
+
     /** Composer names a directory in a module, and the host puts a link there or above it. */
     #[Test]
     #[TestWith(['Shop', 'packages/shop', 'Shop/src'])]

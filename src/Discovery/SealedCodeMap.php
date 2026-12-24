@@ -206,7 +206,8 @@ final class SealedCodeMap
     }
 
     /**
-     * The scan has loaded every class by now, so PHP has what else their files declare.
+     * The scan has loaded every class by now, so PHP has what else their files declare. Each with the path
+     * discovery has of its file, not the one PHP says: where a link leads may be gone at the next start.
      *
      * @param array<class-string, string> $classMap
      *
@@ -215,12 +216,12 @@ final class SealedCodeMap
     private static function others(array $classMap): array
     {
         $others = [];
-        $files = array_flip(array_filter(array_map(realpath(...), $classMap)));
+        $found = array_flip(array_filter(array_map(realpath(...), $classMap)));
         foreach ([...get_declared_classes(), ...get_declared_interfaces(), ...get_declared_traits()] as $class) {
             $declared = new \ReflectionClass($class);
-            $file = (string) $declared->getFileName();
-            if (isset($files[$file]) && !isset($classMap[$class]) && !$declared->isAnonymous()) {
-                $others[$class] = $file;
+            $beside = $found[(string) $declared->getFileName()] ?? null;
+            if ($beside !== null && !isset($classMap[$class]) && !$declared->isAnonymous()) {
+                $others[$class] = $classMap[$beside];
             }
         }
 
@@ -314,7 +315,7 @@ final class SealedCodeMap
                     if ($file->isLink()) {
                         $found[] = $path . '>' . realpath($path);
                     }
-                } elseif (in_array($file->getExtension(), self::SOURCES, true) || $file->getFilename() === 'composer.json') {
+                } elseif ($file->isFile() && (in_array($file->getExtension(), self::SOURCES, true) || $file->getFilename() === 'composer.json')) {
                     $found[] = $path . '=' . @hash_file('xxh128', $path);
                 }
             }
