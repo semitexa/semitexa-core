@@ -8,7 +8,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Added
-- `#[AppWindow]` beside `#[AsApp]` says how a window of the app behaves: whether it asks about unsaved changes before it closes, and which of save, reset and cancel stand at the bottom of a form in it. Without a name it is the app's main window, with a name it is one more, with settings of its own. An app that says nothing has windows that ask and have all three. `AppCatalog::window()` tells it to the shell. Semitexa OS does not read it yet: its windows close as before, without asking.
+- `#[AppWindow]` beside `#[AsApp]` says how a window of the app behaves: whether it asks about unsaved changes before it closes, and which of save, reset and cancel stand at the bottom of a form in it. Without a name it is the app's main window, with a name it is one more, with settings of its own. `AppCatalog::window()` answers with these settings; for an app that says nothing it answers that the window asks and has all three. Semitexa OS does not read them yet: its windows close as before, without asking.
 - `app:check` also says what is wrong with an `#[AsApp]`, a `#[PartOfApp]` or an `#[AppWindow]`: a name two apps took, a part of no app, a window declared twice.
 - `Semitexa\Core\Support\Str::utf8()` turns somebody else's text (a server's answer, a driver's message, bytes cut at a limit) into valid UTF-8, and `Str::clip()` gives its first characters. A database column and JSON refuse the whole text over one byte that is no part of a character.
 
