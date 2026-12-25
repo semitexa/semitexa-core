@@ -7,8 +7,8 @@ namespace Semitexa\Core\Tests\Unit\Session;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Csrf\CsrfToken;
+use Semitexa\Core\Session\HeldSessionWriterInterface;
 use Semitexa\Core\Session\Session;
-use Semitexa\Core\Session\SessionHandlerInterface;
 
 final class SessionTest extends TestCase
 {
@@ -254,6 +254,248 @@ final class SessionTest extends TestCase
         self::assertSame(1800, $handler->lifetimes[$id]);
     }
 
+    /** Most requests: the session is not written, only given its lifetime again, in one call to the store. */
+    #[Test]
+    public function a_request_that_changed_nothing_gives_the_session_a_new_lifetime_and_writes_nothing(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__flash__' => ['notice' => 'Saved']];
+
+        $session = Session::open($id, $handler, 'semitexa_session', 1800);
+        self::assertSame(7, $session->get('user_id'));
+        self::assertTrue($session->has('user_id'));
+        self::assertSame('none', $session->getFlash('another', 'none'));
+        $session->save();
+
+        self::assertFalse($session->isOnRetiredId());
+        self::assertSame([['prolongIfHeld', $id, 1800, ['__retired__' => 1]]], $handler->calls);
+    }
+
+    /** One call as well: what it read is sent along, and the store compares. */
+    #[Test]
+    public function a_request_that_changed_something_saves_in_one_call_to_the_store(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__flash__' => []];
+
+        $session = Session::open($id, $handler, 'semitexa_session', 1800);
+        $session->set('cart', 3);
+        $session->save();
+
+        self::assertSame(
+            [['replaceIfSame', $id, ['user_id' => 7, '__flash__' => []], ['user_id' => 7, 'cart' => 3, '__flash__' => []], 1800]],
+            $handler->calls,
+        );
+    }
+
+    /** What the first save wrote is what the second one names: one call each, though nothing was read in between. */
+    #[Test]
+    public function a_second_save_of_a_request_is_one_call_too(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__flash__' => []];
+
+        $session = Session::open($id, $handler, 'semitexa_session', 1800);
+        $session->set('cart', 3);
+        $session->save();
+        $session->set('cart', 4);
+        $session->save();
+        $session->save();
+
+        self::assertSame(
+            [
+                ['replaceIfSame', $id, ['user_id' => 7, '__flash__' => []], ['user_id' => 7, 'cart' => 3, '__flash__' => []], 1800],
+                ['replaceIfSame', $id, ['user_id' => 7, 'cart' => 3, '__flash__' => []], ['user_id' => 7, 'cart' => 4, '__flash__' => []], 1800],
+                ['prolongIfHeld', $id, 1800, ['__retired__' => 1]],
+            ],
+            $handler->calls,
+        );
+    }
+
+    /** A sign-in that saves twice: the second save is of the new session, and the old id stays as the first left it. */
+    #[Test]
+    public function a_second_save_after_a_new_id_changes_the_new_session_only(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['cart' => 3, '__flash__' => []];
+
+        $session = Session::open($id, $handler, 'semitexa_session', 1800);
+        $session->regenerate();
+        $session->save();
+        $session->set('user_id', 7);
+        $session->save();
+
+        self::assertFalse($session->isOnRetiredId());
+        self::assertSame(['__retired__' => 1], $handler->store[$id]);
+        $stored = $handler->store[$session->getSessionIdForCookie()];
+        self::assertSame(['cart', '__csrf__', 'user_id', '__flash__'], array_keys($stored));
+        self::assertSame([3, 7], [$stored['cart'], $stored['user_id']]);
+        self::assertSame([$id, $session->getSessionIdForCookie()], array_column($handler->calls, 1), 'one call to retire the old id, one for the second save');
+    }
+
+    /** It ran out, or a full table gave its row away: there is nothing to change any more, and nothing is tried again. */
+    #[Test]
+    public function changes_of_a_session_that_is_gone_are_not_stored(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__flash__' => []];
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+        $session->set('cart', 3);
+        $handler->destroy($id);
+        $session->save();
+
+        self::assertTrue($session->isOnRetiredId());
+        self::assertSame([], $handler->store);
+        self::assertCount(1, $handler->calls);
+    }
+
+    /** A session stored without a CSRF token gets one, and the next request finds that one. */
+    #[Test]
+    public function a_csrf_token_made_for_a_held_session_is_stored_with_it(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__flash__' => []];
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+        self::assertSame('', $session->csrfTokenForCheck());
+        $session->ensureCsrfToken();
+        $token = $session->csrfTokenForCheck();
+        self::assertMatchesRegularExpression('/^[0-9a-f]{32,}$/', $token);
+        $session->save();
+
+        self::assertSame(['user_id' => 7, '__csrf__' => ['value' => $token], '__flash__' => []], $handler->store[$id]);
+        $next = Session::open($id, $handler, 'semitexa_session');
+        $next->ensureCsrfToken();
+        self::assertSame($token, $next->csrfTokenForCheck());
+    }
+
+    /** The stamp says when the cookie of the OLD id runs out: under the new one there is none until its cookie is sent. */
+    #[Test]
+    public function a_new_id_does_not_carry_the_old_cookies_expiry(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__cookie_until__' => time() + 3600, '__flash__' => []];
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+        $session->regenerate();
+        $session->save();
+
+        $stored = $handler->store[$session->getSessionIdForCookie()];
+        self::assertSame(['user_id', '__csrf__', '__flash__'], array_keys($stored));
+        self::assertSame(7, $stored['user_id']);
+    }
+
+    /**
+     * A burst of other requests' saves, one before each try. The save gives
+     * up and says so: the phase logs it, and tries once more.
+     */
+    #[Test]
+    public function a_session_that_others_change_before_every_try_is_not_stored_and_says_so(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['n' => 0, '__flash__' => []];
+        $handler->othersSaveBefore = 1000;
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+        $session->set('cart', 3);
+        try {
+            $session->save();
+            self::fail('the changes were dropped without a word');
+        } catch (\RuntimeException $e) {
+            self::assertSame('The session was changed by another request before each of 1000 attempts to save it; the changes of this one are not stored.', $e->getMessage());
+        }
+        self::assertCount(1000, $handler->calls);
+        self::assertSame(['n' => 1000, '__flash__' => []], $handler->store[$id], 'as the others left it');
+        self::assertFalse($session->isOnRetiredId());
+
+        $handler->othersSaveBefore = 999;
+        $session->save();
+        self::assertSame(['n' => 1999, 'cart' => 3, '__flash__' => []], $handler->store[$id], 'the second try stores what the first could not');
+    }
+
+    /** The same at a sign-in: nothing is left under the new id, the old session is as the others left it. */
+    #[Test]
+    public function a_new_id_that_never_finds_the_old_one_at_rest_leaves_nothing_behind(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new OneStepSessionHandler();
+        $handler->store[$id] = ['n' => 0, '__flash__' => []];
+        $handler->othersSaveBefore = 1000;
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+        $session->regenerate();
+        try {
+            $session->save();
+            self::fail('the sign-in was dropped without a word');
+        } catch (\RuntimeException $e) {
+            self::assertStringStartsWith('The session was changed by another request', $e->getMessage());
+        }
+        self::assertSame([$id => ['n' => 1000, '__flash__' => []]], $handler->store);
+
+        $handler->othersSaveBefore = 1;
+        $session->save();
+        self::assertSame(['__retired__' => 1], $handler->store[$id]);
+        self::assertSame(1001, $handler->store[$session->getSessionIdForCookie()]['n'] ?? null, 'and the second try takes the last of it along');
+    }
+
+    /** A first visit: the message is stored with the new session and waits there. */
+    #[Test]
+    public function a_message_left_in_a_new_session_is_there_for_the_next_request(): void
+    {
+        $handler = new InMemorySessionHandler();
+        $first = Session::open('', $handler, 'semitexa_session');
+        $first->flash('notice', 'Saved');
+        $first->save();
+        $id = $first->getSessionIdForCookie();
+        self::assertSame(['__flash__' => ['notice' => 'Saved']], $handler->store[$id]);
+
+        $next = Session::open($id, $handler, 'semitexa_session');
+        self::assertSame('Saved', $next->getFlash('notice'));
+        $next->save();
+        self::assertSame(['__flash__' => []], $handler->store[$id]);
+    }
+
+    /** What the session keeps for itself is no value of it. */
+    #[Test]
+    public function the_messages_and_the_cookies_expiry_are_not_keys_of_the_session(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['user_id' => 7, '__cookie_until__' => time() + 3600, '__cookie_at__' => time(), '__flash__' => ['notice' => 'Saved']];
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+
+        self::assertSame(7, $session->get('user_id'));
+        foreach (['__flash__', '__cookie_until__', '__cookie_at__'] as $own) {
+            self::assertFalse($session->has($own), $own);
+            self::assertSame('nothing', $session->get($own, 'nothing'), $own);
+        }
+    }
+
+    /** A message may be nothing at all: read, it is gone like any other. */
+    #[Test]
+    public function a_message_that_is_null_goes_when_it_is_read(): void
+    {
+        $id = '44444444444444444444444444444444';
+        $handler = new InMemorySessionHandler();
+        $handler->store[$id] = ['__flash__' => ['notice' => null, 'hint' => 'Look']];
+
+        $session = Session::open($id, $handler, 'semitexa_session');
+        self::assertSame('none', $session->getFlash('notice', 'none'));
+        $session->save();
+
+        self::assertSame(['__flash__' => ['hint' => 'Look']], $handler->store[$id]);
+    }
+
     // verify:accept-test-change the refresh point moved from half to a quarter of the lifetime (idea-session-refresh-survives-a-lost-response, Fable TAKE 01.12): the boundary test follows it, same shape, and the lost-response test below pins why
     #[Test]
     public function refresh_cookie_if_due_honours_the_exact_quarter_lifetime_boundary(): void
@@ -404,16 +646,42 @@ final class SessionTest extends TestCase
     }
 }
 
-final class InMemorySessionHandler implements SessionHandlerInterface
+/** A store with the one-step calls, as Redis and the Swoole table have them, that says how it was called. */
+final class OneStepSessionHandler implements HeldSessionWriterInterface
 {
     /** @var array<string, array<string, mixed>> */
     public array $store = [];
 
-    /** @var array<string, int> the lifetime of the last write, by session id */
-    public array $lifetimes = [];
+    /** @var list<list<mixed>> */
+    public array $calls = [];
 
-    /** Whether a write of an id the store does not hold finds it full. */
-    public bool $full = false;
+    /** How many times yet another request saves the session just before this one's write arrives. */
+    public int $othersSaveBefore = 0;
+
+    public function replaceIfSame(string $sessionId, array $expected, array $data, int $lifetimeSeconds): ?array
+    {
+        $this->calls[] = ['replaceIfSame', $sessionId, $expected, $data, $lifetimeSeconds];
+        if ($this->othersSaveBefore > 0) {
+            $this->othersSaveBefore--;
+            $n = $this->store[$sessionId]['n'] ?? 0;
+            self::assertHeldCount($n);
+            $this->store[$sessionId]['n'] = $n + 1;
+        }
+        $held = $this->read($sessionId);
+        if ($held === [] || $held !== $expected) {
+            return $held;
+        }
+        $this->store[$sessionId] = $data;
+
+        return null;
+    }
+
+    public function prolongIfHeld(string $sessionId, int $lifetimeSeconds, array $unless): bool
+    {
+        $this->calls[] = ['prolongIfHeld', $sessionId, $lifetimeSeconds, $unless];
+
+        return $this->read($sessionId) !== [] && $this->read($sessionId) !== $unless;
+    }
 
     public function read(string $sessionId): array
     {
@@ -422,15 +690,18 @@ final class InMemorySessionHandler implements SessionHandlerInterface
 
     public function write(string $sessionId, array $data, int $lifetimeSeconds = 3600): void
     {
-        if ($this->full && !isset($this->store[$sessionId])) {
-            throw new \Semitexa\Core\Session\SessionStoreFullException('full');
-        }
         $this->store[$sessionId] = $data;
-        $this->lifetimes[$sessionId] = $lifetimeSeconds;
     }
 
     public function destroy(string $sessionId): void
     {
         unset($this->store[$sessionId]);
+    }
+
+    private static function assertHeldCount(mixed $n): void
+    {
+        if (!is_int($n)) {
+            throw new \LogicException('the case keeps its count under "n"');
+        }
     }
 }

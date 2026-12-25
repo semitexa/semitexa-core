@@ -26,10 +26,10 @@ interface SessionInterface
     /** Generate new session id and keep data. Call after login to prevent fixation. */
     public function regenerate(): void;
 
-    /** One-time message for next request. */
+    /** A one-time message for a later request: it waits until {@see getFlash()} takes it. */
     public function flash(string $key, mixed $value): void;
 
-    /** Get and consume flash message. */
+    /** Takes the message an earlier request left under $key: the next request no longer finds it. */
     public function getFlash(string $key, mixed $default = null): mixed;
 
     /**
@@ -48,6 +48,10 @@ interface SessionInterface
      */
     public function setPayload(object $payload): void;
 
-    /** Persist in-memory data to storage (e.g. Swoole Table). Called by framework at end of request. */
+    /**
+     * Stores what this request changed, over what other requests of the same
+     * browser have stored meanwhile. Called by the framework at the end of the
+     * request.
+     */
     public function save(): void;
 }

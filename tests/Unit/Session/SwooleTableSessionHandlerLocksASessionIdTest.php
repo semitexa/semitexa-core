@@ -20,9 +20,9 @@ use Swoole\Table;
 
 /**
  * tk-session-inflight-request-rewrites-a-retired-session, on the Swoole table:
- * writeIfHeld() was a get() and then a set(), and a sign-out in another worker
- * that landed between the two was written over. Every change of a row is now
- * made under a lock on its session id that all workers share.
+ * a save was a get() and then a set(), and a sign-out in another worker that
+ * landed between the two was written over. Every change of a row is now made
+ * under a lock on its session id that all workers share.
  *
  * Every test runs on a private table and private locks, never the server's.
  */
@@ -58,19 +58,23 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
     public function without_its_lock_no_change_of_a_held_session_is_made(): void
     {
         $locks = SwooleSessionTableHolder::createLocks(1);
-        $handler = new SwooleTableSessionHandler($this->table(), $locks);
+        $table = $this->table();
+        $handler = new SwooleTableSessionHandler($table, $locks);
         $id = str_repeat('e', 32);
         $handler->write($id, self::SESSION, 600);
         self::assertTrue(self::free($locks[0]), 'held by this test, as by a worker that died');
         try {
-            self::assertFalse($handler->writeIfHeld($id, ['user_id' => 8, '__flash__' => []], 600, self::MARKER), 'a save is dropped');
+            // verify:accept-test-change writeIfHeld() became replaceIfSame() (tk-session-save-puts-back-what-it-read), whose "not written" is [] and "written" is null; every case is still asked, and a new lifetime beside them
+            self::assertSame([], $handler->replaceIfSame($id, self::SESSION, ['user_id' => 8, '__flash__' => []], 600), 'a save is dropped');
             self::assertSame(self::SESSION, $handler->read($id), 'and wrote nothing');
-            self::assertFalse($handler->writeIfHeld($id, self::MARKER, 10, self::MARKER), 'a retirement neither');
+            self::assertSame([], $handler->replaceIfSame($id, self::SESSION, self::MARKER, 10), 'a retirement neither');
             self::assertSame(self::SESSION, $handler->read($id), 'what the holder holds is what it read');
+            self::assertFalse($handler->prolongIfHeld($id, 1200, self::MARKER), 'nor is it given a new lifetime');
+            self::assertLessThanOrEqual(time() + 600, $table->get($id, 'expires_at'));
         } finally {
             $locks[0]->unlock();
         }
-        self::assertTrue($handler->writeIfHeld($id, self::MARKER, 10, self::MARKER), 'its lock back, the retirement is made');
+        self::assertNull($handler->replaceIfSame($id, self::SESSION, self::MARKER, 10), 'its lock back, the retirement is made');
         self::assertSame(self::MARKER, $handler->read($id));
     }
 
@@ -129,7 +133,7 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
             try {
                 $until = microtime(true) + 20;
                 while ($stop->get() === 0 && microtime(true) < $until) {
-                    if ($handler->writeIfHeld($id, self::SESSION, 600, self::MARKER)) {
+                    if ($handler->replaceIfSame($id, self::SESSION, self::SESSION, 600) === null) {
                         $saved->add(1);
                     }
                 }
@@ -158,7 +162,7 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
                 // verify:accept-test-change a refused retirement is the fail-closed answer of a stripe whose holder is descheduled (dfa22ad), not a defect; the count of completed sign-outs and the no-write-back check stay
                 $done = false;
                 for ($try = 0; $try < 5 && !$done; $try++) {
-                    $done = $handler->writeIfHeld($id, self::MARKER, 10, self::MARKER);
+                    $done = $handler->replaceIfSame($id, self::SESSION, self::MARKER, 10) === null;
                 }
                 if (!$done) {
                     continue;
@@ -186,7 +190,8 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
     public static function changes(): iterable
     {
         yield 'a write' => [static fn (SwooleTableSessionHandler $h, string $id) => $h->write($id, self::SESSION, 600)];
-        yield 'a held write' => [static fn (SwooleTableSessionHandler $h, string $id) => $h->writeIfHeld($id, self::SESSION, 600, self::MARKER)];
+        yield 'a held write' => [static fn (SwooleTableSessionHandler $h, string $id) => $h->replaceIfSame($id, self::SESSION, self::SESSION, 600)];
+        yield 'a new lifetime' => [static fn (SwooleTableSessionHandler $h, string $id) => $h->prolongIfHeld($id, 600, self::MARKER)];
         yield 'a destroy' => [static fn (SwooleTableSessionHandler $h, string $id) => $h->destroy($id)];
     }
 
@@ -272,7 +277,7 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
         $handler->write($id, self::SESSION, 600);
 
         try {
-            $handler->writeIfHeld($id, ['broken' => NAN], 600, self::MARKER);
+            $handler->replaceIfSame($id, self::SESSION, ['broken' => NAN], 600);
             self::fail('NAN is not JSON');
         } catch (\JsonException) {
         }
@@ -429,6 +434,52 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
         self::assertTrue(self::free($locks[0]), 'the lock is free');
     }
 
+    /** Written only over what was read: another request's save, landed since, is answered with instead of written over. */
+    #[Test]
+    public function a_row_is_replaced_only_while_it_holds_what_was_read(): void
+    {
+        $table = $this->table();
+        $handler = new SwooleTableSessionHandler($table, SwooleSessionTableHolder::createLocks(1));
+        $id = str_repeat('a', 32);
+        $handler->write($id, ['user_id' => 7, 'cart' => 1, '__flash__' => []], 600);
+        $row = $table->get($id);
+
+        self::assertSame(
+            ['user_id' => 7, 'cart' => 1, '__flash__' => []],
+            $handler->replaceIfSame($id, self::SESSION, ['user_id' => 8, '__flash__' => []], 1200),
+            'what the row holds instead',
+        );
+        self::assertSame($row, $table->get($id), 'and the row is as it was, its expiry too');
+
+        self::assertNull($handler->replaceIfSame($id, ['user_id' => 7, 'cart' => 1, '__flash__' => []], ['user_id' => 8, '__flash__' => []], 1200));
+        self::assertSame(['user_id' => 8, '__flash__' => []], $handler->read($id));
+        self::assertGreaterThan(time() + 1100, $table->get($id, 'expires_at'));
+        self::assertSame([], $handler->replaceIfSame(str_repeat('b', 32), [], self::SESSION, 1200), 'an id the table does not hold');
+        self::assertSame(1, $table->count(), 'is not created');
+    }
+
+    #[Test]
+    public function a_new_lifetime_leaves_what_the_row_holds_and_is_not_given_to_a_marker(): void
+    {
+        $table = $this->table();
+        $handler = new SwooleTableSessionHandler($table, SwooleSessionTableHolder::createLocks(1));
+        $id = str_repeat('a', 32);
+        $handler->write($id, self::SESSION, 600);
+
+        self::assertTrue($handler->prolongIfHeld($id, 1200, self::MARKER));
+        self::assertSame(self::SESSION, $handler->read($id));
+        self::assertGreaterThan(time() + 1100, $table->get($id, 'expires_at'));
+
+        $handler->write($id, self::MARKER, 10);
+        self::assertFalse($handler->prolongIfHeld($id, 1200, self::MARKER));
+        self::assertLessThanOrEqual(time() + 10, $table->get($id, 'expires_at'));
+
+        $table->set($id, ['data' => '{"user_id":7,"__flash__":[]}', 'expires_at' => time() - 5]);
+        self::assertFalse($handler->prolongIfHeld($id, 1200, self::MARKER), 'a session that ran out does not come back');
+        self::assertFalse($handler->prolongIfHeld(str_repeat('b', 32), 1200, self::MARKER), 'an id the table does not hold');
+        self::assertFalse($table->exists(str_repeat('b', 32)), 'is not created');
+    }
+
     /** No locks at all (a private table given none; the CLI): the handler works as it did. */
     #[Test]
     public function without_locks_every_call_still_works(): void
@@ -437,10 +488,14 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
         $id = str_repeat('e', 32);
 
         $handler->write($id, self::SESSION, 600);
-        self::assertTrue($handler->writeIfHeld($id, ['user_id' => 8, '__flash__' => []], 600, self::MARKER));
+        // verify:accept-test-change writeIfHeld() became replaceIfSame() (tk-session-save-puts-back-what-it-read): null for written, else what the row holds, so the refusal over a marker names the marker
+        self::assertNull($handler->replaceIfSame($id, self::SESSION, ['user_id' => 8, '__flash__' => []], 600));
         self::assertSame(['user_id' => 8, '__flash__' => []], $handler->read($id));
-        self::assertTrue($handler->writeIfHeld($id, self::MARKER, 10, self::MARKER));
-        self::assertFalse($handler->writeIfHeld($id, self::SESSION, 600, self::MARKER));
+        self::assertTrue($handler->prolongIfHeld($id, 900, self::MARKER));
+        self::assertSame(['user_id' => 8, '__flash__' => []], $handler->read($id));
+        self::assertNull($handler->replaceIfSame($id, ['user_id' => 8, '__flash__' => []], self::MARKER, 10));
+        self::assertSame(self::MARKER, $handler->replaceIfSame($id, self::SESSION, self::SESSION, 600));
+        self::assertFalse($handler->prolongIfHeld($id, 600, self::MARKER));
         $handler->destroy($id);
         self::assertSame([], $handler->read($id));
     }
@@ -465,7 +520,8 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
             $own = $shared[crc32($id) % count($shared)];
             self::assertTrue(self::free($own));
             $waited = microtime(true);
-            self::assertFalse($handler->writeIfHeld($id, ['user_id' => 9, '__flash__' => []], 600, self::MARKER), 'its stripe held, a held write is dropped');
+            // verify:accept-test-change writeIfHeld() became replaceIfSame() (tk-session-save-puts-back-what-it-read), whose "not written, and nothing held as far as it can tell" is []
+            self::assertSame([], $handler->replaceIfSame($id, self::SESSION, ['user_id' => 9, '__flash__' => []], 600), 'its stripe held, a held write is dropped');
             self::assertGreaterThanOrEqual(self::LOCK_WAIT_SECONDS * 0.9, microtime(true) - $waited);
             self::assertSame(self::SESSION, $handler->read($id));
             $own->unlock();

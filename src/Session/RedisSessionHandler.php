@@ -19,17 +19,30 @@ final class RedisSessionHandler implements HeldSessionWriterInterface
     private const KEY_PREFIX = 'semitexa_session:';
 
     /**
-     * SET (with the lifetime ARGV[3], when above 0) only while the key holds a
-     * value that is not ARGV[1]. Redis runs a script whole, so no write of
-     * another request lands between the comparison and the SET.
+     * SET (with the lifetime ARGV[3], when above 0) while the key holds the
+     * bytes of ARGV[1]; otherwise the bytes it holds, '' for none. Redis runs
+     * a script whole, so no write of another request lands between the
+     * comparison and the SET.
      */
-    private const WRITE_IF_HELD = <<<'LUA'
+    private const REPLACE_IF_SAME = <<<'LUA'
         local held = redis.call('GET', KEYS[1])
-        if (not held) or held == '' or held == ARGV[1] then return 0 end
+        if held ~= ARGV[1] then return held or '' end
         if tonumber(ARGV[3]) > 0 then
             redis.call('SETEX', KEYS[1], ARGV[3], ARGV[2])
         else
             redis.call('SET', KEYS[1], ARGV[2])
+        end
+        return 1
+        LUA;
+
+    /** A new lifetime (none at all for 0) for whatever the key holds, unless that is nothing or ARGV[1]. */
+    private const PROLONG_IF_HELD = <<<'LUA'
+        local held = redis.call('GET', KEYS[1])
+        if (not held) or held == '' or held == ARGV[1] then return 0 end
+        if tonumber(ARGV[2]) > 0 then
+            redis.call('EXPIRE', KEYS[1], ARGV[2])
+        else
+            redis.call('PERSIST', KEYS[1])
         end
         return 1
         LUA;
@@ -50,12 +63,7 @@ final class RedisSessionHandler implements HeldSessionWriterInterface
             static fn ($redis): mixed => $redis->get($key)
         );
 
-        if (!is_string($raw) || $raw === '') {
-            return [];
-        }
-
-        $data = json_decode($raw, true);
-        return is_array($data) ? $data : [];
+        return self::decode($raw);
     }
 
     public function write(string $sessionId, array $data, int $lifetimeSeconds = self::DEFAULT_LIFETIME): void
@@ -75,20 +83,47 @@ final class RedisSessionHandler implements HeldSessionWriterInterface
     }
 
     /**
-     * One script, so atomic. $unless is compared as the bytes write() stores
-     * for it: both go through {@see encode()}.
+     * One script, so atomic. It compares bytes, and $expected is what read()
+     * made of them. Encoded again that is the same bytes, but for a few values
+     * that are read as something written in another way: `{}` as [], -0.0 as 0.
+     * The script answers with what it found, and when that reads as $expected
+     * the second try names those bytes.
      */
-    public function writeIfHeld(string $sessionId, array $data, int $lifetimeSeconds, array $unless): bool
+    public function replaceIfSame(string $sessionId, array $expected, array $data, int $lifetimeSeconds): ?array
     {
         $key = self::KEY_PREFIX . $sessionId;
         $raw = self::encode($data);
-        $unlessRaw = self::encode($unless);
-
-        $wrote = $this->pool->withConnection(
-            static fn ($redis): mixed => $redis->eval(self::WRITE_IF_HELD, 1, $key, $unlessRaw, $raw, (string) max(0, $lifetimeSeconds))
+        $lifetime = (string) max(0, $lifetimeSeconds);
+        $replace = fn (string $same): mixed => $this->pool->withConnection(
+            static fn ($redis): mixed => $redis->eval(self::REPLACE_IF_SAME, 1, $key, $same, $raw, $lifetime)
         );
 
-        return $wrote === 1;
+        $answer = $replace(self::encode($expected));
+        if (is_string($answer) && $answer !== '' && self::decode($answer) === $expected) {
+            $answer = $replace($answer);
+        }
+
+        return $answer === 1 ? null : self::decode($answer);
+    }
+
+    /** One script, so atomic. $unless is compared as the bytes write() stores for it: both go through {@see encode()}. */
+    public function prolongIfHeld(string $sessionId, int $lifetimeSeconds, array $unless): bool
+    {
+        $key = self::KEY_PREFIX . $sessionId;
+        $unlessRaw = self::encode($unless);
+
+        return $this->pool->withConnection(
+            static fn ($redis): mixed => $redis->eval(self::PROLONG_IF_HELD, 1, $key, $unlessRaw, (string) max(0, $lifetimeSeconds))
+        ) === 1;
+    }
+
+    /** @return array<string, mixed> */
+    private static function decode(mixed $raw): array
+    {
+        /** @var array<string, mixed>|scalar|null $data */
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+
+        return is_array($data) ? $data : [];
     }
 
     /** @param array<string, mixed> $data */

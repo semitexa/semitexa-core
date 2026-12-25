@@ -5,6 +5,15 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Changed
+- A flash message waits until it is read. It was kept for the next request only, whichever that was: a poll or a stream that came first took it, and nobody saw it.
+- A session handler of your own that implements `HeldSessionWriterInterface` needs two other methods: `writeIfHeld()` became `replaceIfSame()`, which writes only over what the request had read, and `prolongIfHeld()`, which gives a session a new lifetime and leaves its data alone. One that implements `SessionHandlerInterface` only needs nothing new.
+
+### Fixed
+- Requests of one browser that ran side by side undid one another's changes of the session. A session was saved whole, as the request had read it when it began plus its own changes, so the one that ended last put the rest back: a page still loading while a form was saved took the form's "Saved", or what it had put into the session, away again. A request now saves only what it changed, over what the session holds by then. Of two that change the same key the later save holds, for the whole value.
+
 ## 2026.12.25.0702 — 2026-12-25
 
 ### Added
