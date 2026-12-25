@@ -23,7 +23,7 @@ final class ReadThenWriteSessionHandler implements HeldSessionWriterInterface
     public function replaceIfSame(string $sessionId, array $expected, array $data, int $lifetimeSeconds): ?array
     {
         $held = $this->handler->read($sessionId);
-        if ($held === [] || !self::same($held, $expected)) {
+        if ($held === [] || !SessionChanges::same($held, $expected)) {
             return $held;
         }
         $this->handler->write($sessionId, $data, $lifetimeSeconds);
@@ -34,24 +34,12 @@ final class ReadThenWriteSessionHandler implements HeldSessionWriterInterface
     public function prolongIfHeld(string $sessionId, int $lifetimeSeconds, array $unless): bool
     {
         $held = $this->handler->read($sessionId);
-        if ($held === [] || self::same($held, $unless)) {
+        if ($held === [] || SessionChanges::same($held, $unless)) {
             return false;
         }
         $this->handler->write($sessionId, $held, $lifetimeSeconds);
 
         return true;
-    }
-
-    /**
-     * A handler may give objects (one that stores with serialize()), and those
-     * of two reads are never identical.
-     *
-     * @param array<string, mixed> $held
-     * @param array<string, mixed> $other
-     */
-    private static function same(array $held, array $other): bool
-    {
-        return $held === $other || serialize($held) === serialize($other);
     }
 
     public function read(string $sessionId): array

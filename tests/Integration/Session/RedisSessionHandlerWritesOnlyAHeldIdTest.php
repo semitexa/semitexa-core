@@ -103,7 +103,9 @@ final class RedisSessionHandlerWritesOnlyAHeldIdTest extends TestCase
 
         self::assertSame(['user_id' => 7, 'cart' => 1, '__flash__' => []], $instead);
         self::assertSame('{"user_id":7,"cart":1,"__flash__":[]}', $this->redis()->get(self::PREFIX . $id));
-        self::assertLessThanOrEqual(50, $this->redis()->ttl(self::PREFIX . $id), 'nor given a new lifetime');
+        $ttl = $this->redis()->ttl(self::PREFIX . $id);
+        self::assertGreaterThan(0, $ttl, 'it still runs out');
+        self::assertLessThanOrEqual(50, $ttl, 'and was given no new lifetime');
     }
 
     /** An object a handler put into the session is stored as `{}` and read as [], which is written `[]`. */

@@ -30,8 +30,6 @@ use Swoole\Table;
  * and a handler that only reads and writes.
  */
 #[RequiresPhpExtension('swoole')]
-#[RequiresPhpExtension('pcntl')]
-#[RequiresPhpExtension('posix')]
 final class RequestsOfOneSessionSideBySideTest extends TestCase
 {
     use RequiresRedis;
@@ -243,6 +241,7 @@ final class RequestsOfOneSessionSideBySideTest extends TestCase
             $other->save();
             $long->set('done', true);
             $long->save();
+            self::assertSame([2, true], [$long->get('step'), $long->get('done')], 'it goes on with what it saw and did itself');
 
             self::assertSame(['step' => 3, 'done' => true, '__flash__' => []], $this->byKey($handler->read($id), ['step', 'done', '__flash__']));
         });
@@ -254,6 +253,8 @@ final class RequestsOfOneSessionSideBySideTest extends TestCase
      * written over by another would show as an older number.
      */
     #[Test]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
     public function requests_in_several_processes_lose_no_change_of_each_other(): void
     {
         $table = $this->table();
@@ -287,8 +288,8 @@ final class RequestsOfOneSessionSideBySideTest extends TestCase
             pcntl_waitpid($pid, $status);
         }
 
-        self::assertSame(4, $ready->get(), 'all four ran side by side');
-        self::assertSame([0, 0], [$lostHere, $lost->get()]);
+        self::assertSame(4, $ready->get(), 'all four ran');
+        self::assertSame([0, 0], [$lostHere, $lost->get()], 'a million is a process that did not run beside the others');
         self::assertSame(
             ['user_id' => 7, 'a' => $rounds, 'b' => $rounds, 'c' => $rounds, 'd' => $rounds, '__flash__' => []],
             $this->byKey($handler->read($id), ['user_id', 'a', 'b', 'c', 'd', '__flash__']),
@@ -346,6 +347,9 @@ final class RequestsOfOneSessionSideBySideTest extends TestCase
         $ready?->add(1);
         for ($until = microtime(true) + 5; $ready !== null && $ready->get() < 4 && microtime(true) < $until;) {
             usleep(100);
+        }
+        if ($ready !== null && $ready->get() < 4) {
+            return 1_000_000; // the others did not start in time: what follows would prove nothing
         }
         $lost = 0;
         for ($round = 1; $round <= $rounds; $round++) {

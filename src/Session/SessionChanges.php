@@ -78,7 +78,7 @@ final class SessionChanges
         $messages = is_array($held[self::MESSAGES] ?? null) ? $held[self::MESSAGES] : [];
         foreach ($this->taken as $key => $message) {
             // Only the one that was read: another one left there since is still to be shown.
-            if (array_key_exists($key, $messages) && $messages[$key] === $message) {
+            if (array_key_exists($key, $messages) && self::same($messages[$key], $message)) {
                 unset($messages[$key]);
             }
         }
@@ -87,5 +87,20 @@ final class SessionChanges
         $data[self::MESSAGES] = array_replace($messages, $this->left);
 
         return $data;
+    }
+
+    /**
+     * Whether two reads of the store gave the same. A handler may give objects
+     * (one that stores with serialize()), and those of two reads are never
+     * identical. What serialize() refuses, a closure, is the same only when it
+     * is identical.
+     */
+    public static function same(mixed $read, mixed $other): bool
+    {
+        try {
+            return $read === $other || serialize($read) === serialize($other);
+        } catch (\Throwable) {
+            return false;
+        }
     }
 }

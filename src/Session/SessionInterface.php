@@ -11,6 +11,10 @@ namespace Semitexa\Core\Session;
  */
 interface SessionInterface
 {
+    /**
+     * The value under $key, as this request sees it. An object (a store of your
+     * own may give one) that is changed in place is saved once it is {@see set()} again.
+     */
     public function get(string $key, mixed $default = null): mixed;
 
     public function set(string $key, mixed $value): void;

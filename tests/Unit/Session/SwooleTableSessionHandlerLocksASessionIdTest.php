@@ -62,6 +62,7 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
         $handler = new SwooleTableSessionHandler($table, $locks);
         $id = str_repeat('e', 32);
         $handler->write($id, self::SESSION, 600);
+        $row = $table->get($id);
         self::assertTrue(self::free($locks[0]), 'held by this test, as by a worker that died');
         try {
             // verify:accept-test-change writeIfHeld() became replaceIfSame() (tk-session-save-puts-back-what-it-read), whose "not written" is [] and "written" is null; every case is still asked, and a new lifetime beside them
@@ -70,7 +71,7 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
             self::assertSame([], $handler->replaceIfSame($id, self::SESSION, self::MARKER, 10), 'a retirement neither');
             self::assertSame(self::SESSION, $handler->read($id), 'what the holder holds is what it read');
             self::assertFalse($handler->prolongIfHeld($id, 1200, self::MARKER), 'nor is it given a new lifetime');
-            self::assertLessThanOrEqual(time() + 600, $table->get($id, 'expires_at'));
+            self::assertSame($row, $table->get($id), 'the row is as it was, its expiry too');
         } finally {
             $locks[0]->unlock();
         }
@@ -471,8 +472,9 @@ final class SwooleTableSessionHandlerLocksASessionIdTest extends TestCase
         self::assertGreaterThan(time() + 1100, $table->get($id, 'expires_at'));
 
         $handler->write($id, self::MARKER, 10);
+        $row = $table->get($id);
         self::assertFalse($handler->prolongIfHeld($id, 1200, self::MARKER));
-        self::assertLessThanOrEqual(time() + 10, $table->get($id, 'expires_at'));
+        self::assertSame($row, $table->get($id), 'the marker runs out when it was to');
 
         $table->set($id, ['data' => '{"user_id":7,"__flash__":[]}', 'expires_at' => time() - 5]);
         self::assertFalse($handler->prolongIfHeld($id, 1200, self::MARKER), 'a session that ran out does not come back');

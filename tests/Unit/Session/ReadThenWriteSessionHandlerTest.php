@@ -82,6 +82,22 @@ final class ReadThenWriteSessionHandlerTest extends TestCase
         self::assertEquals(['basket' => new \ArrayObject(['a', 'b']), 'user_id' => 8, '__flash__' => []], $plain->read(self::ID));
     }
 
+    /** A handler of your own may keep what serialize() refuses: such a session is compared too, not failed over it. */
+    #[Test]
+    public function a_session_that_holds_a_closure_is_saved_over_what_another_request_stored(): void
+    {
+        $plain = new InMemorySessionHandler();
+        $step = static fn (): int => 1;
+        $plain->write(self::ID, ['step' => $step, '__flash__' => []]);
+
+        $late = Session::open(self::ID, $plain, 'semitexa_session');
+        $plain->write(self::ID, ['step' => $step, 'cart' => 1, '__flash__' => []]);
+        $late->set('user_id', 8);
+        $late->save();
+
+        self::assertSame(['step' => $step, 'cart' => 1, 'user_id' => 8, '__flash__' => []], $plain->store[self::ID]);
+    }
+
     #[Test]
     public function a_session_is_given_a_new_lifetime_and_a_marker_or_an_unknown_id_is_not(): void
     {

@@ -112,6 +112,18 @@ final class SessionChangesTest extends TestCase
         self::assertSame([], $changes->over(['__flash__' => ['count' => '10']])['__flash__']);
     }
 
+    /** A handler that stores with serialize() gives an object anew at every read. */
+    #[Test]
+    public function a_message_that_is_an_object_is_taken_as_well_and_another_one_waits(): void
+    {
+        $changes = new SessionChanges();
+        $changes->takeMessage('notice', new \ArrayObject(['Saved']));
+
+        self::assertSame([], $changes->over(['__flash__' => ['notice' => new \ArrayObject(['Saved'])]])['__flash__']);
+        $another = new \ArrayObject(['Deleted']);
+        self::assertSame(['notice' => $another], $changes->over(['__flash__' => ['notice' => $another]])['__flash__']);
+    }
+
     /** The request that shows a message may leave the next one under the same name, the same words included. */
     #[Test]
     public function a_message_taken_and_left_again_is_there(): void

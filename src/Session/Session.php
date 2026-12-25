@@ -388,45 +388,49 @@ final class Session implements SessionInterface
     private function writeChanges(HeldSessionWriterInterface $store): bool
     {
         $held = $this->held;
-        for ($attempt = 0; $attempt < self::SAVE_ATTEMPTS; $attempt++) {
-            $data = $this->changes->over($held);
-            if ($this->retiredId === null) {
-                $instead = $store->replaceIfSame($this->id, $held, $data, $this->lifetimeSeconds);
-            } else {
-                // The new id first, the marker after. The other way round, a full
-                // Swoole table made room for the new id by deleting the row that
-                // expires soonest: the marker just written. And a new id that finds
-                // no room now leaves the old session as it was.
-                $store->write($this->id, $data, $this->lifetimeSeconds);
-                $instead = $store->replaceIfSame($this->retiredId, $held, self::RETIRED_MARKER, self::RETIRED_ID_GRACE_SECONDS);
-            }
-            if ($instead === null) {
-                // Written: a second save() in this request starts from here.
-                $this->held = $data;
-                $this->changes = new SessionChanges();
-                $this->retiredId = null;
+        try {
+            for ($attempt = 0; $attempt < self::SAVE_ATTEMPTS; $attempt++) {
+                $data = $this->changes->over($held);
+                if ($this->retiredId === null) {
+                    $instead = $store->replaceIfSame($this->id, $held, $data, $this->lifetimeSeconds);
+                } else {
+                    // The new id first, the marker after. The other way round, a full
+                    // Swoole table made room for the new id by deleting the row that
+                    // expires soonest: the marker just written. And a new id that finds
+                    // no room now leaves the old session as it was.
+                    $store->write($this->id, $data, $this->lifetimeSeconds);
+                    $instead = $store->replaceIfSame($this->retiredId, $held, self::RETIRED_MARKER, self::RETIRED_ID_GRACE_SECONDS);
+                }
+                if ($instead === null) {
+                    // Written: a second save() in this request starts from here.
+                    $this->held = $data;
+                    $this->changes = new SessionChanges();
+                    $this->retiredId = null;
+                    // The phase sends the browser the session's CSRF token after this. That is
+                    // the stored one: another request may have given the session a new one.
+                    $token = [$this->getSegmentName(CsrfToken::class) => true];
+                    $this->data = array_diff_key($this->data, $token) + array_intersect_key($data, $token);
 
-                return true;
+                    return true;
+                }
+                if ($instead === [] || $instead === self::RETIRED_MARKER) {
+                    return false;
+                }
+                $held = $instead;
             }
-            if ($instead === [] || $instead === self::RETIRED_MARKER) {
-                break;
+        } finally {
+            if ($this->retiredId !== null) {
+                // The old id was not retired, so no cookie will name the new one.
+                // Another request retired it first: this one came second, and its
+                // session is built on data that request has already replaced. (An
+                // old id that ran out, or that a full table evicted to make room
+                // for the write above, reads the same: the phase answers a sign-in
+                // with "try again", and the retry starts clean.) Or the store failed.
+                $store->destroy($this->id);
             }
-            $held = $instead;
         }
 
-        if ($this->retiredId !== null) {
-            // Another request retired the id first: this one came second, and
-            // its session is built on data that request has already replaced.
-            // (An old id that ran out, or that a full table evicted to make
-            // room for the write above, reads the same: the phase answers a
-            // sign-in with "try again", and the retry starts clean.)
-            $store->destroy($this->id);
-        }
-        if ($attempt === self::SAVE_ATTEMPTS) {
-            throw new \RuntimeException(sprintf('The session was changed by another request before each of %d attempts to save it; the changes of this one are not stored.', self::SAVE_ATTEMPTS));
-        }
-
-        return false;
+        throw new \RuntimeException(sprintf('The session was changed by another request before each of %d attempts to save it; the changes of this one are not stored.', self::SAVE_ATTEMPTS));
     }
 
     /**
