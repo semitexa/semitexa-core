@@ -40,7 +40,7 @@ final class MetricsHandlerTest extends TestCase
     public function this_machine_reads_them_and_no_other(): void
     {
         self::assertSame(200, $this->answer('127.0.0.1'));
-        self::assertSame(200, $this->answer('::1', ['host' => 'localhost', 'accept' => '*/*']));
+        self::assertSame(200, $this->answer('::1', ['host' => 'localhost', 'accept' => '*/*', 'x-forwarded' => '1', 'not-via' => '1', 'viable' => '1']));
         self::assertSame(403, $this->answer('203.0.113.9'));
         self::assertSame(403, $this->answer(''));
     }
@@ -56,7 +56,7 @@ final class MetricsHandlerTest extends TestCase
     /** @return iterable<string, array{array<string, string|list<string>>}> */
     public static function passedOn(): iterable
     {
-        foreach (['x-forwarded-for', 'x-real-ip', 'forwarded', 'true-client-ip', 'cf-connecting-ip'] as $name) {
+        foreach (['x-forwarded-for', 'x-real-ip', 'forwarded', 'true-client-ip', 'cf-connecting-ip', 'x-forwarded-host', 'x-forwarded-server', 'x-forwarded-proto', 'via'] as $name) {
             yield $name => [[$name => '203.0.113.9']];
             // The visitor sent one, and the proxy added its own.
             yield $name . ', twice' => [[$name => ['198.51.100.7', '203.0.113.9']]];

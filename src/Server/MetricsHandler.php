@@ -119,12 +119,13 @@ final class MetricsHandler
     }
 
     /**
-     * Whatever it says: a header a client sent and a proxy added its own to comes twice, as a list.
+     * Whatever it says: a header a client sent and a proxy added its own to comes twice, as a list. And
+     * whatever it names: a proxy may tell the host it was asked for, or itself, and not the visitor.
      *
      * @param array<string, mixed> $headers
      */
     private function hasProxyHeaders(array $headers): bool
     {
-        return array_intersect(array_map(strtolower(...), ThisMachine::FORWARDING_HEADERS), array_map(strtolower(...), array_keys($headers))) !== [];
+        return preg_grep('/\A(?:' . implode('|', ThisMachine::FORWARDING_HEADERS) . '|X-Forwarded-.*|Via)\z/i', array_keys($headers)) !== [];
     }
 }
