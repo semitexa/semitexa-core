@@ -40,12 +40,13 @@ class RequestFactory
         }
         $content = ($rawContent !== false && $rawContent !== '') ? $rawContent : null;
 
+        $headers = self::headers($swooleRequest->header ?? []);
         $method = strtoupper($swooleRequest->server['request_method'] ?? 'GET');
         $post = $swooleRequest->post ?? [];
 
         // Fallback: Swoole sometimes does not populate ->post for application/x-www-form-urlencoded
         if ($method === 'POST' && $post === [] && $content !== null && $content !== '') {
-            $cType = self::getHeader($swooleRequest->header ?? [], 'content-type');
+            $cType = self::getHeader($headers, 'content-type');
             if ($cType === null || str_contains(strtolower((string) $cType), 'application/x-www-form-urlencoded')) {
                 $parsed = self::parseFormUrlEncoded($content);
                 if ($parsed !== []) {
@@ -55,7 +56,7 @@ class RequestFactory
         }
 
         $swooleCookies = $swooleRequest->cookie ?? [];
-        $cookieHeader = self::getHeader($swooleRequest->header ?? [], 'cookie');
+        $cookieHeader = self::getHeader($headers, 'cookie');
         $cookies = $swooleCookies;
         if ($cookieHeader !== null && $cookieHeader !== '') {
             $parsed = self::parseCookieHeader($cookieHeader);
@@ -71,7 +72,7 @@ class RequestFactory
         return new Request(
             method: $method,
             uri: $uri,
-            headers: self::normalizeStringMap($swooleRequest->header ?? []),
+            headers: $headers,
             query: self::normalizeFormMap($swooleRequest->get ?? []),
             post: self::normalizeFormMap($post),
             server: array_merge($server, ['swoole_server' => '1']),
@@ -91,7 +92,7 @@ class RequestFactory
         return new Request(
             method: is_string($data['method'] ?? null) ? $data['method'] : 'GET',
             uri: is_string($data['uri'] ?? null) ? $data['uri'] : '/',
-            headers: self::normalizeStringMap($data['headers'] ?? []),
+            headers: self::headers($data['headers'] ?? []),
             query: self::normalizeFormMap($data['query'] ?? []),
             post: self::normalizeFormMap($data['post'] ?? []),
             server: self::normalizeServerArray($data['server'] ?? []),
@@ -293,6 +294,20 @@ class RequestFactory
         $decoded = [];
         parse_str($body, $decoded);
         return self::normalizeFormMap($decoded);
+    }
+
+    /**
+     * A request's headers by name. One that Swoole gives as an array, for it came in several lines, is one list of
+     * them (RFC 9110, 5.3): a request without its X-Forwarded-For looks like one that no proxy has passed on.
+     *
+     * @return array<string, string>
+     */
+    public static function headers(mixed $lines): array
+    {
+        return self::normalizeStringMap(is_array($lines) ? array_map(
+            static fn (mixed $line): mixed => is_array($line) ? implode(', ', array_filter($line, is_string(...))) : $line,
+            $lines,
+        ) : []);
     }
 
     /**

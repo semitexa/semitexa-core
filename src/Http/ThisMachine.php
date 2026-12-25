@@ -88,7 +88,7 @@ use Semitexa\Core\Request;
 final class ThisMachine
 {
     /** Headers a proxy names the visitor's address in. */
-    public const FORWARDING_HEADERS = ['X-Forwarded-For', 'X-Real-Ip', 'Forwarded', 'True-Client-Ip', 'Cf-Connecting-Ip'];
+    private const FORWARDING_HEADERS = ['X-Forwarded-For', 'X-Real-Ip', 'Forwarded', 'True-Client-Ip', 'Cf-Connecting-Ip'];
 
     /** Headers a proxy adds that name a host, not an address: under a local domain or refused. */
     private const FORWARDED_NAME_HEADERS = ['X-Forwarded-Host', 'X-Forwarded-Server'];
@@ -150,6 +150,18 @@ final class ThisMachine
         return self::isLocalDomain($host)
             && self::forwardedNamesLocal($request)
             && self::speaksBrowserHttp($request);
+    }
+
+    /**
+     * Whether a proxy passed a request on, by the names of its headers: whatever they hold, and whatever they
+     * name. A proxy may tell the host it was asked for, or itself, and not the visitor. For a gate that lets in
+     * any peer on this machine, whatever Host it names, as /metrics does.
+     *
+     * @param array<array-key, mixed> $headers
+     */
+    public static function isPassedOn(array $headers): bool
+    {
+        return preg_grep('/\A(?:' . implode('|', self::FORWARDING_HEADERS) . '|X-Forwarded-.*|Via)\z/i', array_keys($headers)) !== [];
     }
 
     /**

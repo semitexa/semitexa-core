@@ -108,24 +108,6 @@ final class MetricsHandler
             return is_string($providedToken) && hash_equals($configuredToken, $providedToken);
         }
 
-        if (
-            in_array($remoteAddr, ['127.0.0.1', '::1'], true)
-            && !$this->hasProxyHeaders($headers)
-        ) {
-            return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * Whatever it says: a header a client sent and a proxy added its own to comes twice, as a list. And
-     * whatever it names: a proxy may tell the host it was asked for, or itself, and not the visitor.
-     *
-     * @param array<string, mixed> $headers
-     */
-    private function hasProxyHeaders(array $headers): bool
-    {
-        return preg_grep('/\A(?:' . implode('|', ThisMachine::FORWARDING_HEADERS) . '|X-Forwarded-.*|Via)\z/i', array_keys($headers)) !== [];
+        return in_array($remoteAddr, ['127.0.0.1', '::1'], true) && !ThisMachine::isPassedOn($headers);
     }
 }
