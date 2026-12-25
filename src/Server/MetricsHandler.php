@@ -6,6 +6,7 @@ namespace Semitexa\Core\Server;
 
 use JsonException;
 use Semitexa\Core\Http\HttpStatus;
+use Semitexa\Core\Http\ThisMachine;
 use Swoole\Http\Request as SwooleRequest;
 use Swoole\Http\Response as SwooleResponse;
 use Swoole\Http\Server;
@@ -118,17 +119,13 @@ final class MetricsHandler
     }
 
     /**
+     * Whatever it says: a header a client sent and a proxy added its own to comes twice, as a list. And
+     * whatever it names: a proxy may tell the host it was asked for, or itself, and not the visitor.
+     *
      * @param array<string, mixed> $headers
      */
     private function hasProxyHeaders(array $headers): bool
     {
-        foreach (['x-forwarded-for', 'forwarded', 'x-real-ip', 'true-client-ip'] as $header) {
-            $value = $headers[$header] ?? $headers[strtoupper($header)] ?? $headers[ucwords($header, '-')] ?? null;
-            if (is_string($value) && $value !== '') {
-                return true;
-            }
-        }
-
-        return false;
+        return preg_grep('/\A(?:' . implode('|', ThisMachine::FORWARDING_HEADERS) . '|X-Forwarded-.*|Via)\z/i', array_keys($headers)) !== [];
     }
 }
