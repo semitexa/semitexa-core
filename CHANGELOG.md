@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.25.2139 — 2026-12-25
 
 ### Changed
 - A flash message waits until it is read. It was kept for the next request only, whichever that was: a poll or a stream that came first took it, and nobody saw it.
