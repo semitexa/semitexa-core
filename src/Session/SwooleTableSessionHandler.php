@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Session;
 
 use Semitexa\Core\Log\StaticLoggerBridge;
+use Semitexa\Core\Support\Str;
 
 /**
  * Reads/writes session data to Swoole Table. Used by Session when Redis is not configured.
@@ -13,12 +14,13 @@ use Semitexa\Core\Log\StaticLoggerBridge;
  * write that finds no room reclaims it (tk-swoole-session-table-exhaustion-dos):
  * expired rows are deleted first, then the rows that expire soonest, a bounded
  * number of them. A write that still finds no room throws. All of this runs
- * only when set() fails; a write that fits costs what it did before.
+ * only when set() fails; a write that fits costs what it did before. A session
+ * longer than a row is refused before anything is written ({@see tooLong()}).
  *
  * Every change of a row (a write, a held write, a delete, an eviction) is made
  * under a lock on that row's session id, shared by all workers
  * ({@see SwooleSessionTableHolder::getLocks()}): the check and the write of
- * {@see writeIfHeld()} are one step for every other worker. Held for table
+ * {@see replaceIfSame()} are one step for every other worker. Held for table
  * calls only, with nothing that lets another coroutine run, one lock at a
  * time, never two. Without locks (a private table given none, the CLI) the
  * calls run as they are: one process, and nothing to wait for.
@@ -44,7 +46,7 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
      * A lock is held for a few table calls, so a wait this long means its
      * holder died with it (a worker killed inside those calls), or, once in a
      * while, that the holder was not scheduled for that long on a saturated
-     * CPU. A change of a session a browser holds ({@see writeIfHeld()}) is
+     * CPU. A change of a session a browser holds ({@see changeHeld()}) is
      * then not made: a holder that is only slow would write over anything
      * written beside it. On a stripe whose holder died, that is every save,
      * sign-in and sign-out of its ids (1 in 64) until the server restarts, and
@@ -91,12 +93,7 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
             return [];
         }
 
-        if ($raw === '') {
-            return [];
-        }
-
-        $data = json_decode($raw, true);
-        return is_array($data) ? $data : [];
+        return self::decode($raw);
     }
 
     public function write(string $sessionId, array $data, int $lifetimeSeconds = self::DEFAULT_LIFETIME): void
@@ -106,15 +103,14 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
             return;
         }
 
-        $expires = $lifetimeSeconds > 0 ? time() + $lifetimeSeconds : 0;
-        $raw = json_encode(
-            $data,
-            JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-        );
-
+        $json = self::encode($data);
+        $tooLong = self::tooLong($table, $json, $data);
+        if ($tooLong !== null) {
+            throw $tooLong;
+        }
         $row = [
-            self::COLUMN_DATA => $raw,
-            self::COLUMN_EXPIRES => $expires,
+            self::COLUMN_DATA => $json,
+            self::COLUMN_EXPIRES => self::expiry($lifetimeSeconds),
         ];
 
         if ($this->set($table, $sessionId, $row)) {
@@ -131,62 +127,84 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
     }
 
     /**
-     * One step for every worker of the server: the row is read, checked and
-     * written under the lock of its id, and so is every other change of that
-     * row ({@see write()}, {@see destroy()}, the deletes of a reclaim, another
-     * writeIfHeld()). An id retired in another worker is either retired before
-     * the read, and then nothing is written, or after the write, and then the
-     * marker replaces it. No coroutine switches inside.
-     *
-     * Two steps again only without locks (a private table given none, the
-     * CLI: one process). A call whose lock did not come in
-     * {@see LOCK_WAIT_SECONDS} writes nothing and answers false.
+     * Written only over what the caller read, as one step ({@see changeHeld()}).
      *
      * The set() is on a key the get() just found, so it needs no room and
      * nothing is reclaimed for it.
      */
-    public function writeIfHeld(string $sessionId, array $data, int $lifetimeSeconds, array $unless): bool
+    public function replaceIfSame(string $sessionId, array $expected, array $data, int $lifetimeSeconds): ?array
     {
         $table = $this->table ?? SwooleSessionTableHolder::getTable();
         if ($table === null) {
-            return false;
+            return [];
         }
+        // Encoded and measured before the lock: these are no table calls.
+        $json = self::encode($data);
+        $tooLong = self::tooLong($table, $json, $data);
+        $row = [self::COLUMN_DATA => $json, self::COLUMN_EXPIRES => self::expiry($lifetimeSeconds)];
 
-        // Encoded before the lock: it can throw, and it is not a table call.
-        $new = [
-            self::COLUMN_DATA => json_encode(
-                $data,
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-            ),
-            self::COLUMN_EXPIRES => $lifetimeSeconds > 0 ? time() + $lifetimeSeconds : 0,
-        ];
+        return $this->changeHeld($sessionId, static fn (array $held): ?array => match (true) {
+            $held !== $expected => null,
+            $tooLong !== null => throw $tooLong,
+            default => $row,
+        });
+    }
+
+    public function prolongIfHeld(string $sessionId, int $lifetimeSeconds, array $unless): bool
+    {
+        $row = [self::COLUMN_EXPIRES => self::expiry($lifetimeSeconds)];
+
+        return $this->changeHeld($sessionId, static fn (array $held): ?array => $held !== $unless ? $row : null) === null;
+    }
+
+    /**
+     * One step for every worker of the server: the row is read, checked and
+     * written under the lock of its id, and so is every other change of that
+     * row ({@see write()}, {@see destroy()}, the deletes of a reclaim, another
+     * changeHeld()). What another worker does to the id is either done before
+     * the read, and then the check sees it, or after the write, and then it
+     * sees ours. No coroutine switches inside.
+     *
+     * Two steps again only without locks (a private table given none, the
+     * CLI: one process). A call whose lock did not come in
+     * {@see LOCK_WAIT_SECONDS} writes nothing and answers "not held".
+     *
+     * @param \Closure(array<string, mixed>): (array<string, int|string>|null) $row the columns to write over what is held; null leaves it
+     * @return array<string, mixed>|null null when it wrote, else what is held ([] when nothing is)
+     */
+    private function changeHeld(string $sessionId, \Closure $row): ?array
+    {
+        $table = $this->table ?? SwooleSessionTableHolder::getTable();
+        if ($table === null) {
+            return [];
+        }
 
         $lock = $this->lock($sessionId);
         try {
             // Without its lock nothing is written, not even a retirement: the
             // holder may be alive, only not scheduled, and would write the
             // session it read over a marker written beside it (CodeRabbit on
-            // semitexa-core#274). Session reads the false as a retired id: a
+            // semitexa-core#274). Session reads "not held" as a retired id: a
             // save sends that response no cookie, and a sign-in or a sign-out
             // is answered "try again".
             if ($lock === false) {
-                return false;
+                return [];
             }
-            $row = $table->get($sessionId);
-            if (!is_array($row)) {
-                return false;
+            $stored = $table->get($sessionId);
+            if (!is_array($stored)) {
+                return [];
             }
-            $expires = $row[self::COLUMN_EXPIRES] ?? 0;
+            $expires = $stored[self::COLUMN_EXPIRES] ?? 0;
             if (is_int($expires) && $expires > 0 && $expires < time()) {
-                return false;
+                return [];
             }
-            $raw = $row[self::COLUMN_DATA] ?? '';
-            $held = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
-            if (!is_array($held) || $held === [] || $held === $unless) {
-                return false;
+            $held = self::decode($stored[self::COLUMN_DATA] ?? '');
+            $new = $held === [] ? null : $row($held);
+            if ($new === null) {
+                return $held;
             }
 
-            return @$table->set($sessionId, $new);
+            return @$table->set($sessionId, $new) ? null : [];
         } finally {
             self::release($lock);
         }
@@ -252,10 +270,62 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
         return hash('xxh3', is_string($data) ? $data : '');
     }
 
-    /** The retirement marker as a row holds it: written by writeIfHeld() with the same flags. */
-    private static function markerRow(): string
+    /**
+     * Why a row of $table cannot hold this session; null when it can.
+     *
+     * Swoole cuts a string longer than its column and set() answers true. Half
+     * a JSON is no session: the next request read nothing, and the visitor was
+     * signed out, with everything the session held gone
+     * (tk-session-longer-than-its-row-is-lost). Refused before a row is
+     * touched, the session stays what it was.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function tooLong(\Swoole\Table $table, string $json, array $data): ?SessionStoreFullException
     {
-        return json_encode(Session::RETIRED_MARKER, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $room = SwooleSessionTableHolder::dataBytes($table);
+        if (strlen($json) <= $room) {
+            return null;
+        }
+
+        // For the log: the names of its largest keys, never what is in them.
+        $bytes = [];
+        foreach ($data as $key => $value) {
+            $bytes[$key] = strlen(self::encode([$key => $value])) - 2;
+        }
+        arsort($bytes);
+        $largest = [];
+        foreach (array_slice($bytes, 0, 3, true) as $key => $size) {
+            $largest[] = Str::clip((string) $key, 40) . ' ' . $size;
+        }
+
+        return new SessionStoreFullException(sprintf(
+            'A session of %d bytes does not fit its row in the session table (%d bytes) and was not stored: what this request changed in it is lost, what it held before stays. '
+            . 'Its largest keys, in bytes: %s. Keep less in it, raise SWOOLE_SESSION_MAX_BYTES or configure Redis (REDIS_HOST).',
+            strlen($json),
+            $room,
+            implode(', ', $largest),
+        ));
+    }
+
+    /** @param array<string, mixed> $data */
+    private static function encode(array $data): string
+    {
+        return json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /** @return array<string, mixed> */
+    private static function decode(mixed $raw): array
+    {
+        /** @var array<string, mixed>|scalar|null $data */
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : null;
+
+        return is_array($data) ? $data : [];
+    }
+
+    private static function expiry(int $lifetimeSeconds): int
+    {
+        return $lifetimeSeconds > 0 ? time() + $lifetimeSeconds : 0;
     }
 
     private static function release(\Swoole\Lock|false|null $lock): void
@@ -294,7 +364,8 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
         $expired = [];
         /** @var array<string, array{int, string}> $live [expires_at, data fingerprint] by session id */
         $live = [];
-        $marker = self::markerRow();
+        // As a row holds it: written by replaceIfSame() with the same flags.
+        $marker = self::encode(Session::RETIRED_MARKER);
         // Keys are collected first: rows are not deleted under the iterator.
         foreach ($table as $key => $stored) {
             if (!is_string($key) || !is_array($stored)) {
