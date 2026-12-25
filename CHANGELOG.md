@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.25.0702 — 2026-12-25
 
 ### Added
 - `#[AppWindow]` beside `#[AsApp]` says how a window of the app behaves: whether it asks about unsaved changes before it closes, and which of save, reset and cancel stand at the bottom of a form in it. Without a name it is the app's main window, with a name it is one more, with settings of its own. `AppCatalog::window()` answers with these settings; for an app that says nothing it answers that the window asks and has all three. Semitexa OS does not read them yet: its windows close as before, without asking.
