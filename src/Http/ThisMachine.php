@@ -87,7 +87,8 @@ use Semitexa\Core\Request;
  */
 final class ThisMachine
 {
-    private const FORWARDING_HEADERS = ['X-Forwarded-For', 'X-Real-Ip', 'Forwarded', 'True-Client-Ip', 'Cf-Connecting-Ip'];
+    /** Headers a proxy names the visitor's address in. */
+    public const FORWARDING_HEADERS = ['X-Forwarded-For', 'X-Real-Ip', 'Forwarded', 'True-Client-Ip', 'Cf-Connecting-Ip'];
 
     /** Headers a proxy adds that name a host, not an address: under a local domain or refused. */
     private const FORWARDED_NAME_HEADERS = ['X-Forwarded-Host', 'X-Forwarded-Server'];

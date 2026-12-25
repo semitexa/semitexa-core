@@ -13,6 +13,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Fixed
 - Requests of one browser that ran side by side undid one another's changes of the session. A session was saved whole, as the request had read it when it began plus its own changes, so the one that ended last put the rest back: a page still loading while a form was saved took the form's "Saved", or what it had put into the session, away again. A request now saves only what it changed, over what the session holds by then. Of two that change the same key the later save holds, for the whole value.
+- `/metrics` without `SEMITEXA_METRICS_TOKEN` is for this machine only, and refuses what a proxy on it passes on. It let such a request in when the proxy's header came twice: a visitor who sent an `X-Forwarded-For` of their own, to which the proxy added a second one, read the metrics. A `Cf-Connecting-Ip` is a proxy's header too now.
 - Without Redis, a session that grew longer than its row in the session table (`SWOOLE_SESSION_MAX_BYTES`, 65535) was cut there and lost: the visitor was signed out, and nothing said why. It is not stored now, and stays what it was before the request; a sign-in is answered "try again", and the log names the size, the limit and the largest keys.
 
 ## 2026.12.25.0702 — 2026-12-25
