@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Tool\AppCatalog;
 use Semitexa\Core\Tool\AppWindow;
 use Semitexa\Core\Tool\AsApp;
+use Semitexa\Core\Tool\PartOfApp;
 
 /** tk-app-declares-its-windows: how a window behaves is said on its app, one window at a time. */
 final class AppWindowTest extends TestCase
@@ -81,6 +82,60 @@ final class AppWindowTest extends TestCase
         yield 'a name that is no word' => [WindowNameApp::class, 'name', ' has an #[AppWindow] that cannot be read: "Quick add" is no name of a window: lowercase letters, digits and dashes, a letter first.', new AppWindow()];
     }
 
+    /**
+     * One look at the list is enough to put a class right: nothing in it hides behind something else.
+     *
+     * @param class-string $class
+     * @param list<string> $why
+     */
+    #[Test]
+    #[DataProvider('severalMistakes')]
+    public function everything_that_is_wrong_with_a_class_is_said_at_once(string $class, array $why): void
+    {
+        $catalog = new AppCatalog(classes: [WindowPlainApp::class, WindowPlainTwinApp::class, $class]);
+
+        $problems = $catalog->problems();
+        self::assertSame(implode(' ', $why), $problems[$class] ?? null);
+        self::assertSame($problems, $catalog->problems(), 'asked twice, said the same');
+    }
+
+    /** @return iterable<string, array{class-string, list<string>}> */
+    public static function severalMistakes(): iterable
+    {
+        $button = ' has an #[AppWindow] that cannot be read: a window has no button "delete", only save, reset, cancel.';
+        yield 'two windows' => [WindowTwoWrongApp::class, [
+            WindowTwoWrongApp::class . ' has an #[AppWindow] that cannot be read: "Quick add" is no name of a window: lowercase letters, digits and dashes, a letter first.',
+            WindowTwoWrongApp::class . $button,
+        ]];
+        yield 'a window of no app' => [WindowWrongOfNothing::class, [
+            WindowWrongOfNothing::class . $button,
+            WindowWrongOfNothing::class . ' has an #[AppWindow] and is no app: it belongs beside an #[AsApp].',
+        ]];
+        yield 'part of an app there is not' => [WindowLostPart::class, [
+            WindowLostPart::class . ' says it is part of ' . WindowOfNothing::class . ', which is no app the catalog lists (#[AsApp]).',
+            WindowLostPart::class . ' has an #[AppWindow] and is no app: it belongs beside an #[AsApp].',
+        ]];
+        yield 'a name two apps took' => [WindowPlainTwinApp::class, [
+            "The app name 'plain' is taken by " . WindowPlainApp::class . ' and ' . WindowPlainTwinApp::class . '; one name, one app, so none of them opens.',
+            WindowPlainTwinApp::class . $button,
+        ]];
+        yield 'an app that cannot be read' => [WindowUnreadableApp::class, [
+            WindowUnreadableApp::class . ' is an app that cannot be read: AsApp needs a name, a title and an entry route.',
+            WindowUnreadableApp::class . " declares its window 'record' twice; the first one holds.",
+        ]];
+    }
+
+    /** Two apps on one path is no mistake while every route there says whose it is; a window declared wrong is one. */
+    #[Test]
+    public function a_wrong_window_of_an_app_on_a_shared_path_is_said_without_the_path(): void
+    {
+        $catalog = new AppCatalog(classes: [WindowNameApp::class, WindowNamePathApp::class]);
+        $window = WindowNamePathApp::class . ' has an #[AppWindow] that cannot be read: a window has no button "delete", only save, reset, cancel.';
+
+        self::assertSame($window, $catalog->problems(sharedEntries: false)[WindowNamePathApp::class] ?? null);
+        self::assertStringStartsWith($window . " The entry path '/os/app/name' is shared by ", $catalog->problems()[WindowNamePathApp::class] ?? '');
+    }
+
     #[Test]
     public function a_window_on_a_class_that_is_no_app_is_named_beside_the_mistakes_of_the_others(): void
     {
@@ -93,16 +148,13 @@ final class AppWindowTest extends TestCase
         self::assertSame(['orders', 'twice'], array_keys($catalog->apps()));
     }
 
-    /** An app that cannot be read has that to fix first; its windows are nobody's. */
+    /** Nobody opens an app that cannot be read, so what it says of its windows is nobody's either. */
     #[Test]
-    public function an_app_that_cannot_be_read_is_named_for_that_and_not_for_its_window(): void
+    public function the_windows_of_an_app_that_cannot_be_read_are_as_if_it_said_nothing(): void
     {
         $catalog = new AppCatalog(classes: [WindowUnreadableApp::class]);
 
-        self::assertSame(
-            [WindowUnreadableApp::class => WindowUnreadableApp::class . ' is an app that cannot be read: AsApp needs a name, a title and an entry route.'],
-            $catalog->problems(),
-        );
+        self::assertSame([WindowUnreadableApp::class], array_keys($catalog->problems()));
         self::assertTrue($catalog->window('unreadable', 'record')->askUnsaved);
     }
 }
@@ -155,6 +207,36 @@ final class WindowNameApp
 
 #[AppWindow('record')]
 final class WindowOfNothing
+{
+}
+
+#[AsApp(name: 'two-wrong', title: 'Two wrong windows', entry: '/os/app/two-wrong')]
+#[AppWindow('Quick add')]
+#[AppWindow('record', buttons: ['delete'])]
+final class WindowTwoWrongApp
+{
+}
+
+#[AppWindow('record', buttons: ['delete'])]
+final class WindowWrongOfNothing
+{
+}
+
+#[PartOfApp(WindowOfNothing::class)]
+#[AppWindow('record')]
+final class WindowLostPart
+{
+}
+
+#[AsApp(name: 'plain', title: 'Plain too', entry: '/os/app/plain-too')]
+#[AppWindow('record', buttons: ['delete'])]
+final class WindowPlainTwinApp
+{
+}
+
+#[AsApp(name: 'name-path', title: 'On the path of a name', entry: '/os/app/name?too=1')]
+#[AppWindow('record', buttons: ['delete'])]
+final class WindowNamePathApp
 {
 }
 

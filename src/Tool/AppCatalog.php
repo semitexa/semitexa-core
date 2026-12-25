@@ -58,7 +58,7 @@ final class AppCatalog
     /** @var array<string, array<string, AppWindow>> class => the windows it declares, by name */
     private array $windows = [];
 
-    /** @var array<string, string> class => what is wrong with an #[AppWindow] of it */
+    /** @var array<string, list<string>> class => what is wrong with each #[AppWindow] of it */
     private array $wrongWindows = [];
 
     /**
@@ -103,10 +103,12 @@ final class AppCatalog
 
     /**
      * What is wrong in the code's apps, one line per class: a test pins it empty, app:list prints it.
+     * Two apps that share an entry path are named too, unless $sharedEntries is false: that harms
+     * nothing while each route there says whose it is.
      *
-     * @return array<string, string> class => problem
+     * @return array<string, string> class => all that is wrong with it
      */
-    public function problems(): array
+    public function problems(bool $sharedEntries = true): array
     {
         $this->listed();
         foreach ($this->classesWith(PartOfApp::class) as $class) {
@@ -122,23 +124,16 @@ final class AppCatalog
                 $this->wrongWindow($class, sprintf('%s has an #[AppWindow] and is no app: it belongs beside an #[AsApp].', $class));
             }
         }
-        $problems = $this->broken + $this->wrongWindows + $this->sharedEntries;
+        /** @var array<string, list<string>> $problems */
+        $problems = [];
+        foreach ([$this->broken, $this->wrongWindows, $sharedEntries ? $this->sharedEntries : []] as $found) {
+            foreach ($found as $class => $why) {
+                $problems[$class] = [...$problems[$class] ?? [], ...(array) $why];
+            }
+        }
         ksort($problems);
 
-        return $problems;
-    }
-
-    /**
-     * Those of {@see problems()} that harm nothing while each route there says whose it is: the listed
-     * apps that share an entry path.
-     *
-     * @return array<string, string> class => problem
-     */
-    public function sharedEntries(): array
-    {
-        $this->listed();
-
-        return $this->sharedEntries;
+        return array_map(static fn (array $why): string => implode(' ', $why), $problems);
     }
 
     /**
@@ -332,10 +327,10 @@ final class AppCatalog
 
     private function wrongWindow(string $class, string $why): void
     {
-        if (isset($this->wrongWindows[$class])) {
-            return;
+        if (in_array($why, $this->wrongWindows[$class] ?? [], true)) {
+            return; // problems() asks a class that is no app each time
         }
-        $this->wrongWindows[$class] = $why;
+        $this->wrongWindows[$class][] = $why;
         $this->report('A window of an app is declared wrong; it behaves as if that #[AppWindow] was not there', ['class' => $class, 'message' => $why]);
     }
 

@@ -249,7 +249,7 @@ final class AppCatalogTest extends TestCase
         $catalog = new AppCatalog(classes: [CatalogSharedNotesApp::class, CatalogSharedSettingsApp::class, CatalogNotesApp::class]);
         $why = "The entry path '/shared' is shared by " . CatalogSharedNotesApp::class . ' and ' . CatalogSharedSettingsApp::class . '; a route there belongs to neither unless its class has a #[PartOfApp].';
 
-        self::assertSame([CatalogSharedNotesApp::class => $why, CatalogSharedSettingsApp::class => $why], $catalog->sharedEntries());
+        self::assertSame([], $catalog->problems(sharedEntries: false), 'no harm while each route there says whose it is');
         self::assertSame(['notes', 'settings', 'shared-notes'], array_keys($catalog->apps()));
         self::assertSame([CatalogSharedNotesApp::class => $why, CatalogSharedSettingsApp::class => $why], $catalog->problems());
         self::assertSame($why, $this->refusalAt($catalog, '/shared/1'));

@@ -93,6 +93,7 @@ final class AppCheck
             $application = new Application(listeners: false);
         } catch (\Throwable $failure) {
             $this->finish('container', [$this->from('container', $failure)]);
+            $this->notRun('container', 'the container did not build');
 
             return;
         }
@@ -226,7 +227,7 @@ final class AppCheck
     {
         $problems = [];
         // Two apps may share an entry path, with a #[PartOfApp] on every route there.
-        foreach (array_diff_assoc($apps->problems(), $apps->sharedEntries()) as $class => $why) {
+        foreach ($apps->problems(sharedEntries: false) as $class => $why) {
             $problem = $this->located('apps', $why, $class);
             // A package may be part of an app this install lacks: that is not the app's problem.
             if ($problem->file !== null && str_starts_with($problem->file, 'src/')) {

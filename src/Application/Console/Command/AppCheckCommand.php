@@ -30,6 +30,8 @@ final class AppCheckCommand extends Command
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
         $json = (bool) $input->getOption('json');
+        // What is logged from here on stays on this machine: the copy LOG_REMOTE asks for is the network.
+        putenv('LOG_REMOTE=');
         $check = new AppCheck(ProjectRoot::get());
 
         // Some mistakes (a missing abstract method, one class declared twice, an exit beside a class) end

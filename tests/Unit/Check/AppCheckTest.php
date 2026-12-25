@@ -10,6 +10,7 @@ use Semitexa\Core\Application\Service\Check\AppCheck;
 use Semitexa\Core\Application\Service\Check\AppProblem;
 use Semitexa\Core\Container\Exception\InjectionException;
 use Semitexa\Core\Discovery\BootDiagnostics;
+use Semitexa\Core\Log\AsyncJsonLogger;
 use Semitexa\Core\Tool\AppCatalog;
 
 /**
@@ -257,6 +258,43 @@ final class AppCheckTest extends TestCase
         self::assertSame("{$classes[0]} has an #[AppWindow] that cannot be read: a window has no button \"delete\", only save, reset, cancel.", $problems[0]->message);
     }
 
+    /** Every check is in the report: one that needs a container says that there is none. */
+    #[Test]
+    public function what_needs_the_container_did_not_run_when_it_does_not_build(): void
+    {
+        $this->write('Stuck', "#[\\Semitexa\\Core\\Attribute\\AsService]\nfinal class Stuck {\n  #[\\Semitexa\\Core\\Attribute\\InjectAsReadonly] protected \\Countable \$port;\n}");
+        $this->discovers(['Stuck']);
+        [$said, $exit] = $this->command();
+
+        /** @var array{checks: array<string, string>, problems: list<array{check: string, file: string|null, line: int|null, message: string}>} $report */
+        $report = json_decode($said, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame(1, $exit);
+        self::assertSame([['container', $this->file('Stuck'), 5]], self::places($report));
+        self::assertStringContainsString('::$port', $report['problems'][0]['message']);
+        $none = 'skipped: the container did not build';
+        self::assertSame(['syntax' => 'ok', 'classes' => 'ok', 'container' => 'failed', 'apps' => $none] + array_fill_keys(AppCheck::LINTS, $none), $report['checks']);
+    }
+
+    /** With LOG_REMOTE every line of the log goes out over the network too, and the check uses none. */
+    #[Test]
+    public function what_is_logged_during_the_check_stays_on_the_machine(): void
+    {
+        $this->write('Orders', "#[\\Semitexa\\Core\\Tool\\AsApp(name: 'orders', title: 'Orders', entry: '/orders')]\n#[\\Semitexa\\Core\\Tool\\AppWindow('record', buttons: ['delete'])]\nfinal class Orders {}");
+        $this->discovers(['Orders'], [AsyncJsonLogger::class]);
+        $collector = stream_socket_server('udp://127.0.0.1:0', flags: STREAM_SERVER_BIND);
+        self::assertIsResource($collector);
+        stream_set_blocking($collector, false);
+        file_put_contents($this->root . '/.env', 'LOG_REMOTE=udp://' . stream_socket_get_name($collector, false) . "\n");
+
+        // The same mistake, found by a server: it is logged, and the collector gets it.
+        $this->php('(new Semitexa\Core\Tool\AppCatalog())->problems();');
+        self::assertStringContainsString('a window has no button', (string) stream_socket_recvfrom($collector, 65_535));
+
+        [$said] = $this->command();
+        self::assertStringContainsString('a window has no button', $said);
+        self::assertFalse(stream_socket_recvfrom($collector, 65_535), 'nothing was sent');
+    }
+
     /** PHP ends the process on this one; the command still answers, as JSON on stdout, and fails. */
     #[Test]
     public function an_error_nothing_can_catch_is_still_a_report(): void
@@ -292,11 +330,16 @@ final class AppCheckTest extends TestCase
     /** @return array{string, int} what app:check --json prints in a process of its own, and its exit code */
     private function command(): array
     {
+        return $this->php('$app = new Symfony\Component\Console\Application(); $app->add(new Semitexa\Core\Application\Console\Command\AppCheckCommand());'
+            . '$app->run(new Symfony\Component\Console\Input\ArrayInput(["command" => "app:check", "--json" => true]));');
+    }
+
+    /** @return array{string, int} what $code prints in a process of its own, started in the project, and its exit code */
+    private function php(string $code): array
+    {
         $autoload = (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName();
         self::assertIsString($autoload);
-        $code = 'require ' . var_export(dirname($autoload, 2) . '/autoload.php', true) . ';'
-            . '$app = new Symfony\Component\Console\Application(); $app->add(new Semitexa\Core\Application\Console\Command\AppCheckCommand());'
-            . '$app->run(new Symfony\Component\Console\Input\ArrayInput(["command" => "app:check", "--json" => true]));';
+        $code = 'require ' . var_export(dirname($autoload, 2) . '/autoload.php', true) . ';' . $code;
         $process = proc_open([PHP_BINARY, '-r', $code], [1 => ['pipe', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $this->root);
         self::assertIsResource($process);
         $said = (string) stream_get_contents($pipes[1]);
@@ -311,6 +354,26 @@ final class AppCheckTest extends TestCase
             $this->root . '/' . $this->file($class),
             "<?php\ndeclare(strict_types=1);\nnamespace App\\Modules\\{$this->module}\\Application;\n{$body}\n",
         );
+    }
+
+    /**
+     * What Composer's class map says of the project, which is what the container finds its classes by.
+     *
+     * @param list<string> $written classes of the project's module
+     * @param list<class-string> $packages
+     */
+    private function discovers(array $written, array $packages = []): void
+    {
+        $map = [];
+        foreach ($written as $class) {
+            $map["App\\Modules\\{$this->module}\\Application\\{$class}"] = $this->root . '/' . $this->file($class);
+        }
+        foreach ($packages as $class) {
+            $map[$class] = (new \ReflectionClass($class))->getFileName();
+        }
+        mkdir($this->root . '/vendor/composer', 0o777, true);
+        file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return ' . var_export($map, true) . ';');
+        file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', '<?php return [];');
     }
 
     private function file(string $class): string
