@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Session;
 
 use Semitexa\Core\Log\StaticLoggerBridge;
+use Semitexa\Core\Support\Str;
 
 /**
  * Reads/writes session data to Swoole Table. Used by Session when Redis is not configured.
@@ -13,7 +14,8 @@ use Semitexa\Core\Log\StaticLoggerBridge;
  * write that finds no room reclaims it (tk-swoole-session-table-exhaustion-dos):
  * expired rows are deleted first, then the rows that expire soonest, a bounded
  * number of them. A write that still finds no room throws. All of this runs
- * only when set() fails; a write that fits costs what it did before.
+ * only when set() fails; a write that fits costs what it did before. A session
+ * longer than a row is refused before anything is written ({@see tooLong()}).
  *
  * Every change of a row (a write, a held write, a delete, an eviction) is made
  * under a lock on that row's session id, shared by all workers
@@ -101,8 +103,13 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
             return;
         }
 
+        $json = self::encode($data);
+        $tooLong = self::tooLong($table, $json, $data);
+        if ($tooLong !== null) {
+            throw $tooLong;
+        }
         $row = [
-            self::COLUMN_DATA => self::encode($data),
+            self::COLUMN_DATA => $json,
             self::COLUMN_EXPIRES => self::expiry($lifetimeSeconds),
         ];
 
@@ -127,10 +134,20 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
      */
     public function replaceIfSame(string $sessionId, array $expected, array $data, int $lifetimeSeconds): ?array
     {
-        // Encoded before the lock: it can throw, and it is not a table call.
-        $row = [self::COLUMN_DATA => self::encode($data), self::COLUMN_EXPIRES => self::expiry($lifetimeSeconds)];
+        $table = $this->table ?? SwooleSessionTableHolder::getTable();
+        if ($table === null) {
+            return [];
+        }
+        // Encoded and measured before the lock: these are no table calls.
+        $json = self::encode($data);
+        $tooLong = self::tooLong($table, $json, $data);
+        $row = [self::COLUMN_DATA => $json, self::COLUMN_EXPIRES => self::expiry($lifetimeSeconds)];
 
-        return $this->changeHeld($sessionId, static fn (array $held): ?array => $held === $expected ? $row : null);
+        return $this->changeHeld($sessionId, static fn (array $held): ?array => match (true) {
+            $held !== $expected => null,
+            $tooLong !== null => throw $tooLong,
+            default => $row,
+        });
     }
 
     public function prolongIfHeld(string $sessionId, int $lifetimeSeconds, array $unless): bool
@@ -251,6 +268,44 @@ final class SwooleTableSessionHandler implements HeldSessionWriterInterface
     private static function fingerprint(mixed $data): string
     {
         return hash('xxh3', is_string($data) ? $data : '');
+    }
+
+    /**
+     * Why a row of $table cannot hold this session; null when it can.
+     *
+     * Swoole cuts a string longer than its column and set() answers true. Half
+     * a JSON is no session: the next request read nothing, and the visitor was
+     * signed out, with everything the session held gone
+     * (tk-session-longer-than-its-row-is-lost). Refused before a row is
+     * touched, the session stays what it was.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function tooLong(\Swoole\Table $table, string $json, array $data): ?SessionStoreFullException
+    {
+        $room = SwooleSessionTableHolder::dataBytes($table);
+        if (strlen($json) <= $room) {
+            return null;
+        }
+
+        // For the log: the names of its largest keys, never what is in them.
+        $bytes = [];
+        foreach ($data as $key => $value) {
+            $bytes[$key] = strlen(self::encode([$key => $value])) - 2;
+        }
+        arsort($bytes);
+        $largest = [];
+        foreach (array_slice($bytes, 0, 3, true) as $key => $size) {
+            $largest[] = Str::clip((string) $key, 40) . ' ' . $size;
+        }
+
+        return new SessionStoreFullException(sprintf(
+            'A session of %d bytes does not fit its row in the session table (%d bytes) and was not stored: what this request changed in it is lost, what it held before stays. '
+            . 'Its largest keys, in bytes: %s. Keep less in it, raise SWOOLE_SESSION_MAX_BYTES or configure Redis (REDIS_HOST).',
+            strlen($json),
+            $room,
+            implode(', ', $largest),
+        ));
     }
 
     /** @param array<string, mixed> $data */

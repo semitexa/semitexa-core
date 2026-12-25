@@ -29,6 +29,10 @@ final class SwooleSessionTableHolder
     /** With Redis no session is kept in the table: enough rows for it to exist. */
     private const ROWS_BESIDE_REDIS = 64;
 
+    /** @var \WeakMap<\Swoole\Table, int>|null */
+    #[WorkerState('How long a session a table made here takes; a table does not tell. Set before workers start.')]
+    private static ?\WeakMap $dataBytes = null;
+
     /**
      * A row costs a page of memory before anything is in it, about 20 MB for the default 4096: with
      * Redis the table is made small, unless SWOOLE_SESSION_TABLE_SIZE is set.
@@ -41,8 +45,16 @@ final class SwooleSessionTableHolder
         $table->column('data', \Swoole\Table::TYPE_STRING, $environment->swooleSessionMaxBytes);
         $table->column('expires_at', \Swoole\Table::TYPE_INT, 4);
         $table->create();
+        self::$dataBytes ??= new \WeakMap();
+        self::$dataBytes[$table] = $environment->swooleSessionMaxBytes;
 
         return $table;
+    }
+
+    /** How many bytes of a session a row of $table takes (SWOOLE_SESSION_MAX_BYTES); no limit is known for one made elsewhere. */
+    public static function dataBytes(\Swoole\Table $table): int
+    {
+        return self::$dataBytes[$table] ?? PHP_INT_MAX;
     }
 
     /**

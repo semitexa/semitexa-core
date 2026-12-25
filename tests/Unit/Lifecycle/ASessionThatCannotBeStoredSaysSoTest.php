@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Tests\Unit\Lifecycle;
 
+use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Container\ContainerInterface;
 use Semitexa\Core\Container\RequestScopedContainer;
 use Semitexa\Core\Cookie\CookieJarInterface;
+use Semitexa\Core\Environment;
 use Semitexa\Core\HttpResponse;
 use Semitexa\Core\Lifecycle\RequestLifecycleContext;
 use Semitexa\Core\Lifecycle\SessionPhase;
@@ -18,6 +20,8 @@ use Semitexa\Core\Session\Session;
 use Semitexa\Core\Session\SessionHandlerInterface;
 use Semitexa\Core\Session\SessionInterface;
 use Semitexa\Core\Session\SessionStoreFullException;
+use Semitexa\Core\Session\SwooleSessionTableHolder;
+use Semitexa\Core\Session\SwooleTableSessionHandler;
 use Semitexa\Core\Support\CoroutineLocal;
 use Semitexa\Core\Tenant\DefaultTenantContextStore;
 
@@ -33,6 +37,9 @@ final class ASessionThatCannotBeStoredSaysSoTest extends TestCase
 
     /** @var list<string> */
     private array $errors = [];
+
+    /** @var list<string> what each of the errors gave as its reason */
+    private array $reasons = [];
 
     /** What the worker-wide "last logged" stamp held before the test; put back after it. */
     private int $storeFullLoggedAtBefore = 0;
@@ -147,6 +154,44 @@ final class ASessionThatCannotBeStoredSaysSoTest extends TestCase
         self::assertCount(5, $writes, 'a full table is not written a second time in the same request');
     }
 
+    /**
+     * tk-session-longer-than-its-row-is-lost: a session that outgrew its row was cut in it, and its visitor signed
+     * out. The page is served, the visitor stays who they were, and the log says what grew, not what is in it.
+     */
+    #[Test]
+    #[RequiresPhpExtension('swoole')]
+    public function a_session_that_outgrew_its_row_stays_what_it_was_and_the_log_says_why(): void
+    {
+        $id = str_repeat('a', 32);
+        $rowBefore = getenv('SWOOLE_SESSION_MAX_BYTES');
+        putenv('SWOOLE_SESSION_MAX_BYTES=300');
+        try {
+            $store = new SwooleTableSessionHandler(SwooleSessionTableHolder::createTable(Environment::create()));
+        } finally {
+            putenv($rowBefore === false ? 'SWOOLE_SESSION_MAX_BYTES' : 'SWOOLE_SESSION_MAX_BYTES=' . $rowBefore);
+        }
+        $held = ['user_id' => 7, '__csrf__' => ['value' => 'tok'], '__cookie_until__' => time() + 3600, '__flash__' => []];
+        $store->write($id, $held, 3600);
+        [$phase, $scope] = $this->phase($store);
+        $context = new RequestLifecycleContext(new Request('GET', '/', [], [], [], ['REQUEST_URI' => '/'], ['semitexa_session' => $id, 'XSRF-TOKEN' => 'tok']));
+        $phase->execute($context);
+        $session = $scope->get(SessionInterface::class);
+        self::assertInstanceOf(Session::class, $session);
+        $session->set('note', str_repeat('private ', 50));
+
+        $response = $phase->finalize($context, new HttpResponse('the page'));
+
+        self::assertSame([200, 'the page'], [$response->getStatusCode(), $response->getContent()]);
+        self::assertSame(['Cache-Control' => 'private'], $response->getHeaders(), 'no Set-Cookie: the browser keeps the cookie it has');
+        self::assertSame($held, $store->read($id));
+        self::assertSame(
+            ['A session of 495 bytes does not fit its row in the session table (300 bytes) and was not stored: what this request changed in it is lost, what it held before stays. '
+                . 'Its largest keys, in bytes: note 409, __cookie_until__ 29, __csrf__ 26. Keep less in it, raise SWOOLE_SESSION_MAX_BYTES or configure Redis (REDIS_HOST).'],
+            $this->reasons,
+            'and nothing of what is in it',
+        );
+    }
+
     /** @param \ArrayObject<int, string>|null $writes */
     private function fullStore(?\ArrayObject $writes = null): SessionHandlerInterface
     {
@@ -177,8 +222,9 @@ final class ASessionThatCannotBeStoredSaysSoTest extends TestCase
     private function phase(SessionHandlerInterface $store): array
     {
         $logger = $this->createStub(LoggerInterface::class);
-        $logger->method('error')->willReturnCallback(function (string $message): void {
+        $logger->method('error')->willReturnCallback(function (string $message, array $context = []): void {
             $this->errors[] = $message;
+            $this->reasons[] = is_string($context['message'] ?? null) ? $context['message'] : '';
         });
         $container = new class ($logger) implements ContainerInterface {
             public function __construct(private readonly LoggerInterface $logger)
