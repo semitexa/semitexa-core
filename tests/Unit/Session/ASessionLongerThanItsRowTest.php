@@ -135,12 +135,13 @@ final class ASessionLongerThanItsRowTest extends TestCase
         $this->handler->write(self::ID, ['step' => 1, '__flash__' => []], 600);
         $signIn = Session::open(self::ID, $this->handler, 'semitexa_session', 1800);
         $signIn->regenerate();
-        $signIn->set('user', str_repeat('u', 80));
+        $signIn->set('user', str_repeat('u', 30));
         $longer = Session::open(self::ID, $this->handler, 'semitexa_session', 1800);
         $longer->set('cart', str_repeat('a', 80));
         $longer->save();
 
-        self::assertStringStartsWith('A session of ', self::refusal(static fn () => $signIn->save()));
+        // 153 bytes under the new id at first, which fit; these are the ones with the basket.
+        self::assertStringStartsWith('A session of 243 bytes does not fit its row in the session table (160 bytes)', self::refusal(static fn () => $signIn->save()));
 
         self::assertSame(['step' => 1, 'cart' => str_repeat('a', 80), '__flash__' => []], $this->handler->read(self::ID));
         self::assertSame(1, $this->table->count());

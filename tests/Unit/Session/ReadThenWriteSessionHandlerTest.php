@@ -80,6 +80,15 @@ final class ReadThenWriteSessionHandlerTest extends TestCase
         $late->set('user_id', 8);
         $late->save();
         self::assertEquals(['basket' => new \ArrayObject(['a', 'b']), 'user_id' => 8, '__flash__' => []], $plain->read(self::ID));
+
+        // A message is taken as it was read, whatever the page does with it then.
+        $plain->write(self::ID, ['__flash__' => ['notice' => new \ArrayObject(['Saved'])]]);
+        $page = Session::open(self::ID, $plain, 'semitexa_session');
+        $notice = $page->getFlash('notice');
+        self::assertInstanceOf(\ArrayObject::class, $notice);
+        $notice->append('processed');
+        $page->save();
+        self::assertSame(['__flash__' => []], $plain->read(self::ID));
     }
 
     /** A handler of your own may keep what serialize() refuses: such a session is compared too, not failed over it. */

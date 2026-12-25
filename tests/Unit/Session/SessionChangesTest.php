@@ -124,6 +124,19 @@ final class SessionChangesTest extends TestCase
         self::assertSame(['notice' => $another], $changes->over(['__flash__' => ['notice' => $another]])['__flash__']);
     }
 
+    /** The page has the object it was given, and may change it. The message it took is the one the store gave. */
+    #[Test]
+    public function a_message_is_taken_as_it_was_read(): void
+    {
+        $message = new \ArrayObject(['Saved']);
+        $changes = new SessionChanges();
+        $changes->takeMessage('notice', $message);
+        $message->append('processed');
+
+        self::assertSame([], $changes->over(['__flash__' => ['notice' => new \ArrayObject(['Saved'])]])['__flash__']);
+        self::assertSame(['notice' => $message], $changes->over(['__flash__' => ['notice' => $message]])['__flash__'], 'this one was left by somebody since');
+    }
+
     /** The request that shows a message may leave the next one under the same name, the same words included. */
     #[Test]
     public function a_message_taken_and_left_again_is_there(): void

@@ -29,7 +29,7 @@ final class SessionChanges
     private array $removed = [];
     /** @var array<string, mixed> the messages left for a later request */
     private array $left = [];
-    /** @var array<string, mixed> the messages taken, as they were read */
+    /** @var array<string, mixed> the messages taken, each by its {@see mark()} */
     private array $taken = [];
     private bool $cleared = false;
 
@@ -58,7 +58,7 @@ final class SessionChanges
 
     public function takeMessage(string $key, mixed $message): void
     {
-        $this->taken[$key] = $message;
+        $this->taken[$key] = self::mark($message);
     }
 
     public function none(): bool
@@ -76,9 +76,9 @@ final class SessionChanges
     {
         $held = $this->cleared ? [] : $held;
         $messages = is_array($held[self::MESSAGES] ?? null) ? $held[self::MESSAGES] : [];
-        foreach ($this->taken as $key => $message) {
+        foreach ($this->taken as $key => $mark) {
             // Only the one that was read: another one left there since is still to be shown.
-            if (array_key_exists($key, $messages) && self::same($messages[$key], $message)) {
+            if (array_key_exists($key, $messages) && self::mark($messages[$key]) === $mark) {
                 unset($messages[$key]);
             }
         }
@@ -89,18 +89,24 @@ final class SessionChanges
         return $data;
     }
 
-    /**
-     * Whether two reads of the store gave the same. A handler may give objects
-     * (one that stores with serialize()), and those of two reads are never
-     * identical. What serialize() refuses, a closure, is the same only when it
-     * is identical.
-     */
+    /** Whether two reads of the store gave the same. */
     public static function same(mixed $read, mixed $other): bool
     {
+        return self::mark($read) === self::mark($other);
+    }
+
+    /**
+     * What a value is known by: its text. A handler may give objects (one that
+     * stores with serialize()). Those of two reads are never identical, and the
+     * page may change the one it was given. What serialize() refuses, a
+     * closure, is known by itself.
+     */
+    private static function mark(mixed $value): mixed
+    {
         try {
-            return $read === $other || serialize($read) === serialize($other);
+            return serialize($value);
         } catch (\Throwable) {
-            return false;
+            return $value;
         }
     }
 }
