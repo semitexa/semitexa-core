@@ -14,11 +14,11 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * Checks an app's code before it is started: files parse, classes load, the container builds,
- * handlers, routes and templates hold together. Needs no database, no Redis and no network, and
+ * apps, handlers, routes and templates hold together. Needs no database, no Redis and no network, and
  * starts no other program, so it runs where a site's code is only being looked at. bin/semitexa
  * runs it without the container ({@see AppCheck}): an app that cannot start is what it is for.
  */
-#[AsCommand(name: 'app:check', description: 'Check the app\'s code with no database and no network: syntax, classes, container, handlers, routes, templates. Every problem names its file and line.')]
+#[AsCommand(name: 'app:check', description: 'Check the app\'s code with no database and no network: syntax, classes, container, apps, handlers, routes, templates. Every problem names its file and line.')]
 final class AppCheckCommand extends Command
 {
     protected function configure(): void

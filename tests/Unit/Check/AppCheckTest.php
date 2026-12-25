@@ -10,6 +10,7 @@ use Semitexa\Core\Application\Service\Check\AppCheck;
 use Semitexa\Core\Application\Service\Check\AppProblem;
 use Semitexa\Core\Container\Exception\InjectionException;
 use Semitexa\Core\Discovery\BootDiagnostics;
+use Semitexa\Core\Tool\AppCatalog;
 
 /**
  * app:check says what is wrong with an app's code, with the file and the line, where the app
@@ -67,6 +68,7 @@ final class AppCheckTest extends TestCase
         self::assertSame([['syntax', $this->file('A'), 5], ['syntax', $this->file('B'), 6]], self::places($report));
         self::assertSame('failed', $report['checks']['syntax']);
         self::assertSame('skipped: fix the problems above first', $report['checks']['container']);
+        self::assertSame('skipped: fix the problems above first', $report['checks']['apps']);
         self::assertSame('skipped: fix the problems above first', $report['checks']['lint:handlers']);
     }
 
@@ -234,6 +236,27 @@ final class AppCheckTest extends TestCase
         self::assertSame(["src/modules/{$linked}/src/Near.php", 5], [$problems[0]->file, $problems[0]->line]);
     }
 
+    /** The class loads and the container builds: only what reads the attributes can say this. */
+    #[Test]
+    public function what_the_code_says_of_an_app_wrongly_is_the_apps_problem_and_a_packages_is_not(): void
+    {
+        $this->write('Orders', "use Semitexa\\Core\\Tool\\{AppWindow, AsApp};\n\n#[AsApp(name: 'orders', title: 'Orders', entry: '/orders')]\n#[AppWindow('record', buttons: ['delete'])]\nfinal class Orders {}");
+        $this->write('OrdersArchive', "#[\\Semitexa\\Core\\Tool\\AsApp(name: 'orders-archive', title: 'Archive', entry: '/orders?archive=1')]\nfinal class OrdersArchive {}");
+        $this->write('Bad', 'final class Bad extends \App\Nowhere {}');
+        $check = new AppCheck($this->root);
+        $check->run(); // makes the module's classes loadable
+        /** @var array{class-string, class-string} $classes */
+        $classes = ["App\\Modules\\{$this->module}\\Application\\Orders", "App\\Modules\\{$this->module}\\Application\\OrdersArchive"];
+
+        /** @var list<AppProblem> $problems */
+        $problems = (new \ReflectionMethod($check, 'appProblems'))->invoke($check, new AppCatalog(classes: [CheckedPackageClass::class, ...$classes]));
+
+        // The two share an entry path too, which is no mistake by itself: each route there may say whose it is.
+        self::assertCount(1, $problems);
+        self::assertSame(['apps', $this->file('Orders'), 8], [$problems[0]->check, $problems[0]->file, $problems[0]->line]);
+        self::assertSame("{$classes[0]} has an #[AppWindow] that cannot be read: a window has no button \"delete\", only save, reset, cancel.", $problems[0]->message);
+    }
+
     /** PHP ends the process on this one; the command still answers, as JSON on stdout, and fails. */
     #[Test]
     public function an_error_nothing_can_catch_is_still_a_report(): void
@@ -313,4 +336,10 @@ final class AppCheckTest extends TestCase
     {
         return array_map(static fn (array $problem): array => [$problem['check'], $problem['file'], $problem['line']], $report['problems']);
     }
+}
+
+/** Outside of the project the check is about, as a package's class is. */
+#[\Semitexa\Core\Tool\AppWindow('record')]
+final class CheckedPackageClass
+{
 }

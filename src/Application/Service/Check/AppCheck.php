@@ -10,13 +10,15 @@ use Semitexa\Core\Console\Application;
 use Semitexa\Core\Container\Exception\InjectionException;
 use Semitexa\Core\Discovery\BootDiagnostics;
 use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Tool\AppCatalog;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 
 /**
  * What {@see \Semitexa\Core\Application\Console\Command\AppCheckCommand} runs, in the order a
- * problem hides the next one: the files parse, their classes load, the container builds, then the
- * lints that ask it. It asks no database, no Redis and no network, and runs no console listener.
+ * problem hides the next one: the files parse, their classes load, the container builds, what the
+ * code says of its apps and their windows holds, then the lints that ask the container. It asks no
+ * database, no Redis and no network, and runs no console listener.
  * Loading a class runs what its file does outside the class, and building the container runs the
  * constructors of its services, as every start does: this is no sandbox for code nobody trusts.
  */
@@ -95,6 +97,9 @@ final class AppCheck
             return;
         }
         $this->finish('container', $this->bootProblems());
+
+        $this->running = 'apps';
+        $this->finish('apps', $this->appProblems(new AppCatalog()));
 
         foreach (self::LINTS as $lint) {
             $this->running = $lint;
@@ -208,6 +213,22 @@ final class AppCheck
                 ? new AppProblem('container', $message, $at->file, $at->line)
                 : $this->located('container', $message);
             // A package's own skip (an optional part this install lacks) is not the app's problem.
+            if ($problem->file !== null && str_starts_with($problem->file, 'src/')) {
+                $problems[] = $problem;
+            }
+        }
+
+        return $problems;
+    }
+
+    /** @return list<AppProblem> an #[AsApp], a #[PartOfApp] or an #[AppWindow] that does not hold */
+    private function appProblems(AppCatalog $apps): array
+    {
+        $problems = [];
+        // Two apps may share an entry path, with a #[PartOfApp] on every route there.
+        foreach (array_diff_assoc($apps->problems(), $apps->sharedEntries()) as $class => $why) {
+            $problem = $this->located('apps', $why, $class);
+            // A package may be part of an app this install lacks: that is not the app's problem.
             if ($problem->file !== null && str_starts_with($problem->file, 'src/')) {
                 $problems[] = $problem;
             }
@@ -337,7 +358,7 @@ final class AppCheck
 
     private function notRun(string $from, string $why): void
     {
-        foreach (['classes', $from, ...self::LINTS] as $check) {
+        foreach (['classes', $from, 'apps', ...self::LINTS] as $check) {
             $this->checks[$check] ??= 'skipped: ' . $why;
         }
     }
