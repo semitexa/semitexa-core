@@ -27,7 +27,7 @@ final class AppSecretDoctorCheck implements DoctorCheckInterface
         );
     }
 
-    public static function verdict(string $appEnv, string $secret): DoctorResult
+    public static function verdict(string $appEnv, #[\SensitiveParameter] string $secret): DoctorResult
     {
         $development = in_array($appEnv, ['dev', 'test'], true);
 

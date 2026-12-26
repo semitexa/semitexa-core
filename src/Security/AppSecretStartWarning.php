@@ -32,7 +32,7 @@ final class AppSecretStartWarning
      *
      * @param string $appEnv APP_ENV, trimmed and lower-cased
      */
-    public static function message(string $appEnv, string $secret): ?string
+    public static function message(string $appEnv, #[\SensitiveParameter] string $secret): ?string
     {
         if ($secret !== '' || in_array($appEnv, ['dev', 'test'], true)) {
             return null;

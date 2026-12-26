@@ -18,7 +18,7 @@ interface EncrypterInterface
      * token decrypts only under the context it was made with, so one handed
      * out for one purpose cannot be passed off as another's.
      */
-    public function encrypt(string $plaintext, string $context = ''): string;
+    public function encrypt(#[\SensitiveParameter] string $plaintext, string $context = ''): string;
 
     /** @throws DecryptionException when the token was changed, made with another secret or another context, or is not a token at all */
     public function decrypt(string $token, string $context = ''): string;

@@ -48,7 +48,7 @@ final class AppSecret
     }
 
     /** A 32-byte key for one purpose, from one secret. */
-    public static function derive(string $secret, string $purpose): string
+    public static function derive(#[\SensitiveParameter] string $secret, string $purpose): string
     {
         return hash_hmac('sha256', 'semitexa.' . $purpose, $secret, true);
     }

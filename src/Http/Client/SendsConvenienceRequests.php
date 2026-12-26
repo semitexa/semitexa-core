@@ -8,7 +8,7 @@ namespace Semitexa\Core\Http\Client;
 trait SendsConvenienceRequests
 {
     /** @param array<string, string> $headers */
-    public function get(string $url, array $headers = [], ?HttpCallOptions $options = null): HttpResponse
+    public function get(string $url, #[\SensitiveParameter] array $headers = [], ?HttpCallOptions $options = null): HttpResponse
     {
         return $this->send(HttpRequest::make('GET', $url)->withHeaders($headers), $options);
     }
@@ -17,7 +17,7 @@ trait SendsConvenienceRequests
      * @param array<mixed>|\JsonSerializable $body
      * @param array<string, string> $headers
      */
-    public function postJson(string $url, array|\JsonSerializable $body, array $headers = [], ?HttpCallOptions $options = null): HttpResponse
+    public function postJson(string $url, #[\SensitiveParameter] array|\JsonSerializable $body, #[\SensitiveParameter] array $headers = [], ?HttpCallOptions $options = null): HttpResponse
     {
         $request = HttpRequest::make('POST', $url)
             // The defaults first, then the caller's, which replace them in any
@@ -33,7 +33,7 @@ trait SendsConvenienceRequests
      * @param array<string, string> $fields
      * @param array<string, string> $headers
      */
-    public function postForm(string $url, array $fields, array $headers = [], ?HttpCallOptions $options = null): HttpResponse
+    public function postForm(string $url, #[\SensitiveParameter] array $fields, #[\SensitiveParameter] array $headers = [], ?HttpCallOptions $options = null): HttpResponse
     {
         $request = HttpRequest::make('POST', $url)
             ->withHeaders(['Content-Type' => 'application/x-www-form-urlencoded'])
