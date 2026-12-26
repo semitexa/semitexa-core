@@ -47,7 +47,7 @@ final class FakeHttpClient implements HttpClientInterface
         return $this;
     }
 
-    public function send(HttpRequest $request, ?HttpCallOptions $options = null): HttpResponse
+    public function send(#[\SensitiveParameter] HttpRequest $request, ?HttpCallOptions $options = null): HttpResponse
     {
         $options ??= new HttpCallOptions();
         $this->sent[] = ['request' => $request, 'options' => $options];
@@ -116,7 +116,7 @@ final class FakeHttpClient implements HttpClientInterface
         $this->sent = [];
     }
 
-    private function route(HttpRequest $request): HttpResponse|HttpTransportException|null
+    private function route(#[\SensitiveParameter] HttpRequest $request): HttpResponse|HttpTransportException|null
     {
         foreach ($this->routes as $route) {
             if (($route['method'] === '*' || $route['method'] === $request->method) && preg_match($route['pattern'], $request->url) === 1) {

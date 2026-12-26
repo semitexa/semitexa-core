@@ -23,7 +23,7 @@ final class SodiumEncrypter implements EncrypterInterface
     private ?array $secrets = null;
 
     /** @param list<string> $previous */
-    public static function withSecrets(string $current, array $previous = []): self
+    public static function withSecrets(#[\SensitiveParameter] string $current, #[\SensitiveParameter] array $previous = []): self
     {
         $encrypter = new self();
         $encrypter->secrets = [$current, ...$previous];
@@ -31,7 +31,7 @@ final class SodiumEncrypter implements EncrypterInterface
         return $encrypter;
     }
 
-    public function encrypt(string $plaintext, string $context = ''): string
+    public function encrypt(#[\SensitiveParameter] string $plaintext, string $context = ''): string
     {
         $nonce = random_bytes(SODIUM_CRYPTO_SECRETBOX_NONCEBYTES);
         $cipher = sodium_crypto_secretbox($plaintext, $nonce, self::key($this->secrets()[0], $context));
@@ -67,7 +67,7 @@ final class SodiumEncrypter implements EncrypterInterface
      * context goes into the key, and a token opens under its own context only.
      * No context is the key every token had before contexts existed.
      */
-    private static function key(string $secret, string $context): string
+    private static function key(#[\SensitiveParameter] string $secret, string $context): string
     {
         return AppSecret::derive($secret, $context === '' ? self::PURPOSE : self::PURPOSE . ':' . $context);
     }

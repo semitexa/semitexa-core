@@ -40,7 +40,7 @@ final class UrlSigner
     protected TenantContextStoreInterface $tenants;
 
     /** @param list<string> $previous */
-    public static function withSecrets(string $current, array $previous = []): self
+    public static function withSecrets(#[\SensitiveParameter] string $current, #[\SensitiveParameter] array $previous = []): self
     {
         $signer = new self();
         $signer->secrets = [$current, ...$previous];
@@ -143,7 +143,7 @@ final class UrlSigner
     }
 
     /** @param array<array-key, mixed> $query */
-    private function signature(string $secret, string $path, array $query): string
+    private function signature(#[\SensitiveParameter] string $secret, string $path, array $query): string
     {
         // The path as the router matches it: raw, never decoded. Routing tells
         // `/files/%61dmin` from `/files/admin`, `a%2Fb` from `a/b` and from

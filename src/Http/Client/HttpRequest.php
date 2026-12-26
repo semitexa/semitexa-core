@@ -8,6 +8,9 @@ namespace Semitexa\Core\Http\Client;
  * One outbound request. The method is upper-cased; header names keep their
  * case and a replacement matches any case. A CR, LF or NUL in a header — or a
  * colon in its name — is refused: it would write a header of its own.
+ *
+ * Headers and body can carry a key, so wherever a request is given they are
+ * marked as sensitive: a trace of a failed call does not show them.
  */
 final readonly class HttpRequest
 {
@@ -19,8 +22,8 @@ final readonly class HttpRequest
     public function __construct(
         string $method,
         public string $url,
-        public array $headers = [],
-        public string $body = '',
+        #[\SensitiveParameter] public array $headers = [],
+        #[\SensitiveParameter] public string $body = '',
     ) {
         $this->method = strtoupper($method);
         // D: without it `$` matches before a final newline, and "GET\n" passed.
@@ -37,7 +40,7 @@ final readonly class HttpRequest
         return new self($method, $url);
     }
 
-    public function withHeader(string $name, string $value): self
+    public function withHeader(string $name, #[\SensitiveParameter] string $value): self
     {
         $headers = $this->headers;
         foreach (array_keys($headers) as $existing) {
@@ -51,7 +54,7 @@ final readonly class HttpRequest
     }
 
     /** @param array<string, string> $headers */
-    public function withHeaders(array $headers): self
+    public function withHeaders(#[\SensitiveParameter] array $headers): self
     {
         $request = $this;
         foreach ($headers as $name => $value) {
@@ -61,13 +64,13 @@ final readonly class HttpRequest
         return $request;
     }
 
-    public function withBody(string $body): self
+    public function withBody(#[\SensitiveParameter] string $body): self
     {
         return new self($this->method, $this->url, $this->headers, $body);
     }
 
     /** @param list<string> $values */
-    private static function assertHeader(string $name, array $values): void
+    private static function assertHeader(string $name, #[\SensitiveParameter] array $values): void
     {
         if ($name === '' || preg_match('/[\x00-\x20:\x7f]/', $name) === 1) {
             throw new \InvalidArgumentException(sprintf('"%s" is not a header name.', addcslashes($name, "\0..\37")));

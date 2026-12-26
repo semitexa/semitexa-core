@@ -67,7 +67,7 @@ final class CurlHttpClient implements HttpClientInterface
         return $client;
     }
 
-    public function send(HttpRequest $request, ?HttpCallOptions $options = null): HttpResponse
+    public function send(#[\SensitiveParameter] HttpRequest $request, ?HttpCallOptions $options = null): HttpResponse
     {
         $options ??= new HttpCallOptions();
         if ($options->followRedirects && $options->pinnedResolve !== []) {
@@ -100,7 +100,7 @@ final class CurlHttpClient implements HttpClientInterface
         return $response;
     }
 
-    private function sendFollowing(HttpRequest $request, HttpCallOptions $options): HttpResponse
+    private function sendFollowing(#[\SensitiveParameter] HttpRequest $request, HttpCallOptions $options): HttpResponse
     {
         for ($hop = 0; ; $hop++) {
             $response = $this->sendRetrying($request, $options, $hop);
@@ -115,7 +115,7 @@ final class CurlHttpClient implements HttpClientInterface
         }
     }
 
-    private function sendRetrying(HttpRequest $request, HttpCallOptions $options, int $hop = 0): HttpResponse
+    private function sendRetrying(#[\SensitiveParameter] HttpRequest $request, HttpCallOptions $options, int $hop = 0): HttpResponse
     {
         // Every hop, a redirect's too: a preview must not reach the outside through a host it
         // was allowed to call (tk-preview-mode-core).
@@ -149,7 +149,7 @@ final class CurlHttpClient implements HttpClientInterface
         }
     }
 
-    private function once(HttpRequest $request, HttpCallOptions $options, bool &$forwarded): HttpResponse
+    private function once(#[\SensitiveParameter] HttpRequest $request, HttpCallOptions $options, bool &$forwarded): HttpResponse
     {
         if (!function_exists('curl_init')) {
             throw new \LogicException('The HTTP client needs the curl extension (ext-curl).');
@@ -263,7 +263,13 @@ final class CurlHttpClient implements HttpClientInterface
 
         $handle = curl_init();
         try {
-            curl_setopt_array($handle, $curlOptions);
+            try {
+                curl_setopt_array($handle, $curlOptions);
+            } catch (\Throwable $e) {
+                // An address with a NUL byte, for one. This exception's trace holds the options, the headers
+                // and the body among them, so it goes no further, not as a previous one either.
+                throw new HttpTransportException(HttpTransportKind::Protocol, $request->method, $request->url, $e->getMessage());
+            }
             self::configureTheHook($handle, $request->url);
             $ok = curl_exec($handle);
             $httpCode = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
@@ -371,7 +377,7 @@ final class CurlHttpClient implements HttpClientInterface
         return $origin . '/' . $first . (count($segments) > 1 ? '/…' : '');
     }
 
-    private static function redirected(HttpRequest $request, int $status, string $location, HttpCallOptions $options): HttpRequest
+    private static function redirected(#[\SensitiveParameter] HttpRequest $request, int $status, string $location, HttpCallOptions $options): HttpRequest
     {
         $next = self::resolveUrl($request->url, $location);
         $scheme = strtolower((string) parse_url($next, PHP_URL_SCHEME));
@@ -429,7 +435,7 @@ final class CurlHttpClient implements HttpClientInterface
      * sent. The one exception: a host named in PREVIEW_ALLOWED_HOSTS, in a preview process
      * outside any replay scope (the preview's own stub services); a replay sends nothing.
      */
-    private static function refuseInSandbox(HttpRequest $request, int $hop): void
+    private static function refuseInSandbox(#[\SensitiveParameter] HttpRequest $request, int $hop): void
     {
         if (!SandboxGuard::isActive()) {
             return;
@@ -526,7 +532,7 @@ final class CurlHttpClient implements HttpClientInterface
     }
 
     /** A body the server encoded although we asked for identity, inflated no further than the cap. */
-    private static function decoded(string $body, ?string $encoding, int $max, HttpRequest $request, bool $truncate = false): string
+    private static function decoded(#[\SensitiveParameter] string $body, ?string $encoding, int $max, #[\SensitiveParameter] HttpRequest $request, bool $truncate = false): string
     {
         $encoding = strtolower(trim((string) $encoding));
         if ($body === '' || $encoding === '' || $encoding === 'identity') {
@@ -562,7 +568,7 @@ final class CurlHttpClient implements HttpClientInterface
      * for. Inflated a piece at a time, so nothing past the cap is ever held;
      * a body the write callback already cut short inflates as far as it goes.
      */
-    private static function inflatedUpTo(string $body, string $encoding, int $max, HttpRequest $request): string
+    private static function inflatedUpTo(#[\SensitiveParameter] string $body, string $encoding, int $max, #[\SensitiveParameter] HttpRequest $request): string
     {
         $modes = $encoding === 'deflate' ? [ZLIB_ENCODING_DEFLATE, ZLIB_ENCODING_RAW] : [ZLIB_ENCODING_GZIP];
         foreach ($modes as $mode) {
