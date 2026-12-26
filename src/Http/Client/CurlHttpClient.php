@@ -263,7 +263,13 @@ final class CurlHttpClient implements HttpClientInterface
 
         $handle = curl_init();
         try {
-            curl_setopt_array($handle, $curlOptions);
+            try {
+                curl_setopt_array($handle, $curlOptions);
+            } catch (\Throwable $e) {
+                // An address with a NUL byte, for one. This exception's trace holds the options, the headers
+                // and the body among them, so it goes no further, not as a previous one either.
+                throw new HttpTransportException(HttpTransportKind::Protocol, $request->method, $request->url, $e->getMessage());
+            }
             self::configureTheHook($handle, $request->url);
             $ok = curl_exec($handle);
             $httpCode = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);

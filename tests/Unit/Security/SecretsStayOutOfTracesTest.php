@@ -65,6 +65,23 @@ final class SecretsStayOutOfTracesTest extends TestCase
         self::assertSame([], array_filter($shown, static fn (string $trace): bool => str_contains($trace, self::KEY) || str_contains($trace, self::TEXT)));
     }
 
+    /** PHP's own functions mark nothing: what curl and json_encode() are given stands in the trace of what they throw. */
+    #[Test]
+    public function a_request_that_could_not_be_made_is_not_in_the_trace(): void
+    {
+        $headers = ['x-api-key' => self::KEY];
+        $played = new FakeHttpClient();
+        $shown = [
+            'an address curl does not take' => self::traceOf(static fn (): HttpResponse => (new CurlHttpClient())->send(HttpRequest::make('POST', "http://127.0.0.1:1/\0")->withHeaders($headers)->withBody(self::TEXT)), HttpTransportException::class),
+            'a body that is no JSON' => self::traceOf(static fn (): HttpResponse => (new CurlHttpClient())->postJson('http://127.0.0.1:1/', [self::TEXT, "\xFF"], $headers), \JsonException::class),
+            'the same, played' => self::traceOf(static fn (): HttpResponse => $played->postJson('http://127.0.0.1:1/', [self::TEXT, "\xFF"], $headers), \JsonException::class),
+        ];
+
+        self::assertSame(array_keys($shown), array_keys(array_filter($shown, static fn (string $trace): bool => str_contains($trace, 'SensitiveParameterValue'))));
+        self::assertSame([], array_filter($shown, static fn (string $trace): bool => str_contains($trace, self::KEY) || str_contains($trace, self::TEXT)));
+        self::assertSame([], $played->recorded(), 'a request without its body is not sent');
+    }
+
     /** What the calls above do not reach: a function added later that is given a secret, or a request, has to say so too. */
     #[Test]
     public function whatever_is_given_a_secret_is_marked(): void
@@ -94,7 +111,7 @@ final class SecretsStayOutOfTracesTest extends TestCase
     }
 
     /**
-     * What the trace says of the calls below this test.
+     * What the trace says of the calls below this test, and of what the exception was made of.
      *
      * @param class-string<\Throwable> $thrown
      */
@@ -105,9 +122,13 @@ final class SecretsStayOutOfTracesTest extends TestCase
             $failing();
         } catch (\Throwable $e) {
             self::assertInstanceOf($thrown, $e);
-            $own = array_search(self::class, array_map(static fn (array $call): string => $call['class'] ?? '', $e->getTrace()), true);
+            $shown = '';
+            for ($one = $e; $one !== null; $one = $one->getPrevious()) {
+                $own = array_search(self::class, array_map(static fn (array $call): string => $call['class'] ?? '', $one->getTrace()), true);
+                $shown .= print_r(\array_slice($one->getTrace(), 0, (int) $own), true);
+            }
 
-            return print_r(\array_slice($e->getTrace(), 0, (int) $own), true);
+            return $shown;
         } finally {
             ini_set('zend.exception_ignore_args', $before);
         }
