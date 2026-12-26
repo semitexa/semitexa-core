@@ -125,7 +125,8 @@ final class RouteOverrideChain
      * $takenOver are the payloads of packages whose route an app has with one of
      * its own, declared or not: what the package bound to them may rest. An
      * update that brings a route must not stop an app that answers there already,
-     * with the same methods or with more ({@see coveredByTheApp()}).
+     * with the same methods or with more ({@see coveredByTheApp()}). Two packages
+     * that compete are refused all the same, whoever answers.
      *
      * @param array<string, list<RouteCandidate>> $byRoute bucket key => candidates
      * @return array{winners: list<RouteCandidate>, shadowedBy: array<string, string>, takenOver: list<string>, reports: list<string>}
@@ -133,13 +134,17 @@ final class RouteOverrideChain
     public static function elect(array $byRoute): array
     {
         $winners = [];
+        $ofPackages = []; // as they would be without the app
         $shadowedBy = [];
         $takenOver = [];
         $reports = [];
         $coveredBy = self::coveredByTheApp($byRoute);
         foreach ($byRoute as $key => $candidates) {
+            $ofPackage = self::select(array_values(array_filter($candidates, static fn (array $c): bool => $c['priority'] <= SourceOrigin::PRIORITY_PACKAGE)));
+            if ($ofPackage !== null) {
+                $ofPackages[$key] = $ofPackage;
+            }
             if (isset($coveredBy[$key])) {
-                self::select($candidates); // two packages that compete are refused, whoever answers
                 continue;
             }
             $covered = array_merge(...array_values(array_intersect_key($byRoute, array_flip(array_keys($coveredBy, $key, true)))));
@@ -175,8 +180,9 @@ final class RouteOverrideChain
         }
 
         $conflicts = self::crossBucketConflicts($winners);
-        if ($conflicts['refuse'] !== []) {
-            throw new ConfigurationException(implode("\n", $conflicts['refuse']));
+        $refuse = array_unique([...$conflicts['refuse'], ...self::crossBucketConflicts($ofPackages)['refuse']]);
+        if ($refuse !== []) {
+            throw new ConfigurationException(implode("\n", $refuse));
         }
 
         return ['winners' => array_values($winners), 'shadowedBy' => $shadowedBy, 'takenOver' => $takenOver, 'reports' => [...$reports, ...$conflicts['report']]];

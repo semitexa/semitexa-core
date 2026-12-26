@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Unit\Discovery;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Attribute\RouteExposure;
 use Semitexa\Core\Discovery\RouteOverrideChain;
@@ -300,6 +301,38 @@ final class RouteOverrideChainConflictTest extends TestCase
             ['Other\\Items', self::INSTALLED, ['POST']],
             ['App\\Items', self::APP, ['GET', 'POST']],
         ]));
+    }
+
+    /**
+     * @param list<string> $methods the app's: more than either package has, or those of the second one
+     */
+    #[Test]
+    #[TestWith([['GET', 'POST', 'DELETE']])]
+    #[TestWith([['GET', 'POST']])]
+    public function two_packages_that_share_a_method_are_refused_under_an_app_too(array $methods): void
+    {
+        $there = $this->byRoute([
+            ['Vendor\\Send', self::INSTALLED, ['POST']],
+            ['Other\\Items', self::PACKAGE, ['GET', 'POST']],
+            ['App\\Items', self::APP, $methods],
+        ]);
+
+        try {
+            RouteOverrideChain::elect($there);
+            self::fail('The app starts though two packages have POST.');
+        } catch (ConfigurationException $refused) {
+            // Said once, and of them: the app has nothing to mend in its own.
+            self::assertSame('/items answers POST in two payloads, Vendor\\Send (src/Send.php) and Other\\Items (src/Items.php): only the first registered is ever reached. Give them disjoint methods, or merge them into one payload.', $refused->getMessage());
+        }
+    }
+
+    #[Test]
+    public function two_packages_are_refused_once_without_an_app(): void
+    {
+        $this->expectException(ConfigurationException::class);
+        $this->expectExceptionMessageMatches('{^/items answers POST in two payloads, Vendor\\\\Send [^\n]+$}D');
+
+        RouteOverrideChain::elect($this->byRoute([['Vendor\\Send', self::INSTALLED, ['POST']], ['Other\\Items', self::PACKAGE, ['GET', 'POST']]]));
     }
 
     /** @param list<array{string, int, list<string>, 3?: list<string>}> $there */
