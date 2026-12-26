@@ -35,7 +35,7 @@ abstract class AbstractPayloadRoute
     public function __construct(
         ?string $doc = null,
         public ?string $base = null,
-        /** Class name of the Request this one overrides (strict chain: only current head can be overridden). */
+        /** Class name of the Request this one overrides (strict chain: only current head can be overridden). An app's need not extend a package's: the package's handlers rest then. */
         public ?string $overrides = null,
         public ?string $path = null,
         /** @var list<string>|null */

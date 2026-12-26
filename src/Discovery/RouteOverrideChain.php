@@ -65,8 +65,8 @@ final class RouteOverrideChain
      * $shadowed so the boot can say so.
      *
      * @param list<RouteCandidate> $candidates
-     * @param list<array{winner: RouteCandidate, shadowed: RouteCandidate}> $shadowed
-     * @param-out list<array{winner: RouteCandidate, shadowed: RouteCandidate}> $shadowed
+     * @param list<array{winner: RouteCandidate, shadowed: RouteCandidate, head: string}> $shadowed head: the one the winner would have to override
+     * @param-out list<array{winner: RouteCandidate, shadowed: RouteCandidate, head: string}> $shadowed
      * @return RouteCandidate|null
      */
     public static function select(array $candidates, array &$shadowed = []): ?array
@@ -92,7 +92,7 @@ final class RouteOverrideChain
                         );
                     }
                     foreach ($chain as $member) {
-                        $shadowed[] = ['winner' => $c, 'shadowed' => $member];
+                        $shadowed[] = ['winner' => $c, 'shadowed' => $member, 'head' => $head['class']];
                     }
                 }
                 $head = $c;
@@ -122,15 +122,35 @@ final class RouteOverrideChain
      * One winner per bucket, then the cross-bucket check. Refusals throw;
      * shadowed payloads and same-shape paths come back as reports.
      *
+     * $takenOver are the payloads of packages whose route an app has with one of
+     * its own, declared or not: what the package bound to them may rest. An
+     * update that brings a route must not stop an app that answers there already,
+     * with the same methods or with more ({@see coveredByTheApp()}).
+     *
      * @param array<string, list<RouteCandidate>> $byRoute bucket key => candidates
-     * @return array{winners: list<RouteCandidate>, shadowedBy: array<string, string>, reports: list<string>}
+     * @return array{winners: list<RouteCandidate>, shadowedBy: array<string, string>, takenOver: list<string>, reports: list<string>}
      */
     public static function elect(array $byRoute): array
     {
         $winners = [];
         $shadowedBy = [];
+        $takenOver = [];
         $reports = [];
+        $coveredBy = self::coveredByTheApp($byRoute);
         foreach ($byRoute as $key => $candidates) {
+            if (isset($coveredBy[$key])) {
+                self::select($candidates); // two packages that compete are refused, whoever answers
+                continue;
+            }
+            $covered = array_merge(...array_values(array_intersect_key($byRoute, array_flip(array_keys($coveredBy, $key, true)))));
+            $meant = false;
+            foreach ($candidates as $i => $candidate) {
+                // The chain below knows one bucket: said of a payload beside it, overrides only means that this was meant.
+                if (in_array($candidate['overrides'], array_column($covered, 'class'), true)) {
+                    $candidates[$i]['overrides'] = null;
+                    $meant = true;
+                }
+            }
             $shadowed = [];
             $selected = self::select($candidates, $shadowed);
             if ($selected === null) {
@@ -140,7 +160,16 @@ final class RouteOverrideChain
                 // The route's final owner, not the candidate that first replaced
                 // this one: it may have lost the route in turn.
                 $shadowedBy[$pair['shadowed']['class']] = $selected['class'];
-                $reports[] = "{$pair['winner']['class']} ({$pair['winner']['file']}) replaces {$pair['shadowed']['class']} ({$pair['shadowed']['file']}) on the same route without declaring overrides: {$pair['shadowed']['class']} is never reached.";
+                $reports[] = "{$pair['winner']['class']} ({$pair['winner']['file']}) replaces {$pair['shadowed']['class']} ({$pair['shadowed']['file']}) on the same route without declaring overrides: {$pair['shadowed']['class']} is never reached. If that is meant, say overrides: {$pair['head']}::class on {$pair['winner']['class']}.";
+            }
+            foreach ($meant ? [] : $covered as $lost) {
+                $reports[] = "{$selected['class']} ({$selected['file']}) answers in place of {$lost['class']} ({$lost['file']}) on the same path, for every method and tenant that one has: {$lost['class']} is never reached. If that is meant, say overrides: {$lost['class']}::class on {$selected['class']}.";
+            }
+            foreach ([...$candidates, ...$covered] as $candidate) {
+                if ($selected['priority'] > SourceOrigin::PRIORITY_PACKAGE && $candidate['priority'] <= SourceOrigin::PRIORITY_PACKAGE) {
+                    $takenOver[] = $candidate['class'];
+                    $shadowedBy[$candidate['class']] = $selected['class'];
+                }
             }
             $winners[$key] = $selected;
         }
@@ -150,13 +179,57 @@ final class RouteOverrideChain
             throw new ConfigurationException(implode("\n", $conflicts['refuse']));
         }
 
-        return ['winners' => array_values($winners), 'shadowedBy' => $shadowedBy, 'reports' => [...$reports, ...$conflicts['report']]];
+        return ['winners' => array_values($winners), 'shadowedBy' => $shadowedBy, 'takenOver' => $takenOver, 'reports' => [...$reports, ...$conflicts['report']]];
     }
 
-    /** Why a payload with a handler got no route: another one took it. */
-    public static function shadowedHandlerMessage(string $class, string $winner): string
+    /**
+     * The routes of packages an app answers whole, with a payload of more
+     * methods or tenants: POST of a package at a path where the app has GET and
+     * POST. Of a route it answers in part nothing says who should have the
+     * rest: {@see crossBucketConflicts()} judges that as any two routes.
+     *
+     * @param array<string, list<RouteCandidate>> $byRoute bucket key => candidates
+     * @return array<string, string> bucket key of a package's route => bucket key of the app's
+     */
+    private static function coveredByTheApp(array $byRoute): array
     {
-        return "{$class} has a handler but never gets a request: {$winner} declares the same route from a higher source level and wins it. "
+        $own = $theirs = [];
+        foreach ($byRoute as $key => $candidates) {
+            $path = $candidates[0]['resolved']['path'] ?? null;
+            if (!is_string($path) || str_starts_with($key, "hug\0")) {
+                continue;
+            }
+            $ofTheApp = array_filter($candidates, static fn (array $c): bool => $c['priority'] > SourceOrigin::PRIORITY_PACKAGE);
+            if ($ofTheApp !== []) {
+                $own[$path][$key] = $candidates[0];
+            } else {
+                $theirs[$path][$key] = $candidates[0];
+            }
+        }
+        $coveredBy = [];
+        foreach ($theirs as $path => $routes) {
+            foreach ($routes as $key => $their) {
+                foreach ($own[$path] ?? [] as $by => $app) {
+                    if (array_diff(self::methods($their['resolved']), self::methods($app['resolved'])) === []
+                        && array_diff($their['tenantScopes'], $app['tenantScopes']) === []
+                        && self::scopesOverlap($their['tenantScopes'], $app['tenantScopes'])) {
+                        $coveredBy[$key] = $by;
+                    }
+                }
+            }
+        }
+
+        return $coveredBy;
+    }
+
+    /**
+     * Why a payload with a handler got no route: another one took it.
+     *
+     * @param list<string> $handlers the app's own, which it can bind to another payload
+     */
+    public static function shadowedHandlerMessage(string $class, string $winner, array $handlers = []): string
+    {
+        return "{$class} has a handler" . ($handlers === [] ? '' : ' (' . implode(', ', $handlers) . ')') . " but never gets a request: {$winner} declares the same route from a higher source level and wins it. "
             . "Bind that handler to {$winner} instead, or make {$winner} extend {$class} (and declare overrides: {$class}::class), "
             . "or give one of them another path or methods.";
     }
