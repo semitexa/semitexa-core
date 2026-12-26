@@ -281,6 +281,29 @@ final class RouteOverrideChainConflictTest extends TestCase
         self::assertSame([['App\\Ask'], ['Vendor\\Ask', 'Vendor\\Answer'], []], [array_column($election['winners'], 'class'), $election['takenOver'], $election['reports']]);
     }
 
+    /** A payload has one overrides, and the app's own chain needs those it has: the word goes to its first payload. */
+    #[Test]
+    public function the_advice_leaves_the_app_s_own_chain_as_it_is(): void
+    {
+        $there = [
+            ['Vendor\\Mcp', self::INSTALLED, ['POST']],
+            ['App\\First', self::APP, ['GET', 'POST']],
+            ['App\\Second', self::APP, ['GET', 'POST'], [], 'App\\First'],
+            ['App\\Third', self::APP, ['GET', 'POST'], [], 'App\\Second'],
+        ];
+
+        self::assertSame([
+            'App\\Third (src/Third.php) answers in place of Vendor\\Mcp (src/Mcp.php) on the same path, for every method and tenant that one has: Vendor\\Mcp is never reached. '
+                . 'If that is meant, say overrides: Vendor\\Mcp::class on App\\First.',
+        ], RouteOverrideChain::elect($this->byRoute($there))['reports']);
+
+        // Done as it says, the app starts as before, and nothing is left to say.
+        $there[1] = ['App\\First', self::APP, ['GET', 'POST'], [], 'Vendor\\Mcp'];
+        $election = RouteOverrideChain::elect($this->byRoute($there));
+
+        self::assertSame([['App\\Third'], ['Vendor\\Mcp'], []], [array_column($election['winners'], 'class'), $election['takenOver'], $election['reports']]);
+    }
+
     /** @return iterable<string, array{list<array{string, int, list<string>, 3?: list<string>}>}> */
     public static function competing(): iterable
     {
@@ -383,7 +406,7 @@ final class RouteOverrideChainConflictTest extends TestCase
         $byRoute = [];
         foreach ($there as $one) {
             $candidate = $this->candidate($one[0], '/items', $one[2], priority: $one[1], overrides: $one[4] ?? null, scopes: $one[3] ?? []);
-            $byRoute[RouteOverrideChain::bucketKey($candidate['resolved']) . "\0" . implode(',', $one[3] ?? ['shared'])][] = $candidate;
+            $byRoute[RouteOverrideChain::bucketKey($candidate['resolved']) . "\0" . implode(',', ($one[3] ?? []) ?: ['shared'])][] = $candidate;
         }
 
         return $byRoute;

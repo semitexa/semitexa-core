@@ -167,8 +167,14 @@ final class RouteOverrideChain
                 $shadowedBy[$pair['shadowed']['class']] = $selected['class'];
                 $reports[] = "{$pair['winner']['class']} ({$pair['winner']['file']}) replaces {$pair['shadowed']['class']} ({$pair['shadowed']['file']}) on the same route without declaring overrides: {$pair['shadowed']['class']} is never reached. If that is meant, say overrides: {$pair['head']}::class on {$pair['winner']['class']}.";
             }
+            // A payload overrides one other: of the app's own chain, the word is for the one that overrides none yet.
+            $chain = array_column($candidates, null, 'class');
+            $free = $selected;
+            while (isset($chain[$free['overrides'] ?? ''])) {
+                $free = $chain[$free['overrides']];
+            }
             foreach ($meant ? [] : $covered as $lost) {
-                $reports[] = "{$selected['class']} ({$selected['file']}) answers in place of {$lost['class']} ({$lost['file']}) on the same path, for every method and tenant that one has: {$lost['class']} is never reached. If that is meant, say overrides: {$lost['class']}::class on {$selected['class']}.";
+                $reports[] = "{$selected['class']} ({$selected['file']}) answers in place of {$lost['class']} ({$lost['file']}) on the same path, for every method and tenant that one has: {$lost['class']} is never reached. If that is meant, say overrides: {$lost['class']}::class on {$free['class']}.";
             }
             foreach ([...$candidates, ...$covered] as $candidate) {
                 if ($selected['priority'] > SourceOrigin::PRIORITY_PACKAGE && $candidate['priority'] <= SourceOrigin::PRIORITY_PACKAGE) {
@@ -192,7 +198,9 @@ final class RouteOverrideChain
      * The routes of packages an app answers whole, with a payload of more
      * methods or tenants: POST of a package at a path where the app has GET and
      * POST. Of a route it answers in part nothing says who should have the
-     * rest: {@see crossBucketConflicts()} judges that as any two routes.
+     * rest: {@see crossBucketConflicts()} judges that as any two routes. Which
+     * values a {parameter} takes is the app's own to say, as it is on a route
+     * with the same methods.
      *
      * @param array<string, list<RouteCandidate>> $byRoute bucket key => candidates
      * @return array<string, string> bucket key of a package's route => bucket key of the app's
