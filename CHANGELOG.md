@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.26.1808 — 2026-12-26
 
 ### Security
 - An exception's trace no longer holds what was being encrypted, the application's secret, or the headers and body of an outgoing request: with `zend.exception_ignore_args=0`, as in the app image, whatever prints or stores a trace could show a password or a provider's key. An address that curl does not take at all (one with a NUL byte) is an `HttpTransportException` now, as every other failed request, no longer curl's own `ValueError`.
