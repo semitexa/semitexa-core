@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.26.2232 — 2026-12-26
 
 ### Added
 - Event `UserDisabled` (in `Semitexa\Core\Auth\Event`): an account is switched off, and what it was given ends for good. The package that keeps accounts dispatches it right after, and once more before the account is let in again, while it is still off; the one that keeps access tokens and connected agents revokes them. A listener that cannot end what it keeps throws, and the account stays off.
