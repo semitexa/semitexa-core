@@ -68,6 +68,7 @@ rules:
 
     # --- House rules.
     - Semitexa\Core\PHPStan\Rules\DisallowErrorLogRule
+    - Semitexa\Core\PHPStan\Rules\PatternInsideLetterRule
 
     # --- The stability contract (docs: get-started/stability).
     - Semitexa\Core\PHPStan\Rules\DeprecatedApiRule

@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- A PHPStan rule, `semitexa.patternInsideLetter`, in the list `config/phpstan-rules.neon` and so in `ai:verify`: `\R`, `\v` or `\h` in a pattern without the `u` flag. They match single bytes there, and two of those are the second halves of letters in UTF-8: `preg_split('/\R/', …)` cuts a Ukrainian or Polish text inside its words, and an English test never shows it.
+
 ## 2026.12.25.2139 — 2026-12-25
 
 ### Changed
