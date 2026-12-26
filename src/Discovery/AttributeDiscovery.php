@@ -44,8 +44,8 @@ class AttributeDiscovery
     private array $resolvedResponseAttrs = [];
     /** @var array<string, string> */
     private array $responseClassAliases = [];
-    /** @var array<string, string> payload => the payload that won its route without declaring overrides */
-    private array $shadowedBy = [];
+    /** @var array{shadowedBy: array<string, string>, takenOver: list<string>, ...} the payloads that lost their route ({@see RouteOverrideChain::elect()}) */
+    private array $lost = ['shadowedBy' => [], 'takenOver' => []];
     private bool $initialized = false;
     /** Set for the duration of initialize() so a contributor cannot re-enter it. */
     private bool $initializing = false;
@@ -234,7 +234,8 @@ class AttributeDiscovery
         $discoveredPayloadClasses = array_keys($this->httpRequests);
         $missing = [];
         foreach ($this->handlerRegistry->concretePayloadClasses() as $payloadClass) {
-            $hasRoute = false;
+            // Or its route is the app's own now, and what the package bound to it rests.
+            $hasRoute = in_array($payloadClass, $this->lost['takenOver'], true) && $this->handlerRegistry->ownHandlersOf($payloadClass) === [];
             foreach ($discoveredPayloadClasses as $requestClass) {
                 if ($requestClass === $payloadClass || is_subclass_of($requestClass, $payloadClass)) {
                     $hasRoute = true;
@@ -242,7 +243,7 @@ class AttributeDiscovery
                 }
             }
             if (!$hasRoute) {
-                isset($this->shadowedBy[$payloadClass]) && throw new ConfigurationException(RouteOverrideChain::shadowedHandlerMessage($payloadClass, $this->shadowedBy[$payloadClass]));
+                isset($this->lost['shadowedBy'][$payloadClass]) && throw new ConfigurationException(RouteOverrideChain::shadowedHandlerMessage($payloadClass, $this->lost['shadowedBy'][$payloadClass], $this->handlerRegistry->ownHandlersOf($payloadClass)));
                 $missing[] = $payloadClass;
             }
         }
@@ -272,7 +273,7 @@ class AttributeDiscovery
         $this->httpRequests = [];
         $this->resolvedResponseAttrs = [];
         $this->responseClassAliases = [];
-        $this->shadowedBy = [];
+        $this->lost = ['shadowedBy' => [], 'takenOver' => []];
     }
 
     private function discoverPayloadsAndRoutes(BootDiagnostics $diagnostics): void
@@ -401,8 +402,7 @@ class AttributeDiscovery
      */
     private function registerResolvedRoutes(array $byRoute, BootDiagnostics $diagnostics): void
     {
-        $election = RouteOverrideChain::elect($byRoute);
-        $this->shadowedBy = $election['shadowedBy'];
+        $this->lost = $election = RouteOverrideChain::elect($byRoute);
         foreach ($election['reports'] as $report) {
             $diagnostics->skip('AttributeDiscovery', $report);
         }

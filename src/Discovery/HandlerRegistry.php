@@ -122,6 +122,23 @@ final class HandlerRegistry
     }
 
     /**
+     * The app's own handlers of this payload, and none of a package's.
+     *
+     * @return list<string>
+     */
+    public function ownHandlersOf(string $payloadClass): array
+    {
+        $own = [];
+        foreach ($this->handlersByPayloadAndResource as $key => $handlers) {
+            if (explode("\0", $key, 2)[0] === $payloadClass) {
+                array_push($own, ...array_column($handlers, 'class'));
+            }
+        }
+
+        return array_values(array_filter($own, static fn (string $handler): bool => (new SourceOrigin())->isProjectClass($handler, 'handler')));
+    }
+
+    /**
      * The payload classes handlers name that must each have a route of their
      * own. A handler bound to an abstract base or an interface serves every
      * route extending it (findHandlers() matches by is_subclass_of) — a

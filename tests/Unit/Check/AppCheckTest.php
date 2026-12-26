@@ -10,6 +10,8 @@ use Semitexa\Core\Application\Service\Check\AppCheck;
 use Semitexa\Core\Application\Service\Check\AppProblem;
 use Semitexa\Core\Container\Exception\InjectionException;
 use Semitexa\Core\Discovery\BootDiagnostics;
+use Semitexa\Core\Discovery\RouteOverrideChain;
+use Semitexa\Core\Discovery\SourceOrigin;
 use Semitexa\Core\Log\AsyncJsonLogger;
 use Semitexa\Core\Tool\AppCatalog;
 
@@ -205,6 +207,36 @@ final class AppCheckTest extends TestCase
         self::assertCount(1, $problems);
         self::assertSame([$this->file('Cmd'), 5], [$problems[0]->file, $problems[0]->line]);
         self::assertStringContainsString('::$port', $problems[0]->message);
+    }
+
+    /** The app starts, and its own route answers: the check asks for the word that says it was meant. */
+    #[Test]
+    public function a_route_the_app_took_from_a_package_is_said_at_the_app_s_payload(): void
+    {
+        $this->write('Items', 'final class Items {}');
+        $check = new AppCheck($this->root);
+        $check->run(); // makes the module's classes loadable
+        $items = "App\\Modules\\{$this->module}\\Application\\Items";
+        $route = static fn (string $class, int $priority): array => [
+            'class' => $class, 'file' => 'Items.php', 'priority' => $priority, 'overrides' => null,
+            'resolved' => ['path' => '/items', 'methods' => ['GET']], 'module' => 'project', 'tenantScopes' => [],
+        ];
+        $current = new \ReflectionProperty(BootDiagnostics::class, 'current');
+        $held = $current->getValue();
+        try {
+            BootDiagnostics::begin();
+            foreach (RouteOverrideChain::elect(["/items\0GET\0shared" => [$route(AppCheck::class, SourceOrigin::PRIORITY_VENDOR), $route($items, SourceOrigin::PRIORITY_MODULE)]])['reports'] as $report) {
+                BootDiagnostics::current()->skip('AttributeDiscovery', $report);
+            }
+            /** @var list<AppProblem> $problems */
+            $problems = (new \ReflectionMethod($check, 'bootProblems'))->invoke($check);
+        } finally {
+            $current->setValue(null, $held);
+        }
+
+        self::assertCount(1, $problems);
+        self::assertSame([$this->file('Items'), 4], [$problems[0]->file, $problems[0]->line]);
+        self::assertStringEndsWith('If that is meant, say overrides: ' . AppCheck::class . "::class on {$items}.", $problems[0]->message);
     }
 
     /** The class is the app's though PHP names its file outside the app's directory. */
