@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\PHPStan\Rules;
 
 use PhpParser\Node;
+use PhpParser\Node\Arg;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Name;
 use PHPStan\Analyser\Scope;
@@ -19,7 +20,8 @@ use PHPStan\Rules\RuleErrorBuilder;
  * A0, and both are the second byte of letters in UTF-8.
  *
  * Only a pattern whose text is known is looked at; `(*BSR_ANYCRLF)` in front
- * says that \R is CR, LF or CRLF, so \R is fine there.
+ * says that \R is CR, LF or CRLF, so \R is fine there, and `(*UTF)` is the
+ * u flag in another place.
  *
  * @implements Rule<FuncCall>
  */
@@ -40,12 +42,13 @@ final class PatternInsideLetterRule implements Rule
         if (!$node->name instanceof Name || !in_array($node->name->toLowerString(), self::FUNCTIONS, true) || $node->isFirstClassCallable()) {
             return [];
         }
-        $arg = $node->getArgs()[0] ?? null;
-        if ($arg === null) {
+        // The first one, or the one that is named so.
+        $given = array_filter($node->getArgs(), static fn (Arg $arg): bool => $arg->name === null ? !$arg->unpack : $arg->name->toString() === 'pattern');
+        if ($given === []) {
             return [];
         }
 
-        $type = $scope->getType($arg->value);
+        $type = $scope->getType(reset($given)->value);
         $patterns = $type->getConstantStrings();
         foreach ($type->getConstantArrays() as $array) {
             // preg_replace_callback_array() has its patterns as keys.
@@ -70,25 +73,32 @@ final class PatternInsideLetterRule implements Rule
         return array_values($errors);
     }
 
-    /** The first of \R \v \V \h \H that $pattern matches byte by byte, or null. */
+    /**
+     * The first of \R \v \V \h \H that $pattern matches byte by byte, or null.
+     *
+     * PCRE itself says what is one: with a character over FF in its place, a pattern that reads bytes is an
+     * error. In a comment, after \Q or behind another backslash it is not, nor where a letter is one character.
+     */
     private static function byteEscape(string $pattern): ?string
     {
-        $pattern = ltrim($pattern);
-        $open = $pattern[0] ?? '';
-        $end = strrpos($pattern, ['(' => ')', '[' => ']', '{' => '}', '<' => '>'][$open] ?? $open);
-        if ($end === false || $end === 0 || str_contains(substr($pattern, $end), 'u')) {
+        if (@preg_match($pattern, '') === false) {
             return null;
         }
-        $body = substr($pattern, 1, $end - 1);
-        $lineEndsOnly = str_starts_with($body, '(*BSR_ANYCRLF)');
-        // An escaped character, or \Q…\E, where a backslash is a backslash.
-        preg_match_all('/\\\\(?:Q.*?(?:\\\\E|\z)|(.))/s', $body, $found);
-        foreach ($found[1] as $escape) {
-            if (in_array($escape, ['R', 'v', 'V', 'h', 'H'], true) && !($escape === 'R' && $lineEndsOnly)) {
-                return $escape;
+        preg_match_all('/\\\\([RvVhH])/', $pattern, $found, PREG_OFFSET_CAPTURE);
+        foreach ($found[0] as $i => [, $at]) {
+            if (@preg_match(substr_replace($pattern, '\x{100}', $at, 2), '') === false && !($found[1][$i][0] === 'R' && self::endsLinesOnly($pattern))) {
+                return $found[1][$i][0];
             }
         }
 
         return null;
+    }
+
+    /** Whether the options in front of $pattern make \R nothing but CR, LF or CRLF. */
+    private static function endsLinesOnly(string $pattern): bool
+    {
+        preg_match('/\A\s*.((?:\(\*[\w=]+\))*)/s', $pattern, $options);
+
+        return preg_match('/' . ($options[1] ?? '') . '\R/', "\x85") === 0;
     }
 }

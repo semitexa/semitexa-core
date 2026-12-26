@@ -20,6 +20,11 @@ final class PatternsInsideLetters
         \preg_split('{\V\R}i', $text);
         preg_split("/\\R/", $text);
         preg_filter('/\Qa\E\R/', '', $text);
+        preg_match(subject: $text, pattern: '/a\hb/');
+        preg_split('/(*BSR_ANYCRLF)(*BSR_UNICODE)\R/', $text);
+        preg_split('/(?#\Q)\R/', $text);
+        preg_split("/a # \\Q\n\\R/x", $text);
+        preg_split('/[#]\R/x', $text);
     }
 
     public function silent(string $text, string $pattern): void
@@ -35,6 +40,13 @@ final class PatternsInsideLetters
         explode('\R', $text);
         preg_match('/(*BSR_ANYCRLF)\R\s/iu', $text);
         array_map(preg_quote(...), [$text]);
+        preg_split('/(*UTF)\R/', $text);
+        preg_split(' ~(*UTF8)(*UCP)\h~', $text);
+        preg_split('/(*UCP)(*LIMIT_MATCH=99)(*BSR_ANYCRLF)\R/', $text);
+        preg_split('/(?#\R)a/', $text);
+        preg_split("/a # \\R\n/x", $text);
+        preg_split('/(\R/', $text);
+        preg_replace(...['/a/', '/\R/', $text]);
     }
 
     public function mixed(string $text, bool $unicode): void

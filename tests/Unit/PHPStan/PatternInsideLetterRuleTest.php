@@ -33,7 +33,8 @@ final class PatternInsideLetterRuleTest extends RuleTestCase
 
         self::assertSame(array_map(static fn (array $one): array => [...$one, 'semitexa.patternInsideLetter'], [
             [14, '\R'], [15, '\R'], [16, '\h'], [17, '\v'], [18, '\H'], [19, '\R'], [20, '\V'], [21, '\R'], [22, '\R'],
-            [42, '\R'], [43, '\h'],
+            [23, '\h'], [24, '\R'], [25, '\R'], [26, '\R'], [27, '\R'],
+            [54, '\R'], [55, '\h'],
         ]), $said);
     }
 
