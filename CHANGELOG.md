@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.26.1220 — 2026-12-26
 
 ### Fixed
 - An app whose own route stands at an address where a package has one too did not start, unless its payload extended the package's: "has a handler but never gets a request", or "answers POST in two payloads" where the app's has more methods. A package's payload is not the app's to change, so an update that brought such a route stopped the app. The app's route answers now, the package's handler rests, and `app:check` says so; `overrides:` on your payload says it was meant. A route that yours answers only in part is still refused.
