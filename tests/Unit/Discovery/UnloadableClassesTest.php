@@ -77,6 +77,33 @@ final class UnloadableClassesTest extends TestCase
         self::assertSame($dropped, (new ClassDiscovery())->unloadableClasses());
     }
 
+    /**
+     * semitexa/testing is installed beside the application, PHPUnit only with the dev packages. On a server its classes
+     * that extend one of PHPUnit cannot be loaded, and app:check called that a problem of the application.
+     */
+    #[Test]
+    public function what_semitexa_testing_has_for_phpunit_is_no_class_of_the_application(): void
+    {
+        $cwd = (string) getcwd();
+        $own = bin2hex(random_bytes(4)); // the map goes to the autoloader of this process too: no name in it may be a real one
+        mkdir($this->dir . '/src/modules', 0777, true);
+        mkdir($this->dir . '/vendor/composer', 0777, true);
+        file_put_contents($this->dir . '/composer.json', '{}');
+        file_put_contents($this->dir . '/a.php', '<?php');
+        $classes = ["Semitexa\\Testing\\TestCase{$own}", "Semitexa\\Testing\\PhpUnit{$own}", "Semitexa\\Testing\\Data\\Answer{$own}", "App\\Testing\\TestCase{$own}"];
+        file_put_contents($this->dir . '/vendor/composer/autoload_classmap.php', '<?php return ' . var_export(array_fill_keys($classes, $this->dir . '/a.php'), true) . ';');
+        try {
+            chdir($this->dir);
+            ProjectRoot::reset();
+            $seen = array_keys((new ClassDiscovery())->getClassMap());
+        } finally {
+            chdir($cwd);
+            ProjectRoot::reset();
+        }
+
+        self::assertSame([$classes[2], $classes[3]], $seen);
+    }
+
     /** @param array<string, string> $classMap */
     private static function seedSharedClassMap(array $classMap): void
     {

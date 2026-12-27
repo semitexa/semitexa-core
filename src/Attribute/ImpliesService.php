@@ -10,9 +10,9 @@ namespace Semitexa\Core\Attribute;
  * #[AsService], so it needs no #[AsService] beside it.
  *
  * A package declares what its own attributes mean to the container without
- * core naming the package, the reason DiscoveryContributor exists. The first
- * user is semitexa-scheduler: the worker builds a job by its class name, and a
- * job carried #[AsService] for nothing else.
+ * core naming the package, the reason DiscoveryContributor exists. semitexa/llm
+ * uses it: a model provider is found by its #[AsLlmProvider], and would carry
+ * #[AsService] for nothing else.
  *
  * A carrier is what an #[AsService] is: one instance per worker, its
  * dependencies injected into #[InjectAs*] properties, built when the container

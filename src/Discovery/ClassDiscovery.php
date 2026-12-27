@@ -121,7 +121,7 @@ class ClassDiscovery
     private const RUNTIME_EXCLUDE_SUBSTRINGS = [
         '\\PHPStan\\',
         '\\Tests\\',
-        '\\Testing\\PhpUnit',
+        '\\Testing\\PhpUnit', 'Semitexa\\Testing\\TestCase',
     ];
 
     /**
