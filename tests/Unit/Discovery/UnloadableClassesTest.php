@@ -91,7 +91,12 @@ final class UnloadableClassesTest extends TestCase
         // The scan hands its map to the autoloader of this process, and a real name is in it: both go back as they were.
         $root = new ReflectionProperty(ProjectRoot::class, 'root');
         $projectRoot = $root->getValue();
-        $loaders = array_map(static fn (ClassLoader $loader): array => [$loader, $loader->getClassMap()], array_values(ClassLoader::getRegisteredLoaders()));
+        $loaders = [];
+        foreach (spl_autoload_functions() as $autoload) {
+            if (is_array($autoload) && $autoload[0] instanceof ClassLoader) {
+                $loaders[] = [$autoload[0], $autoload[0]->getClassMap()];
+            }
+        }
         mkdir($this->dir . '/src/modules', 0777, true);
         mkdir($this->dir . '/vendor/composer', 0777, true);
         file_put_contents($this->dir . '/composer.json', '{}');
