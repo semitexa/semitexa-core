@@ -14,6 +14,8 @@ use Semitexa\Core\Attribute\AsEvent;
  * A listener ends what its package keeps for the account, and may find nothing left to end:
  * semitexa/api revokes the account's access tokens and connected agents, which being let in
  * again does not bring back. One that cannot throws, and an account being let in then stays off.
+ * That holds for a listener declared with {@see \Semitexa\Core\Event\EventExecution::Sync}: in a
+ * request no other one can keep the account off.
  */
 #[AsEvent]
 final readonly class UserDisabled

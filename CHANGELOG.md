@@ -5,6 +5,11 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+- `app:check` (its part `lint:di`) failed on an install without the dev packages: `Semitexa\Testing\TestCase` "could not be loaded", as PHPUnit is not there. What semitexa/testing has for PHPUnit is not looked at any more.
+
 ## 2026.12.26.2232 — 2026-12-26
 
 ### Added
