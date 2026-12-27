@@ -121,7 +121,7 @@ class ClassDiscovery
     private const RUNTIME_EXCLUDE_SUBSTRINGS = [
         '\\PHPStan\\',
         '\\Tests\\',
-        '\\Testing\\PhpUnit', 'Semitexa\\Testing\\TestCase',
+        '\\Testing\\PhpUnit',
     ];
 
     /**
@@ -732,7 +732,7 @@ class ClassDiscovery
 
     private function isRuntimeExcluded(string $className): bool
     {
-        if (str_starts_with($className, 'Semitexa\\Core\\Composer\\')) {
+        if ($className === 'Semitexa\\Testing\\TestCase' || str_starts_with($className, 'Semitexa\\Core\\Composer\\')) {
             return true;
         }
 
