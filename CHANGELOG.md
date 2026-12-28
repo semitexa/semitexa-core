@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+- A module that is a link in `src/modules` to a directory elsewhere was half there: its classes loaded by name, and none of its commands, handlers and listeners was registered. They are found now. No other link is followed. A project kept under a directory named `tests` had none of its classes found; it has them.
+- A boot warning raised after the container is built is written to the log at once. Before, it was kept and never printed: a tenant layer whose provider fails, webhooks whose replays are not checked. `BOOT_STRICT_MODE` still refuses only what the build itself finds; a warning that comes later never fails a request.
+
 ## 2026.12.27.0436 — 2026-12-27
 
 ### Fixed
