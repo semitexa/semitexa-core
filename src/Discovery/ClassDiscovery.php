@@ -580,9 +580,6 @@ class ClassDiscovery
                         || !$this->isNamespaceAllowed($className)
                         || $this->isRuntimeExcluded($className)
                         || SourceFiles::areOfTests($fileInfo->getPathname())
-                        // By its own place too: a link beside the code may lead to a package's tests/Fixtures, and
-                        // by the path the link gives it a file there does not look a test's.
-                        || ($realPath !== false && SourceFiles::areOfTests($realPath))
                     ) {
                         continue;
                     }

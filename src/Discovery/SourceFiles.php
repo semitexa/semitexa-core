@@ -36,6 +36,9 @@ final class SourceFiles
             if (!is_dir($from)) {
                 throw new \UnexpectedValueException("{$from} was taken away while it was read.");
             }
+            if (!is_executable($from)) { // its names may be listed all the same, and none of them is known for a file
+                throw new \UnexpectedValueException("{$from} cannot be entered.");
+            }
         }
     }
 
@@ -48,24 +51,51 @@ final class SourceFiles
     /**
      * Whether the path is of a test's file. Closes the gap where a fixture under packages/<pkg>/tests/Fixtures declares
      * a namespace that says nothing of tests (a PSR-4 violation Composer warns about and still puts in its class map):
-     * the namespace would let it through, and no production class lives under /tests/. Either slash. In the project it
-     * is the file's place there that says so, not where the project stands.
+     * the namespace would let it through, and no production class lives under /tests/.
+     *
+     * By where the links on its way lead as well: src/Shown.php may be a package's tests/Fixtures/Shown.php, and a link
+     * kept there may lead out of it. Not so for a package linked into vendor/ from outside the project, which may stand
+     * under any directory there.
      */
     public static function areOfTests(string $path): bool
+    {
+        $real = (string) realpath($path);
+        if ($real === $path || self::lieInTests($path)) {
+            return self::lieInTests($path);
+        }
+        $inVendor = str_starts_with((string) self::inProject($path), '/vendor/');
+        foreach ([$real, realpath(dirname($path)) . '/'] as $place) {
+            if (self::lieInTests($place) && !($inVendor && self::inProject($place) === null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** By the path alone, either slash. In the project it is the file's place there that says so, not where the project stands. */
+    private static function lieInTests(string $path): bool
+    {
+        return str_contains(self::inProject($path) ?? str_replace('\\', '/', $path), '/tests/');
+    }
+
+    /** The path from the project's root, or null of one outside. */
+    private static function inProject(string $path): ?string
     {
         $path = str_replace('\\', '/', $path);
         foreach ([ProjectRoot::get(), (string) realpath(ProjectRoot::get())] as $project) {
             if (self::holds($project, $path)) {
-                return str_contains(substr($path, \strlen(rtrim($project, '/'))), '/tests/');
+                return substr($path, \strlen(rtrim($project, '/')));
             }
         }
 
-        return str_contains($path, '/tests/');
+        return null;
     }
 
     /**
      * The modules below $directory that are links, by name, so that the same one names a file two of them lead to
-     * every time. Left out: one that leads to where the walk comes by itself, up over it or up over the project.
+     * every time. Left out: one that leads to where the walk comes by itself, up over it or up over the project. And one
+     * that leads among tests, whatever its files are links to: that is said, as it may be a module that stands there.
      *
      * @return list<string>
      */
@@ -81,7 +111,9 @@ final class SourceFiles
             $link = "{$modules}/{$name}";
             if (is_link($link) && is_dir($link)) {
                 $to = (string) realpath($link);
-                if (!self::holds($walked, $to) && !self::holds($to, $walked) && !self::holds($to, $project)) {
+                if (self::lieInTests($to . '/')) {
+                    BootDiagnostics::current()->skip('ClassDiscovery', "The module {$link} leads to {$to}, a directory of tests, so its classes are not found.");
+                } elseif (!self::holds($walked, $to) && !self::holds($to, $walked) && !self::holds($to, $project)) {
                     $links[] = $link;
                 }
             }

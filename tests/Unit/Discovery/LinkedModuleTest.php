@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Discovery\BootDiagnostics;
+use Semitexa\Core\Discovery\BootWarning;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Discovery\SealedCodeMap;
 use Semitexa\Core\Discovery\SourceFiles;
@@ -115,8 +116,12 @@ final class LinkedModuleTest extends TestCase
         $this->command('Lent', $this->elsewhere . '/lent');
         mkdir($this->root . '/src/own/tests');
         symlink($this->elsewhere . '/lent/Lent.php', $this->root . '/src/own/tests/Lent.php');
+        symlink($this->elsewhere . '/tests', $this->root . '/src/modules/Tests');
+        symlink($this->elsewhere . '/lent/Lent.php', $this->elsewhere . '/tests/Lent.php');
+        symlink($this->elsewhere . '/lent/Lent.php', $this->elsewhere . '/tests/Fixtures/Lent.php');
         symlink($this->root, $this->root . '/src/modules/Up');
         symlink(dirname($this->root), $this->root . '/src/modules/Higher');
+        BootDiagnostics::begin();
 
         self::assertEqualsCanonicalizing(["App\\Modules\\{$this->module}\\Own", "App\\Modules\\{$this->module}\\Deep"], $this->found([
             'App\\Modules\\' => 'src',
@@ -125,6 +130,33 @@ final class LinkedModuleTest extends TestCase
             'App\\Up\\' => 'src/modules/Up',
             'App\\Higher\\' => 'src/modules/Higher',
         ]));
+        self::assertSame([
+            "The module {$this->root}/src/modules/Fixtures leads to {$this->elsewhere}/tests/Fixtures, a directory of tests, so its classes are not found.",
+            "The module {$this->root}/src/modules/Tests leads to {$this->elsewhere}/tests, a directory of tests, so its classes are not found.",
+        ], array_values(array_unique(array_map(static fn (BootWarning $said): string => $said->message, BootDiagnostics::current()->getWarnings()))));
+    }
+
+    /** Review, core#361: Composer's own class map names a file by the link to it, and follows a link to a directory. */
+    #[Test]
+    public function a_fixture_composer_lists_by_a_link_is_a_test_s_file_and_a_linked_package_is_not(): void
+    {
+        $this->command('Own', $this->root . '/src/own');
+        $this->command('InPackage', $this->root . '/packages/one/tests/Fixtures');
+        $this->command('Fixture', $this->elsewhere . '/tests/Fixtures');
+        $this->command('Library', $this->elsewhere . '/tests/library/src'); // a path repository, kept beside the project
+        $this->command('LibraryFixture', $this->elsewhere . '/tests/library/tests');
+        mkdir($this->root . '/vendor/other');
+        symlink($this->elsewhere . '/tests/library', $this->root . '/vendor/other/library');
+        symlink($this->root . '/packages/one/tests/Fixtures', $this->root . '/src/shown');
+        symlink($this->elsewhere . '/tests/Fixtures/Fixture.php', $this->root . '/src/own/Fixture.php');
+        $listed = ['Own' => 'src/own/Own.php', 'InPackage' => 'src/shown/InPackage.php', 'Fixture' => 'src/own/Fixture.php', 'Library' => 'vendor/other/library/src/Library.php', 'LibraryFixture' => 'vendor/other/library/tests/LibraryFixture.php'];
+        $map = [];
+        foreach ($listed as $name => $file) {
+            $map["App\\Modules\\{$this->module}\\{$name}"] = "{$this->root}/{$file}";
+        }
+        file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return ' . var_export($map, true) . ';');
+
+        self::assertEqualsCanonicalizing(["App\\Modules\\{$this->module}\\Own", "App\\Modules\\{$this->module}\\Library"], $this->found([]));
     }
 
     /** The directory of the modules may be a link itself, and the project is then not above what is walked. */
@@ -272,6 +304,30 @@ final class LinkedModuleTest extends TestCase
 
         $this->expectException(\UnexpectedValueException::class);
         iterator_to_array(SourceFiles::in($this->root . '/' . $named), false);
+    }
+
+    /** One that may be listed and not entered: every name in it is known and none for a file, so it looked empty. */
+    #[Test]
+    #[TestWith(['src/modules'])]
+    #[TestWith(['src/modules/Linked'])]
+    public function a_directory_that_cannot_be_entered_is_an_error(string $named): void
+    {
+        $this->command('Listed', $this->elsewhere . '/listed');
+        symlink($this->elsewhere . '/listed', $this->root . '/src/modules/Linked');
+        $this->at($this->root);
+        chmod($this->elsewhere . '/listed', 0o444);
+        $met = [];
+        try {
+            foreach (SourceFiles::in($this->root . '/' . $named) as $file) {
+                $met[] = $file->getFilename();
+            }
+            self::assertSame([posix_geteuid(), ['Listed.php']], [0, $met], 'only root enters it all the same');
+        } catch (\UnexpectedValueException $refused) {
+            self::assertStringEndsWith('/src/modules/Linked cannot be entered.', $refused->getMessage());
+            self::assertSame([], $met);
+        } finally {
+            chmod($this->elsewhere . '/listed', 0o755);
+        }
     }
 
     private function at(string $root): void
