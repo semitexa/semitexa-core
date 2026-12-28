@@ -9,7 +9,6 @@ use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Discovery\BootDiagnostics;
-use Semitexa\Core\Discovery\BootWarning;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Discovery\SealedCodeMap;
 use Semitexa\Core\Discovery\SourceFiles;
@@ -109,6 +108,13 @@ final class LinkedModuleTest extends TestCase
         symlink($this->elsewhere . '/src', $this->root . '/src/modules/' . $this->module);
         symlink($this->elsewhere . '/tests/Fixtures', $this->root . '/src/modules/Fixtures');
         symlink($this->root . '/packages/one/tests/Fixtures', $this->root . '/src/shown');
+        // One file of theirs, where nothing about its path says so.
+        symlink($this->root . '/packages/one/tests/Fixtures/InPackage.php', $this->elsewhere . '/src/InPackage.php');
+        symlink($this->elsewhere . '/tests/Fixtures/Fixture.php', $this->elsewhere . '/src/Fixture.php');
+        // And the other way round: among the tests, leading out of them.
+        $this->command('Lent', $this->elsewhere . '/lent');
+        mkdir($this->root . '/src/own/tests');
+        symlink($this->elsewhere . '/lent/Lent.php', $this->root . '/src/own/tests/Lent.php');
         symlink($this->root, $this->root . '/src/modules/Up');
         symlink(dirname($this->root), $this->root . '/src/modules/Higher');
 
@@ -217,43 +223,48 @@ final class LinkedModuleTest extends TestCase
         self::assertSame([$modules . '/A/Probe.php', $modules . '/B/Beside.php'], [$map["App\\Modules\\{$this->module}\\Probe"] ?? null, $map["App\\Modules\\{$this->module}\\Beside"] ?? null]);
     }
 
-    /** An installer may replace a link while the code is walked: the other modules are still found, and it is said. */
+    /** Review, core#361: an application without a module's classes would start, and a sealed map made then would keep it so. */
     #[Test]
-    public function a_link_taken_away_during_the_walk_stops_nothing_and_is_said(): void
+    #[TestWith(['A', 'src/modules/A was taken away while it was read'])] // the one that is walked
+    #[TestWith(['B', 'src/modules/B)'])] // one whose turn is still to come
+    public function a_link_taken_away_during_the_walk_is_an_error(string $gone, string $said): void
     {
         $modules = $this->root . '/src/modules';
-        foreach (['A', 'B', 'C'] as $name) {
+        foreach (['A', 'B'] as $name) {
             mkdir($this->elsewhere . '/' . $name);
             touch("{$this->elsewhere}/{$name}/{$name}.php");
             symlink("{$this->elsewhere}/{$name}", "{$modules}/{$name}");
         }
         $this->at($this->root);
-        BootDiagnostics::begin();
 
         $met = [];
-        foreach (SourceFiles::in($modules) as $file) {
-            $met[] = $file->getFilename();
-            foreach (['A', 'B'] as $gone) { // A while it is walked, B before its turn
+        try {
+            foreach (SourceFiles::in($modules) as $file) {
+                $met[] = $file->getFilename();
                 is_link("{$modules}/{$gone}") && unlink("{$modules}/{$gone}");
             }
+            self::fail('the walk ended as if all of it had been read');
+        } catch (\UnexpectedValueException $refused) {
+            self::assertStringContainsString($said, $refused->getMessage());
         }
-        array_push($met, ...array_map(static fn (\SplFileInfo $file): string => $file->getFilename(), iterator_to_array(SourceFiles::in($modules . '/B/src'), false)));
-        $said = array_map(static fn (BootWarning $warning): string => $warning->message, BootDiagnostics::current()->getWarnings());
-
-        self::assertSame(['A.php', 'C.php'], $met);
-        self::assertSame(["{$modules}/A", "{$modules}/B", "{$modules}/B/src"], array_map(static fn (string $message): string => explode(' was taken away or closed while the code was read', $message)[0], $said));
+        self::assertSame(['A.php'], $met);
     }
 
-    /** The project's own directory is not gone past: an application without its classes would start and answer nothing. */
+    /** However Composer spells the way to it, and behind a link as well. */
     #[Test]
-    public function a_directory_of_the_project_s_own_that_cannot_be_read_is_an_error(): void
+    #[TestWith(['src/closed'])]
+    #[TestWith(['var/../src/closed'])]
+    #[TestWith(['src/modules/Linked/closed'])]
+    public function a_directory_that_cannot_be_read_is_an_error(string $named): void
     {
-        $closed = $this->root . '/src/closed';
-        touch($closed); // no directory at all: one without rights is read by root
+        mkdir($this->root . '/var');
+        symlink($this->elsewhere, $this->root . '/src/modules/Linked');
+        touch($this->root . '/src/closed'); // no directory at all: one without rights is read by root
+        touch($this->elsewhere . '/closed');
         $this->at($this->root);
 
         $this->expectException(\UnexpectedValueException::class);
-        iterator_to_array(SourceFiles::in($closed), false);
+        iterator_to_array(SourceFiles::in($this->root . '/' . $named), false);
     }
 
     private function at(string $root): void

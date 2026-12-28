@@ -13,33 +13,28 @@ use Semitexa\Core\Support\ProjectRoot;
  *
  * A module, src/modules/<name>, is the only link taken: one deeper, or anywhere else, is not entered, as it never was.
  *
+ * One of these directories that cannot be read is an error: without its classes the application would start, and a
+ * sealed map made then would keep it so. One deeper that cannot be read is passed by, a module's as the project's own.
+ *
  * @internal
  */
 final class SourceFiles
 {
-    /** @return \Generator<int, \SplFileInfo> under the path each is at, through the module's link where there is one */
+    /**
+     * @return \Generator<int, \SplFileInfo> under the path each is at, through the module's link where there is one
+     * @throws \UnexpectedValueException one of the directories cannot be read, or was taken away before its end
+     */
     public static function in(string $directory): \Generator
     {
         foreach ([$directory, ...self::linkedModules($directory)] as $from) {
-            // What is gone or behind a link is said, and the rest is found: a directory of the project's own that is there and cannot be read is an error.
-            $linked = realpath($from) !== realpath(ProjectRoot::get()) . substr($from, \strlen(ProjectRoot::get()));
-            try {
-                $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($from, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
-            } catch (\UnexpectedValueException $failure) {
-                if (!$linked) {
-                    throw $failure;
-                }
-                self::say($from, $failure);
-                continue;
-            }
+            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($from, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
             foreach ($files as $file) {
                 if ($file instanceof \SplFileInfo && $file->isFile()) {
                     yield $file;
                 }
             }
-            if ($linked) {
-                clearstatcache();
-                is_dir($from) || self::say($from);
+            if (!is_dir($from)) {
+                throw new \UnexpectedValueException("{$from} was taken away while it was read.");
             }
         }
     }
@@ -60,18 +55,17 @@ final class SourceFiles
         return str_contains(str_replace('\\', '/', $path), '/tests/');
     }
 
-    /** The same of a directory by its real path, whatever link leads there. In the project it is its place there that says so, not where the project stands. */
+    /** The same of a file by its real path, whatever link leads there. In the project it is its place there that says so, not where the project stands. */
     public static function leadsToTests(string $real): bool
     {
         $project = (string) realpath(ProjectRoot::get());
 
-        return self::areOfTests((self::holds($project, $real) ? substr($real, \strlen(rtrim($project, '/'))) : $real) . '/');
+        return self::areOfTests(self::holds($project, $real) ? substr($real, \strlen(rtrim($project, '/'))) : $real);
     }
 
     /**
      * The modules below $directory that are links, by name, so that the same one names a file two of them lead to
-     * every time. Left out: one that leads to where the walk comes by itself, up over it or up over the project, and
-     * one that leads to tests.
+     * every time. Left out: one that leads to where the walk comes by itself, up over it or up over the project.
      *
      * @return list<string>
      */
@@ -87,17 +81,12 @@ final class SourceFiles
             $link = "{$modules}/{$name}";
             if (is_link($link) && is_dir($link)) {
                 $to = (string) realpath($link);
-                if (!self::holds($walked, $to) && !self::holds($to, $walked) && !self::holds($to, $project) && !self::leadsToTests($to)) {
+                if (!self::holds($walked, $to) && !self::holds($to, $walked) && !self::holds($to, $project)) {
                     $links[] = $link;
                 }
             }
         }
 
         return $links;
-    }
-
-    private static function say(string $directory, ?\Throwable $failure = null): void
-    {
-        BootDiagnostics::current()->skip('ClassDiscovery', "{$directory} was taken away or closed while the code was read, so its classes may be missing" . ($failure === null ? '' : ': ' . $failure->getMessage()), $failure);
     }
 }

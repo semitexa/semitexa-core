@@ -580,6 +580,9 @@ class ClassDiscovery
                         || !$this->isNamespaceAllowed($className)
                         || $this->isRuntimeExcluded($className)
                         || SourceFiles::areOfTests($fileInfo->getPathname())
+                        // By its own place too: a link beside the code may lead to a package's tests/Fixtures, and
+                        // by the path the link gives it a file there does not look a test's.
+                        || ($realPath !== false && SourceFiles::leadsToTests($realPath))
                     ) {
                         continue;
                     }
@@ -608,12 +611,6 @@ class ClassDiscovery
         $vendorRootReal = $projectRootReal . '/vendor/';
         $realPath = realpath($dir);
         if ($realPath === false) {
-            return false;
-        }
-
-        // Every file there is a test's, and by the path a link gives them they would not look it: src/shown may lead to
-        // a package's tests/Fixtures.
-        if (SourceFiles::leadsToTests($realPath)) {
             return false;
         }
 
