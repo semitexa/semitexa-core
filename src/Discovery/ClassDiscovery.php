@@ -568,6 +568,7 @@ class ClassDiscovery
                     continue;
                 }
 
+                $walked = (string) realpath($dir);
                 foreach (SourceFiles::in($dir) as $fileInfo) {
                     if ($fileInfo->getExtension() !== 'php') {
                         continue;
@@ -595,6 +596,8 @@ class ClassDiscovery
                         || !$this->isNamespaceAllowed($className)
                         || $this->isRuntimeExcluded($className)
                         || self::isRuntimeExcludedByPath($fileInfo->getPathname())
+                        // Behind a link the path it was met at does not say that it is a test's: the file's own does.
+                        || ($realPath !== $walked . substr($fileInfo->getPathname(), strlen($dir)) && self::isRuntimeExcludedByPath((string) $realPath))
                     ) {
                         continue;
                     }
@@ -626,9 +629,11 @@ class ClassDiscovery
             return false;
         }
 
-        // Where it is, or where the project has it: a module that is a link is the project's too.
+        // Where it is, or where the project has it: a module that is a link is the project's too. Not by a path that
+        // climbs out again, nor a link up to the project itself, nor one to tests ({@see SourceFiles::in()}).
+        $isLinked = !str_contains($dir . '/', '/../') && !SourceFiles::holds($realPath, $projectRootReal) && !self::isRuntimeExcludedByPath($realPath . '/');
         foreach (['src', 'tests', 'packages'] as $own) {
-            if (str_starts_with($realPath . '/', "{$projectRootReal}/{$own}/") || str_starts_with($dir . '/', "{$projectRoot}/{$own}/")) {
+            if (str_starts_with($realPath . '/', "{$projectRootReal}/{$own}/") || ($isLinked && str_starts_with($dir . '/', "{$projectRoot}/{$own}/"))) {
                 return true;
             }
         }
