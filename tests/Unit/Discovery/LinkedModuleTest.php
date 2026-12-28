@@ -65,7 +65,7 @@ final class LinkedModuleTest extends TestCase
                 (new \ReflectionProperty($loader, $of))->setValue($loader, $value);
             }
         }
-        exec('rm -rf ' . escapeshellarg(dirname($this->root)));
+        exec('rm -rf ' . escapeshellarg(dirname($this->elsewhere)));
     }
 
     #[Test]
@@ -143,18 +143,25 @@ final class LinkedModuleTest extends TestCase
         self::assertSame(["App\\Modules\\{$this->module}\\Deep"], $this->found(['App\\Modules\\' => 'src/modules']));
     }
 
-    /** Where the project stands says nothing of its files: Composer may reach it through a link. */
+    /** Where the project stands says nothing of its files, whether it is reached there or through a link. */
     #[Test]
-    public function a_project_that_stands_under_a_directory_of_tests_has_its_classes(): void
+    #[TestWith(['tests/project', 'tests/project'])]
+    #[TestWith(['tests/project', 'link'])]
+    #[TestWith(['kept', 'tests/link'])]
+    public function a_project_that_stands_under_a_directory_of_tests_has_its_classes(string $stands, string $reached): void
     {
-        $stands = dirname($this->root) . '/tests/project';
-        mkdir(dirname($stands));
-        rename($this->root, $stands);
-        symlink($stands, $this->root);
+        $base = dirname($this->root);
+        mkdir($base . '/tests');
+        rename($this->root, $stands = "{$base}/{$stands}");
+        $this->root = "{$base}/{$reached}";
+        $stands === $this->root || symlink($stands, $this->root);
         $this->command('Own', $stands . '/src/own');
         $this->command('Fixture', $stands . '/src/own/tests');
+        $this->command('Listed', $stands . '/src/listed'); // Composer's own class map is asked by the same rule
+        $this->command('ListedFixture', $stands . '/packages/one/tests');
+        file_put_contents($this->root . '/vendor/composer/autoload_classmap.php', '<?php return ' . var_export(["App\\Modules\\{$this->module}\\Listed" => $this->root . '/src/listed/Listed.php', "App\\Modules\\{$this->module}\\ListedFixture" => $this->root . '/packages/one/tests/ListedFixture.php'], true) . ';');
 
-        self::assertSame(["App\\Modules\\{$this->module}\\Own"], $this->found(['App\\Modules\\' => 'src']));
+        self::assertEqualsCanonicalizing(["App\\Modules\\{$this->module}\\Own", "App\\Modules\\{$this->module}\\Listed"], $this->found(['App\\Modules\\' => 'src/own']));
     }
 
     /** Only a module is followed: a link deeper in, or beside the modules, leads nowhere, as it always did. */

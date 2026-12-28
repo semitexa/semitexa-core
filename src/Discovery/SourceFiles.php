@@ -48,19 +48,19 @@ final class SourceFiles
     /**
      * Whether the path is of a test's file. Closes the gap where a fixture under packages/<pkg>/tests/Fixtures declares
      * a namespace that says nothing of tests (a PSR-4 violation Composer warns about and still puts in its class map):
-     * the namespace would let it through, and no production class lives under /tests/. Either slash.
+     * the namespace would let it through, and no production class lives under /tests/. Either slash. In the project it
+     * is the file's place there that says so, not where the project stands.
      */
     public static function areOfTests(string $path): bool
     {
-        return str_contains(str_replace('\\', '/', $path), '/tests/');
-    }
+        $path = str_replace('\\', '/', $path);
+        foreach ([ProjectRoot::get(), (string) realpath(ProjectRoot::get())] as $project) {
+            if (self::holds($project, $path)) {
+                return str_contains(substr($path, \strlen(rtrim($project, '/'))), '/tests/');
+            }
+        }
 
-    /** The same of a file by its real path, whatever link leads there. In the project it is its place there that says so, not where the project stands. */
-    public static function leadsToTests(string $real): bool
-    {
-        $project = (string) realpath(ProjectRoot::get());
-
-        return self::areOfTests(self::holds($project, $real) ? substr($real, \strlen(rtrim($project, '/'))) : $real);
+        return str_contains($path, '/tests/');
     }
 
     /**
