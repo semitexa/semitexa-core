@@ -103,68 +103,99 @@ final class LinkedModuleTest extends TestCase
     {
         $this->command('Own', $this->root . '/src/own');
         $this->command('Fixture', $this->elsewhere . '/tests/Fixtures');
+        $this->command('InPackage', $this->root . '/packages/one/tests/Fixtures');
         $this->command('Deep', $this->elsewhere . '/src');
         $this->command('Library', $this->root . '/vendor/other/library');
-        symlink($this->elsewhere . '/tests/Fixtures', $this->elsewhere . '/src/shown');
         symlink($this->elsewhere . '/src', $this->root . '/src/modules/' . $this->module);
         symlink($this->elsewhere . '/tests/Fixtures', $this->root . '/src/modules/Fixtures');
+        symlink($this->root . '/packages/one/tests/Fixtures', $this->root . '/src/shown');
         symlink($this->root, $this->root . '/src/modules/Up');
         symlink(dirname($this->root), $this->root . '/src/modules/Higher');
 
         self::assertEqualsCanonicalizing(["App\\Modules\\{$this->module}\\Own", "App\\Modules\\{$this->module}\\Deep"], $this->found([
             'App\\Modules\\' => 'src',
             'App\\Fixtures\\' => 'src/modules/Fixtures',
+            'App\\Shown\\' => 'src/shown', // the project's by where it is, and a test's by that too
             'App\\Up\\' => 'src/modules/Up',
             'App\\Higher\\' => 'src/modules/Higher',
         ]));
     }
 
-    /** Each file once, whatever the links: up to the project, to a neighbour, to itself, to each other and to nothing. */
+    /** The directory of the modules may be a link itself, and the project is then not above what is walked. */
     #[Test]
-    public function the_walk_ends_and_meets_each_file_once(): void
+    public function modules_kept_elsewhere_are_found_and_a_link_among_them_to_the_project_is_not_taken(): void
+    {
+        $kept = dirname($this->root) . '/kept';
+        mkdir($kept);
+        rmdir($this->root . '/src/modules');
+        symlink($kept, $this->root . '/src/modules');
+        symlink($this->elsewhere, $kept . '/' . $this->module);
+        symlink($this->root, $kept . '/Up');
+        $this->command('Deep', $this->elsewhere . '/src');
+        $this->command('Library', $this->root . '/vendor/other/library');
+
+        self::assertSame(["App\\Modules\\{$this->module}\\Deep"], $this->found(['App\\Modules\\' => 'src/modules']));
+    }
+
+    /** Where the project stands says nothing of its files: Composer may reach it through a link. */
+    #[Test]
+    public function a_project_that_stands_under_a_directory_of_tests_has_its_classes(): void
+    {
+        $stands = dirname($this->root) . '/tests/project';
+        mkdir(dirname($stands));
+        rename($this->root, $stands);
+        symlink($stands, $this->root);
+        $this->command('Own', $stands . '/src/own');
+        $this->command('Fixture', $stands . '/src/own/tests');
+
+        self::assertSame(["App\\Modules\\{$this->module}\\Own"], $this->found(['App\\Modules\\' => 'src']));
+    }
+
+    /** Only a module is followed: a link deeper in, or beside the modules, leads nowhere, as it always did. */
+    #[Test]
+    public function no_other_link_is_entered(): void
     {
         $modules = $this->root . '/src/modules';
-        foreach ([$modules . '/Own/deep', $this->elsewhere . '/src/more', dirname($this->root) . '/second', dirname($this->root) . '/third/in', $this->root . '/src/modules-more'] as $directory) {
+        $beside = dirname($this->root) . '/beside';
+        foreach ([$modules . '/Own/deep', $beside, $this->root . '/src/shared', $this->root . '/src/modules-more'] as $directory) {
             mkdir($directory, 0o755, true);
         }
-        foreach ([$modules . '/Own/deep/own.php', $this->elsewhere . '/src/far.php', $this->elsewhere . '/src/more/further.php', dirname($this->root) . '/second/second.php', dirname($this->root) . '/third/in/third.php', dirname($this->root) . '/third/above.php', $this->root . '/outside.php', $this->root . '/src/modules-more/beside.php'] as $file) {
+        foreach ([$modules . '/Own/deep/own.php', $this->elsewhere . '/src/far.php', $beside . '/beside.php', $this->root . '/outside.php', $this->root . '/src/shared/shared.php', $this->root . '/src/modules-more/more.php'] as $file) {
             touch($file);
         }
         foreach ([
             $modules . '/Linked' => $this->elsewhere,
-            $modules . '/Again' => $this->elsewhere,
-            $modules . '/Own/up' => $this->root,
-            $modules . '/Own/here' => $modules . '/Own',
             $modules . '/Neighbour' => $modules . '/Own/deep',
-            $modules . '/Beside' => $this->root . '/src/modules-more',
+            $modules . '/Shared' => $this->root . '/src/shared',
+            $modules . '/More' => $this->root . '/src/modules-more',
+            $modules . '/Src' => $this->root . '/src',
             $modules . '/Nowhere' => $this->root . '/nowhere',
+            $modules . '/Own/up' => $this->root,
+            $modules . '/Own/beside' => $beside,
             $this->elsewhere . '/project' => $this->root,
-            $this->elsewhere . '/modules' => $modules,
-            $this->elsewhere . '/src/more/up' => $this->elsewhere . '/src',
-            $this->elsewhere . '/second' => dirname($this->root) . '/second',
-            dirname($this->root) . '/second/back' => $this->elsewhere,
-            // Two ways each way: taken again at each turn, they would double until the system follows no more links.
-            $this->elsewhere . '/second-too' => dirname($this->root) . '/second',
-            dirname($this->root) . '/second/back-too' => $this->elsewhere,
-            $modules . '/Third' => dirname($this->root) . '/third/in',
-            dirname($this->root) . '/third/in/up' => dirname($this->root) . '/third',
+            $this->elsewhere . '/src/back' => $this->elsewhere,
+            $this->root . '/src/modules-more/Beside' => $beside,
         ] as $link => $to) {
             symlink($to, $link);
         }
-
+        $this->at($this->root);
         BootDiagnostics::begin();
-        $met = [];
-        foreach (SourceFiles::in($modules) as $file) {
-            $met[] = $file->getFilename();
-        }
-        sort($met);
+        $met = static function (string $directory): array {
+            $files = array_map(static fn (\SplFileInfo $file): string => $file->getPathname(), iterator_to_array(SourceFiles::in($directory), false));
+            sort($files);
 
-        self::assertSame(['beside.php', 'far.php', 'further.php', 'own.php', 'second.php', 'third.php'], $met);
-        self::assertSame([], BootDiagnostics::current()->getWarnings(), 'it ends by itself, and not where a path has more links than the system follows');
+            return $files;
+        };
+
+        self::assertSame([$modules . '/Linked/src/far.php', $modules . '/More/more.php', $modules . '/Own/deep/own.php', $modules . '/Shared/shared.php'], $met($modules));
+        self::assertSame([$this->root . '/src/modules-more/more.php', $modules . '/Linked/src/far.php', $modules . '/Own/deep/own.php', $this->root . '/src/shared/shared.php'], $met($this->root . '/src'));
+        self::assertSame([$modules . '/Linked/src/far.php'], $met($modules . '/Linked/src'), 'named by Composer: the project behind it does not come in');
+        self::assertSame([$this->root . '/src/modules-more/more.php'], $met($this->root . '/src/modules-more'));
+        self::assertSame([], BootDiagnostics::current()->getWarnings());
     }
 
     /**
-     * Two links may lead to one file. The path it is known by must not depend on which the file system lists first.
+     * Two links may lead to one class. The path it is known by must not depend on which the file system lists first.
      *
      * @param list<string> $order the links as they are made
      */
@@ -172,21 +203,23 @@ final class LinkedModuleTest extends TestCase
     #[TestWith([['A', 'B', 'C']])]
     #[TestWith([['C', 'B', 'A']])]
     #[TestWith([['B', 'C', 'A']])]
-    public function a_file_two_links_lead_to_is_met_once_and_always_by_the_same(array $order): void
+    public function a_class_two_links_lead_to_is_always_known_by_the_same(array $order): void
     {
         $modules = $this->root . '/src/modules';
-        touch($this->elsewhere . '/src/Probe.php');
-        touch($this->elsewhere . '/Beside.php');
+        $this->command('Probe', $this->elsewhere . '/src');
+        $this->command('Beside', $this->elsewhere);
         foreach ($order as $name) {
             symlink($this->elsewhere . ($name === 'A' ? '/src' : ''), "{$modules}/{$name}");
         }
+        $this->found(['App\\Modules\\' => 'src/modules']);
+        $map = (new ClassDiscovery())->getClassMap();
 
-        self::assertSame([$modules . '/A/Probe.php', $modules . '/B/Beside.php'], array_map(static fn (\SplFileInfo $file): string => $file->getPathname(), iterator_to_array(SourceFiles::in($modules), false)));
+        self::assertSame([$modules . '/A/Probe.php', $modules . '/B/Beside.php'], [$map["App\\Modules\\{$this->module}\\Probe"] ?? null, $map["App\\Modules\\{$this->module}\\Beside"] ?? null]);
     }
 
     /** An installer may replace a link while the code is walked: the other modules are still found, and it is said. */
     #[Test]
-    public function a_link_that_is_gone_when_its_turn_comes_stops_nothing_and_is_said(): void
+    public function a_link_taken_away_during_the_walk_stops_nothing_and_is_said(): void
     {
         $modules = $this->root . '/src/modules';
         foreach (['A', 'B', 'C'] as $name) {
@@ -194,18 +227,38 @@ final class LinkedModuleTest extends TestCase
             touch("{$this->elsewhere}/{$name}/{$name}.php");
             symlink("{$this->elsewhere}/{$name}", "{$modules}/{$name}");
         }
+        $this->at($this->root);
         BootDiagnostics::begin();
 
         $met = [];
         foreach (SourceFiles::in($modules) as $file) {
             $met[] = $file->getFilename();
-            is_link($modules . '/B') && unlink($modules . '/B'); // all three were met by now, and A is being walked
+            foreach (['A', 'B'] as $gone) { // A while it is walked, B before its turn
+                is_link("{$modules}/{$gone}") && unlink("{$modules}/{$gone}");
+            }
         }
+        array_push($met, ...array_map(static fn (\SplFileInfo $file): string => $file->getFilename(), iterator_to_array(SourceFiles::in($modules . '/B/src'), false)));
         $said = array_map(static fn (BootWarning $warning): string => $warning->message, BootDiagnostics::current()->getWarnings());
 
         self::assertSame(['A.php', 'C.php'], $met);
-        self::assertCount(1, $said);
-        self::assertStringStartsWith($modules . '/B leads to a directory that cannot be read, so no class in it is found: ', $said[0]);
+        self::assertSame(["{$modules}/A", "{$modules}/B", "{$modules}/B/src"], array_map(static fn (string $message): string => explode(' was taken away or closed while the code was read', $message)[0], $said));
+    }
+
+    /** The project's own directory is not gone past: an application without its classes would start and answer nothing. */
+    #[Test]
+    public function a_directory_of_the_project_s_own_that_cannot_be_read_is_an_error(): void
+    {
+        $closed = $this->root . '/src/closed';
+        touch($closed); // no directory at all: one without rights is read by root
+        $this->at($this->root);
+
+        $this->expectException(\UnexpectedValueException::class);
+        iterator_to_array(SourceFiles::in($closed), false);
+    }
+
+    private function at(string $root): void
+    {
+        (new \ReflectionProperty(ProjectRoot::class, 'root'))->setValue(null, $root);
     }
 
     private function command(string $name, string $directory): void
@@ -223,7 +276,7 @@ final class LinkedModuleTest extends TestCase
         $map = array_map(fn (string $directory): array => [$this->root . '/' . $directory], $psr4);
         file_put_contents($this->root . '/vendor/composer/autoload_psr4.php', '<?php return ' . var_export($map, true) . ';');
         ClassDiscovery::resetSharedCache();
-        (new \ReflectionProperty(ProjectRoot::class, 'root'))->setValue(null, $this->root);
+        $this->at($this->root);
 
         return (new ClassDiscovery())->findClassesWithAttribute(AsCommand::class);
     }

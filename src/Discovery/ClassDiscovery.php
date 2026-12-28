@@ -124,21 +124,6 @@ class ClassDiscovery
         '\\Testing\\PhpUnit',
     ];
 
-    /**
-     * Path-segment substrings that mark a SOURCE FILE as test-only and therefore
-     * excluded from the runtime classmap, regardless of the class's namespace.
-     *
-     * Filtering by file path (rather than namespace alone) is required because
-     * test fixtures may declare production-shaped namespaces — e.g. a fixture
-     * under `packages/<pkg>/tests/Fixtures/...` declaring
-     * `Semitexa\Modules\Website\...` would otherwise be promoted to a real
-     * production route. Any class whose composer-classmap entry lives under
-     * `/tests/` is dev-only.
-     */
-    private const RUNTIME_EXCLUDE_PATH_SEGMENTS = [
-        '/tests/',
-    ];
-
     public function initialize(): void
     {
         $projectRoot = $this->followProjectRoot();
@@ -208,7 +193,7 @@ class ClassDiscovery
         foreach ($composerClassMap as $className => $filePath) {
             if ($this->isNamespaceAllowed($className)
                 && !$this->isRuntimeExcluded($className)
-                && !self::isRuntimeExcludedByPath($filePath)
+                && !SourceFiles::areOfTests($filePath)
             ) {
                 $this->classMap[$className] = $filePath;
             }
@@ -568,7 +553,6 @@ class ClassDiscovery
                     continue;
                 }
 
-                $walked = (string) realpath($dir);
                 foreach (SourceFiles::in($dir) as $fileInfo) {
                     if ($fileInfo->getExtension() !== 'php') {
                         continue;
@@ -595,9 +579,7 @@ class ClassDiscovery
                     if ($className === null
                         || !$this->isNamespaceAllowed($className)
                         || $this->isRuntimeExcluded($className)
-                        || self::isRuntimeExcludedByPath($fileInfo->getPathname())
-                        // Behind a link the path it was met at does not say that it is a test's: the file's own does.
-                        || ($realPath !== $walked . substr($fileInfo->getPathname(), strlen($dir)) && self::isRuntimeExcludedByPath((string) $realPath))
+                        || SourceFiles::areOfTests($fileInfo->getPathname())
                     ) {
                         continue;
                     }
@@ -629,10 +611,16 @@ class ClassDiscovery
             return false;
         }
 
+        // Every file there is a test's, and by the path a link gives them they would not look it: src/shown may lead to
+        // a package's tests/Fixtures.
+        if (SourceFiles::leadsToTests($realPath)) {
+            return false;
+        }
+
         // Where it is, or where the project has it: a module that is a link is the project's too. Not by a path that
-        // climbs out again, nor a link up to the project itself, nor one to tests ({@see SourceFiles::in()}).
-        $isLinked = !str_contains($dir . '/', '/../') && !SourceFiles::holds($realPath, $projectRootReal) && !self::isRuntimeExcludedByPath($realPath . '/');
-        foreach (['src', 'tests', 'packages'] as $own) {
+        // climbs out again, nor a link up to the project itself.
+        $isLinked = !str_contains($dir . '/', '/../') && !SourceFiles::holds($realPath, $projectRootReal);
+        foreach (['src', 'packages'] as $own) {
             if (str_starts_with($realPath . '/', "{$projectRootReal}/{$own}/") || ($isLinked && str_starts_with($dir . '/', "{$projectRoot}/{$own}/"))) {
                 return true;
             }
@@ -734,27 +722,6 @@ class ClassDiscovery
 
         foreach (self::RUNTIME_EXCLUDE_SUBSTRINGS as $needle) {
             if (str_contains($className, $needle)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * Filters by the class's source file path. Closes the gap where a test
-     * fixture under `packages/<pkg>/tests/Fixtures/...` declares a non-test
-     * namespace (PSR-4 violation that composer warns about but still includes
-     * in the classmap). The namespace check would let it through — the path
-     * check rejects it because no production class lives under `/tests/`.
-     *
-     * Path normalization is permissive on direction so Windows backslashes
-     * and Unix forward slashes both match.
-     */
-    private static function isRuntimeExcludedByPath(string $filePath): bool
-    {
-        $normalized = str_replace('\\', '/', $filePath);
-        foreach (self::RUNTIME_EXCLUDE_PATH_SEGMENTS as $segment) {
-            if (str_contains($normalized, $segment)) {
                 return true;
             }
         }

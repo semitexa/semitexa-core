@@ -4,61 +4,42 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Discovery;
 
+use Semitexa\Core\Support\ProjectRoot;
+
 /**
- * The files under a directory Composer loads classes from, those behind a link to a directory too. Composer goes
+ * The files under a directory Composer loads classes from, those of a module that is a link among them. Composer goes
  * through a link, so a class of a module linked into src/modules is there by name; a walk that did not go found none of
  * its commands, handlers and listeners, and nothing said so (tk-discovery-does-not-follow-a-linked-module).
+ *
+ * A module, src/modules/<name>, is the only link taken: one deeper, or anywhere else, is not entered, as it never was.
  *
  * @internal
  */
 final class SourceFiles
 {
-    /**
-     * A link is taken once, and only where the walk would not come by itself: not into the directory it walks, and not
-     * to one that holds that directory or the link, which would lead round, or through the whole project. Links are
-     * taken in the order of their paths, whatever order the file system lists them in: of two that lead to one file,
-     * the same one names it every time.
-     *
-     * @return \Generator<int, \SplFileInfo> under the path each was met at
-     */
+    /** @return \Generator<int, \SplFileInfo> under the path each is at, through the module's link where there is one */
     public static function in(string $directory): \Generator
     {
-        $walked = realpath($directory);
-        $links = [];
-        foreach (self::walk($directory) as $file) {
-            if ($file->isFile()) {
-                yield $file;
-            } elseif ($file->isDir()) {
-                $links[] = $file->getPathname();
-            }
-        }
-        $taken = [];
-        $met = [];
-        while ($links !== []) {
-            sort($links, SORT_STRING);
-            $link = array_shift($links);
-            $to = realpath($link);
-            if ($to !== false && (isset($taken[$to]) || $walked === false || self::holds($walked, $to) || self::holds($to, $walked) || self::holds($to, (string) realpath(\dirname($link))))) {
-                continue;
-            }
-            $taken[(string) $to] = true;
+        foreach ([$directory, ...self::linkedModules($directory)] as $from) {
+            // What is gone or behind a link is said, and the rest is found: a directory of the project's own that is there and cannot be read is an error.
+            $linked = realpath($from) !== realpath(ProjectRoot::get()) . substr($from, \strlen(ProjectRoot::get()));
             try {
-                $files = self::walk($link);
+                $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($from, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
             } catch (\UnexpectedValueException $failure) {
-                // Taken away, or closed, since it was met: the rest is still to be found, and this is said.
-                BootDiagnostics::current()->skip('ClassDiscovery', "{$link} leads to a directory that cannot be read, so no class in it is found: " . $failure->getMessage(), $failure);
+                if (!$linked) {
+                    throw $failure;
+                }
+                self::say($from, $failure);
                 continue;
             }
             foreach ($files as $file) {
-                if (!$file->isFile()) {
-                    $links = $file->isDir() ? [...$links, $file->getPathname()] : $links;
-                    continue;
-                }
-                $real = $file->getRealPath();
-                if ($real !== false && !isset($met[$real])) {
-                    $met[$real] = true;
+                if ($file instanceof \SplFileInfo && $file->isFile()) {
                     yield $file;
                 }
+            }
+            if ($linked) {
+                clearstatcache();
+                is_dir($from) || self::say($from);
             }
         }
     }
@@ -70,16 +51,53 @@ final class SourceFiles
     }
 
     /**
-     * The files, and the links to directories: the iterator does not enter one, and gives it among the files.
-     *
-     * @return \Traversable<mixed, \SplFileInfo>
-     * @throws \UnexpectedValueException at once, when the directory cannot be opened
+     * Whether the path is of a test's file. Closes the gap where a fixture under packages/<pkg>/tests/Fixtures declares
+     * a namespace that says nothing of tests (a PSR-4 violation Composer warns about and still puts in its class map):
+     * the namespace would let it through, and no production class lives under /tests/. Either slash.
      */
-    private static function walk(string $directory): \Traversable
+    public static function areOfTests(string $path): bool
     {
-        /** @var \Traversable<mixed, \SplFileInfo> $files */
-        $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
+        return str_contains(str_replace('\\', '/', $path), '/tests/');
+    }
 
-        return $files;
+    /** The same of a directory by its real path, whatever link leads there. In the project it is its place there that says so, not where the project stands. */
+    public static function leadsToTests(string $real): bool
+    {
+        $project = (string) realpath(ProjectRoot::get());
+
+        return self::areOfTests((self::holds($project, $real) ? substr($real, \strlen(rtrim($project, '/'))) : $real) . '/');
+    }
+
+    /**
+     * The modules below $directory that are links, by name, so that the same one names a file two of them lead to
+     * every time. Left out: one that leads to where the walk comes by itself, up over it or up over the project, and
+     * one that leads to tests.
+     *
+     * @return list<string>
+     */
+    private static function linkedModules(string $directory): array
+    {
+        $modules = ProjectRoot::get() . '/src/modules';
+        [$walked, $project] = [(string) realpath($directory), (string) realpath(ProjectRoot::get())];
+        if (!is_dir($modules) || !self::holds($walked, (string) realpath($modules))) {
+            return [];
+        }
+        $links = [];
+        foreach (scandir($modules) ?: [] as $name) {
+            $link = "{$modules}/{$name}";
+            if (is_link($link) && is_dir($link)) {
+                $to = (string) realpath($link);
+                if (!self::holds($walked, $to) && !self::holds($to, $walked) && !self::holds($to, $project) && !self::leadsToTests($to)) {
+                    $links[] = $link;
+                }
+            }
+        }
+
+        return $links;
+    }
+
+    private static function say(string $directory, ?\Throwable $failure = null): void
+    {
+        BootDiagnostics::current()->skip('ClassDiscovery', "{$directory} was taken away or closed while the code was read, so its classes may be missing" . ($failure === null ? '' : ': ' . $failure->getMessage()), $failure);
     }
 }
