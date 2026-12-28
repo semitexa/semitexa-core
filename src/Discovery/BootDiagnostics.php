@@ -67,13 +67,18 @@ final class BootDiagnostics
     /**
      * What is found after the report, as a worker starts or a service is first used: a tenant layer
      * that failed, webhooks with no protection from a replay. Kept with the rest, it was said to
-     * nobody. A skip is said only to who asked for every warning, as in the report.
+     * nobody. A skip is said only to who asked for every warning, as in the report. A log that
+     * fails is no reason to fail what runs by now: a request, or a worker as it starts.
      */
     private function sayNow(BootWarning $warning): void
     {
         $line = "[{$warning->component}] {$warning->message}";
         if ($warning->severity === BootSeverity::InvalidUsage && $this->verbosity !== self::VERBOSITY_SILENT) {
-            StaticLoggerBridge::warning('boot', $line, $warning->cause === null ? [] : ['exception' => $warning->cause::class]);
+            try {
+                StaticLoggerBridge::warning('boot', $line, $warning->cause === null ? [] : ['exception' => $warning->cause::class]);
+            } catch (\Throwable $e) {
+                error_log(sprintf('[%s]%s (not in the log, which failed: %s: %s)', $warning->severity->value, $line, $e::class, $e->getMessage()));
+            }
         } elseif ($this->verbosity === self::VERBOSITY_VERBOSE) {
             error_log("[{$warning->severity->value}]{$line}");
         }

@@ -82,6 +82,24 @@ final class BootWarningAfterTheReportTest extends TestCase
         self::assertCount(1, $this->logged, 'said, and nothing thrown at a request');
     }
 
+    /** The one that adds the warning goes on, as it did when the warning was only kept. */
+    #[Test]
+    public function a_log_that_fails_does_not_fail_what_runs_by_then(): void
+    {
+        $log = $this->createMock(LoggerInterface::class);
+        $log->expects(self::once())->method('warning')->willThrowException(new \RuntimeException('the disk is full'));
+        StaticLoggerBridge::set($log);
+        $boot = $this->boot(BootDiagnostics::VERBOSITY_SUMMARY);
+        $boot->finalize();
+
+        $boot->invalidUsage('Tenancy', 'its isolation layer is absent');
+
+        $said = (string) file_get_contents($this->errorLog);
+        self::assertStringContainsString('[Tenancy] its isolation layer is absent', $said);
+        self::assertStringContainsString('the disk is full', $said);
+        self::assertCount(1, $boot->getWarnings());
+    }
+
     #[Test]
     public function a_skip_is_said_only_to_who_asked_for_every_warning(): void
     {
