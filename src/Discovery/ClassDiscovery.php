@@ -568,17 +568,8 @@ class ClassDiscovery
                     continue;
                 }
 
-                $iterator = new \RecursiveIteratorIterator(
-                    new \RecursiveDirectoryIterator(
-                        $dir,
-                        \FilesystemIterator::SKIP_DOTS,
-                    ),
-                    \RecursiveIteratorIterator::LEAVES_ONLY,
-                    \RecursiveIteratorIterator::CATCH_GET_CHILD,
-                );
-
-                foreach ($iterator as $fileInfo) {
-                    if (!$fileInfo instanceof \SplFileInfo || !$fileInfo->isFile() || $fileInfo->getExtension() !== 'php') {
+                foreach (SourceFiles::in($dir) as $fileInfo) {
+                    if ($fileInfo->getExtension() !== 'php') {
                         continue;
                     }
 
@@ -635,11 +626,11 @@ class ClassDiscovery
             return false;
         }
 
-        if (($realPath === $projectRootReal . '/src' || str_starts_with($realPath, $projectRootReal . '/src/'))
-            || ($realPath === $projectRootReal . '/tests' || str_starts_with($realPath, $projectRootReal . '/tests/'))
-            || ($realPath === $projectRootReal . '/packages' || str_starts_with($realPath, $projectRootReal . '/packages/'))
-        ) {
-            return true;
+        // Where it is, or where the project has it: a module that is a link is the project's too.
+        foreach (['src', 'tests', 'packages'] as $own) {
+            if (str_starts_with($realPath . '/', "{$projectRootReal}/{$own}/") || str_starts_with($dir . '/', "{$projectRoot}/{$own}/")) {
+                return true;
+            }
         }
 
         if (($realPath === $projectRootReal . '/vendor/semitexa' || str_starts_with($realPath, $projectRootReal . '/vendor/semitexa/'))
