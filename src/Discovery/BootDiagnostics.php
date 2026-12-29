@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Discovery;
 
 use Semitexa\Core\Attribute\WorkerState;
+use Semitexa\Core\Log\StaticLoggerBridge;
 
 final class BootDiagnostics
 {
@@ -25,6 +26,9 @@ final class BootDiagnostics
 
     private int $verbosity = self::VERBOSITY_SUMMARY;
 
+    /** Whether {@see finalize()} has made its report: nobody prints the list after that. */
+    private bool $reported = false;
+
     public static function begin(): self
     {
         self::$current = new self();
@@ -39,17 +43,45 @@ final class BootDiagnostics
 
     public function skip(string $component, string $message, ?\Throwable $cause = null): void
     {
-        $this->warnings[] = new BootWarning(BootSeverity::Skip, $component, $message, $cause);
+        $this->add(new BootWarning(BootSeverity::Skip, $component, $message, $cause));
     }
 
     public function invalidUsage(string $component, string $message, ?\Throwable $cause = null): void
     {
-        $this->warnings[] = new BootWarning(BootSeverity::InvalidUsage, $component, $message, $cause);
+        $this->add(new BootWarning(BootSeverity::InvalidUsage, $component, $message, $cause));
     }
 
     public function fatal(string $component, string $message, ?\Throwable $cause = null): never
     {
         throw new BootException("[{$component}] {$message}", $cause);
+    }
+
+    private function add(BootWarning $warning): void
+    {
+        $this->warnings[] = $warning;
+        if ($this->reported) {
+            $this->sayNow($warning);
+        }
+    }
+
+    /**
+     * What is found after the report, as a worker starts or a service is first used: a tenant layer
+     * that failed, webhooks with no protection from a replay. Kept with the rest, it was said to
+     * nobody. A skip is said only to who asked for every warning, as in the report. A log that
+     * fails is no reason to fail what runs by now: a request, or a worker as it starts.
+     */
+    private function sayNow(BootWarning $warning): void
+    {
+        $line = "[{$warning->component}] {$warning->message}";
+        if ($warning->severity === BootSeverity::InvalidUsage && $this->verbosity !== self::VERBOSITY_SILENT) {
+            try {
+                StaticLoggerBridge::warning('boot', $line, $warning->cause === null ? [] : ['exception' => $warning->cause::class]);
+            } catch (\Throwable $e) {
+                error_log(sprintf('[%s]%s (not in the log, which failed: %s: %s)', $warning->severity->value, $line, $e::class, $e->getMessage()));
+            }
+        } elseif ($this->verbosity === self::VERBOSITY_VERBOSE) {
+            error_log("[{$warning->severity->value}]{$line}");
+        }
     }
 
     public function setVerbosity(int $level): void
@@ -72,9 +104,13 @@ final class BootDiagnostics
      *
      * In strict mode, InvalidUsage warnings become fatal regardless of verbosity; the thrown
      * BootException always carries the full detail summary (independent of verbosity).
+     *
+     * A warning added after this call is said at once ({@see sayNow()}), in strict mode too: by
+     * then a request may be running, and it is not the one to fail.
      */
     public function finalize(bool $strict = false): void
     {
+        $this->reported = true;
         if ($this->warnings === []) {
             return;
         }
