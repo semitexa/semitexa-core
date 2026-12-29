@@ -139,7 +139,7 @@ final class LintResponsesCommand extends SentenceLintCommand
             || self::isIn('semitexa-tenancy|semitexa/tenancy', 'src/Application/Service/(?:DefaultTenantErrorResponder|TenantRequiredGuard)\.php$', $path);
     }
 
-    /** Whether a file is core's own source. A project may be checked out in a folder of that name: its modules are not. */
+    /** Whether a file is core's own source. */
     public static function isOfTheKernel(string $path): bool
     {
         return self::isIn(self::CORE, 'src/(?!modules/)' . self::ITS_OWN, $path);
@@ -147,17 +147,18 @@ final class LintResponsesCommand extends SentenceLintCommand
 
     private const string CORE = 'semitexa-core|semitexa/core';
 
-    /** A package of the workspace, one cloned by itself (a project's module may be named like that), one that Composer installed. */
-    private const string PACKAGE = 'packages/[^/]+|(?<!/modules/)semitexa-[a-z-]+|vendor/semitexa/[^/]+';
+    /** A package of the workspace, one cloned by itself, one that Composer installed. */
+    private const string PACKAGE = 'packages/[^/]+|semitexa-[a-z-]+|vendor/semitexa/[^/]+';
 
     /** Below a package's `src/`: no other `src/`, which would be of a project that stands inside. */
     private const string ITS_OWN = '(?!.*/src/)';
 
+    /** Whether the file is $where in such a $folder. A project may name its modules as packages are named: in its `src/modules/` they are its own. */
     private static function isIn(string $folder, string $where, string $path): bool
     {
         // Separators normalized before matching, as ClassDiscovery does: getPathname() yields backslashes on Windows and
         // the exclusion would silently stop applying there.
-        return preg_match('#/(?:' . $folder . ')/' . $where . '#', str_replace('\\', '/', $path)) === 1;
+        return preg_match('#(?<!/src/modules)/(?:' . $folder . ')/' . $where . '#', str_replace('\\', '/', $path)) === 1;
     }
 
     /**

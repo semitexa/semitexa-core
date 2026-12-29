@@ -54,15 +54,17 @@ final class ResponseRulesTest extends RuleTestCase
         self::$rule = DirectResponseConstructionRule::class;
         $built = ['semitexa.directResponseConstruction AnswersByItself.php:14', 'semitexa.directResponseConstruction AnswersByItself.php:19'];
 
-        self::assertSame($built, $this->reported('src/modules/Shop/src/Application'));
-        self::assertSame($built, $this->reported('packages/shop/src/Application/Handler'));
-        self::assertSame($built, $this->reported('semitexa-core/src/modules/Shop/src/Application'), 'a project in a folder of that name is not the kernel');
-        self::assertSame($built, $this->reported('semitexa-core/src/projects/app/src/modules/Shop'), 'nor is a project that stands inside it');
-        self::assertSame($built, $this->reported('src/modules/semitexa-shop/src/Pipeline'), 'a module of a project is no package, whatever it is called');
+        $modules = ['src/modules/Shop/src/Application', 'src/modules/semitexa-shop/src/Pipeline', 'src/modules/semitexa-core/src/Server'];
+        // A project in a folder of a package's name, and one that stands inside a package.
+        $elsewhere = ['semitexa-core/src/modules/Shop/Application', 'semitexa-core/src/projects/app/src/modules/Shop', 'semitexa-core/src/Http/app/src/modules/Shop', 'packages/auth/src/Pipeline/app/src/modules/Shop'];
+        // verify:accept-test-change the five folders that were asked one by one, and three more
+        foreach (['packages/shop/src/Application/Handler', ...$modules, ...$elsewhere] as $inside) {
+            self::assertSame($built, $this->reported($inside), $inside);
+        }
         self::assertSame(array_slice($built, 0, 1), $this->reported('packages/semitexa-core/src/Server'), 'the kernel makes its own');
         self::assertSame(array_slice($built, 0, 1), $this->reported('vendor/semitexa/core/src/Server'), 'also where Composer installed it');
         $workspace = ['packages/shop/src/Pipeline', 'packages/shop/src/Lifecycle/Phase', 'packages/semitexa-core/src/Http', 'src/modules/Shop/tests/Unit', 'packages/shop/tests/Unit'];
-        $byThemselves = ['semitexa-core/src/Pipeline', 'semitexa-shop/tests/Unit', 'vendor/semitexa/core/src/Http', 'vendor/semitexa/auth/src/Lifecycle'];
+        $byThemselves = ['semitexa-core/src/Pipeline', 'modules/semitexa-shop/src/Pipeline', 'semitexa-shop/tests/Unit', 'vendor/semitexa/core/src/Http', 'vendor/semitexa/auth/src/Lifecycle'];
         foreach ([...$workspace, ...$byThemselves] as $outside) {
             self::assertSame([], $this->reported($outside), $outside);
         }
