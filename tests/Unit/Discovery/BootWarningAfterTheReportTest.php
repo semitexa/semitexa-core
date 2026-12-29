@@ -106,7 +106,7 @@ final class BootWarningAfterTheReportTest extends TestCase
         $boot = $this->boot(BootDiagnostics::VERBOSITY_SUMMARY);
         $boot->finalize();
         $boot->skip('Orm', 'warmup skipped');
-        self::assertSame('', (string) file_get_contents($this->errorLog));
+        self::assertStringEqualsFile($this->errorLog, '');
 
         $boot->setVerbosity(BootDiagnostics::VERBOSITY_VERBOSE);
         $boot->skip('Orm', 'warmup skipped again');
@@ -123,7 +123,7 @@ final class BootWarningAfterTheReportTest extends TestCase
         $boot->skip('Orm', 'warmup skipped');
 
         self::assertSame([], $this->logged);
-        self::assertSame('', (string) file_get_contents($this->errorLog));
+        self::assertStringEqualsFile($this->errorLog, '');
         self::assertCount(2, $boot->getWarnings());
     }
 
