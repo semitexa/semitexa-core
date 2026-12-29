@@ -250,7 +250,9 @@ final class CurlHttpClient implements HttpClientInterface
         if ($request->body !== '') {
             $curlOptions[CURLOPT_POSTFIELDS] = $request->body;
         }
-        if ($options->noProxy) {
+        // A proxy looks a name up by itself, whatever address was checked and pinned.
+        $noProxy = $options->noProxy || $options->pinnedResolve !== [];
+        if ($noProxy) {
             $curlOptions[CURLOPT_PROXY] = '';
             $curlOptions[CURLOPT_NOPROXY] = '*';
         }
@@ -264,9 +266,13 @@ final class CurlHttpClient implements HttpClientInterface
         $handle = curl_init();
         try {
             try {
+                if (!$noProxy && $handle::class !== \CurlHandle::class) {
+                    // libcurl reads the environment by itself, the hook does not.
+                    $curlOptions += EnvironmentProxy::of($request->url)?->curlOptions() ?? [];
+                }
                 curl_setopt_array($handle, $curlOptions);
             } catch (\Throwable $e) {
-                // An address with a NUL byte, for one. This exception's trace holds the options, the headers
+                // An address with a NUL byte, for one, or a proxy that the hook cannot use. This exception's trace holds the options, the headers
                 // and the body among them, so it goes no further, not as a previous one either.
                 throw new HttpTransportException(HttpTransportKind::Protocol, $request->method, $request->url, $e->getMessage());
             }
@@ -306,6 +312,8 @@ final class CurlHttpClient implements HttpClientInterface
             throw new HttpTransportException(HttpTransportKind::TooLarge, $request->method, $request->url, "the body passed {$max} bytes");
         }
         if ($ok === false || $errno !== 0) {
+            // libcurl says the address of a proxy it cannot read as it stands in the environment, password and all.
+            $error = (string) preg_replace("/'.*@/s", "'***@", $error);
             throw new HttpTransportException(self::kindOf($errno), $request->method, $request->url, $error !== '' ? $error : "curl error {$errno}");
         }
 
