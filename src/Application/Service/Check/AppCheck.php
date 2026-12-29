@@ -10,6 +10,7 @@ use Semitexa\Core\Console\Application;
 use Semitexa\Core\Container\Exception\InjectionException;
 use Semitexa\Core\Discovery\BootDiagnostics;
 use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Support\Str;
 use Semitexa\Core\Tool\AppCatalog;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
@@ -286,7 +287,7 @@ final class AppCheck
         $said = $output->fetch();
         $report = json_decode($said, true);
         if (!is_array($report)) {
-            return [new AppProblem($name, 'The check answered with no report: ' . mb_strimwidth(trim($said), 0, 300, '…'))];
+            return [new AppProblem($name, 'The check answered with no report: ' . Str::excerpt(trim($said), 300))];
         }
         $problems = [];
         foreach ((array) ($report['errors'] ?? $report['violations'] ?? []) as $error) {

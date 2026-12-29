@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Log;
 
+use Semitexa\Core\Support\Str;
+
 /**
  * LOG_REMOTE=udp://host:port: every line the logger writes is also sent there
  * as one UDP datagram of JSON, for a log collector on another machine.
@@ -178,7 +180,7 @@ final class UdpLogShipper
                     $stub[$field] = $entry[$field];
                 }
             }
-            $stub['message'] = mb_strcut(is_scalar($entry['message'] ?? null) ? (string) $entry['message'] : '', 0, 2000);
+            $stub['message'] = Str::cut(is_scalar($entry['message'] ?? null) ? (string) $entry['message'] : '', 2000);
             $stub['truncated'] = sprintf('the entry was %d bytes, over what one datagram carries', strlen($line));
             $line = (string) json_encode($stub, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
         }

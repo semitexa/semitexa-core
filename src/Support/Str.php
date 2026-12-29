@@ -86,4 +86,43 @@ class Str
 
         return $text;
     }
+
+    /** As {@see clip()}, with "…" for its last character when something was left out. */
+    public static function excerpt(string $text, int $characters): string
+    {
+        $characters = max(0, min($characters, strlen($text)));
+        $kept = self::clip($text, $characters);
+        if ($characters === 0 || $kept === self::clip($text, $characters + 1)) {
+            return $kept;
+        }
+
+        return self::clip($text, $characters - 1) . '…';
+    }
+
+    /**
+     * The first bytes of a text, cut between characters: for a limit in bytes. Bytes that are no UTF-8 are cut where
+     * the limit falls. In place of mb_strcut(), which no polyfill has.
+     */
+    public static function cut(string $text, int $bytes): string
+    {
+        $bytes = max(0, $bytes);
+        if (strlen($text) <= $bytes) {
+            return $text;
+        }
+        // The limit falls inside a character that begins up to three bytes before it, says by its first byte that it goes on past it, and is whole.
+        for ($at = $bytes - 1; $at >= max(0, $bytes - 3); $at--) {
+            $first = ord($text[$at]);
+            $length = match (true) {
+                $first >= 0b1111_0000 => 4,
+                $first >= 0b1110_0000 => 3,
+                $first >= 0b1100_0000 => 2,
+                default => 1,
+            };
+            if ($at + $length > $bytes && preg_match('//u', substr($text, $at, $length)) === 1) {
+                return substr($text, 0, $at);
+            }
+        }
+
+        return substr($text, 0, $bytes);
+    }
 }
