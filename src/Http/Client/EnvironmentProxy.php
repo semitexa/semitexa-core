@@ -21,6 +21,10 @@ final readonly class EnvironmentProxy
     /** What libcurl assumes where the address of a proxy names no port. */
     private const DEFAULT_PORT = 1080;
 
+    /** What Swoole has room for: a longer `user:password` goes to an HTTP proxy cut short, and a longer half of one to none: the call goes directly. */
+    private const HTTP_CREDENTIALS_MAX = 255;
+    private const SOCKS_CREDENTIAL_MAX = 250;
+
     private function __construct(
         private string $scheme,
         private string $host,
@@ -33,10 +37,12 @@ final readonly class EnvironmentProxy
     /**
      * Null: the address is reached directly.
      *
+     * @param string $hostHeader the request's own `Host`, when it has one
      * @throws \UnexpectedValueException the hook cannot use the proxy that is named; the message says no password
      */
-    public static function of(string $url): ?self
+    public static function of(string $url, string $hostHeader = ''): ?self
     {
+        $url = str_contains($url, '://') ? $url : 'http://' . $url;
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
         $proxy = self::variable(...[...match ($scheme) {
             'https' => ['https_proxy', 'HTTPS_PROXY'],
@@ -49,7 +55,8 @@ final readonly class EnvironmentProxy
         }
 
         $parts = parse_url(str_contains($proxy, '://') ? $proxy : 'http://' . $proxy);
-        if (!is_array($parts) || !isset($parts['scheme'], $parts['host'])) {
+        // With a sign mistyped the "host" is all of it, and would be said in an error with the password in it.
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || preg_match('/^(\[[0-9a-f:.]+\]|[^\s:%@\\\\\[\]]+)$/iD', $parts['host']) !== 1) {
             throw new \UnexpectedValueException('the proxy that the environment names has no address that can be read');
         }
         // socks5h leaves the name to the proxy, and so does the hook with either.
@@ -58,12 +65,21 @@ final readonly class EnvironmentProxy
             throw new \UnexpectedValueException("the environment names a proxy to be spoken to by {$parts['scheme']}, and inside the server only http and socks5 can be");
         }
 
-        if (($parts['user'] ?? '') !== '' && ($parts['pass'] ?? '') === '') {
-            // Swoole leaves out both then, and the proxy would refuse a caller who believes the name was sent.
-            throw new \UnexpectedValueException('the environment names a proxy with a user and no password, which cannot be sent to it inside the server');
+        $user = rawurldecode($parts['user'] ?? '');
+        $password = rawurldecode($parts['pass'] ?? '');
+        if (($user === '') !== ($password === '')) {
+            // Swoole leaves out both then, and the proxy would refuse a caller who believes the one was sent.
+            throw new \UnexpectedValueException('the environment names a proxy with a user and no password, or the other way round, which cannot be sent to it inside the server');
+        }
+        if ($type === 'http' ? strlen("{$user}:{$password}") > self::HTTP_CREDENTIALS_MAX : max(strlen($user), strlen($password)) > self::SOCKS_CREDENTIAL_MAX) {
+            throw new \UnexpectedValueException('the environment names a proxy with a user or a password that is too long to be sent to it inside the server');
+        }
+        if ($type === 'http' && $scheme === 'http' && !self::isOf($hostHeader, $url)) {
+            // The hook tells the proxy the host of the header: it would be asked for another site than the address names, past NO_PROXY and whatever else has judged that.
+            throw new \UnexpectedValueException('a request with the Host header of another site cannot go through the proxy of the environment inside the server');
         }
 
-        return new self($type, $parts['host'], $parts['port'] ?? self::DEFAULT_PORT, rawurldecode($parts['user'] ?? ''), rawurldecode($parts['pass'] ?? ''));
+        return new self($type, $parts['host'], $parts['port'] ?? self::DEFAULT_PORT, $user, $password);
     }
 
     /** @return array<int, string> */
@@ -92,20 +108,47 @@ final readonly class EnvironmentProxy
         if ($host === '' || $list === '*') {
             return $list === '*';
         }
-        $address = @inet_pton($host);
+        $address = @inet_pton(self::ipv4($host) ?? $host);
         $host = strtolower($address === false && str_ends_with($host, '.') ? substr($host, 0, -1) : $host);
         foreach (preg_split('/[ \t]*,[ \t,]*/', trim($list, " \t")) ?: [] as $one) {
-            // After a blank without a comma libcurl reads no further.
-            [$one, $rest] = [strtok($one, " \t"), strpbrk($one, " \t")];
-            if ($one !== false && ($address === false ? self::isUnder($host, strtolower($one)) : self::isWithin($address, $one))) {
+            $name = substr($one, 0, strcspn($one, " \t"));
+            if ($name !== '' && ($address === false ? self::isUnder($host, strtolower($name)) : self::isWithin($address, $name))) {
                 return true;
             }
-            if ($rest !== false) {
+            // After a blank without a comma libcurl reads no further.
+            if ($name !== $one) {
                 return false;
             }
         }
 
         return false;
+    }
+
+    /** Whether $hostHeader names the site of $url, or nothing. */
+    private static function isOf(string $hostHeader, string $url): bool
+    {
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+
+        return in_array(strtolower(trim($hostHeader)), ['', $host, $host . ':' . (parse_url($url, PHP_URL_PORT) ?: 80)], true);
+    }
+
+    /** An IPv4 address that is written shorter or in another base (127.1, 0x7f000001) is one all the same. */
+    private static function ipv4(string $host): ?string
+    {
+        $parts = explode('.', $host);
+        if (count($parts) > 4 || preg_grep('/^(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)$/iD', $parts, PREG_GREP_INVERT) !== []) {
+            return null;
+        }
+        $numbers = array_map(static fn (string $part): int => intval($part, 0), $parts);
+        $last = (int) array_pop($numbers); // all the bytes that the ones before it leave
+        if ($last >= 256 ** (4 - count($numbers)) || array_any($numbers, static fn (int $number): bool => $number > 255)) {
+            return null;
+        }
+        foreach ($numbers as $at => $number) {
+            $last += $number << (24 - 8 * $at);
+        }
+
+        return long2ip($last);
     }
 
     private static function isUnder(string $host, string $name): bool

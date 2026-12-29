@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Unit\Http\Client;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Http\Client\EnvironmentProxy;
 
@@ -59,6 +60,8 @@ final class EnvironmentProxyTest extends TestCase
         yield 'its own before the one for all' => ['https://example.test/', ['all_proxy' => 'http://all:1', 'HTTPS_PROXY' => 'http://proxy:3128'], 'http://proxy:3128'];
         yield 'no scheme and no port' => ['https://example.test/', ['HTTPS_PROXY' => 'proxy'], 'http://proxy:1080'];
         yield 'no scheme' => ['https://example.test/', ['HTTPS_PROXY' => 'proxy:3128'], 'http://proxy:3128'];
+        yield 'an address without a scheme is of http' => ['example.test/x', ['http_proxy' => 'http://proxy:3128', 'HTTPS_PROXY' => 'http://other:1'], 'http://proxy:3128'];
+        yield 'a proxy by its number' => ['https://example.test/', ['HTTPS_PROXY' => 'http://[fd00::1]:3128'], 'http://[fd00::1]:3128'];
         yield 'socks' => ['https://example.test/', ['HTTPS_PROXY' => 'socks5h://proxy:9050'], 'socks5://proxy:9050'];
     }
 
@@ -109,6 +112,18 @@ final class EnvironmentProxyTest extends TestCase
             ['127.0.0.1', '127.0.0', false],
             ['127.0.0.1', '0.0.1', false],
             ['127.0.0.1', '::/0', false],
+            ['127.1', '127.0.0.1', true],
+            ['127.0.258', '127.0.1.2', true],
+            ['2130706433', '127.0.0.1', true],
+            ['0x7F.1', '127.0.0.0/8', true],
+            ['0177.0.0.01', '127.0.0.1', true],
+            ['127.1', '127.1', false],
+            ['256.1', '0.0.0.0/0', false],
+            ['1.2.3.256', '0.0.0.0/0', false],
+            ['4294967296', '0.0.0.0/0', false],
+            ['1.2.3.4.0', '0.0.0.0/0', false],
+            ['08.1', '0.0.0.0/0', false],
+            ['0x.1', '0.0.0.0/0', false],
             ['10.0.1.200', '10.0.1.128/25', true],
             ['10.0.1.200', '10.0.1.0/25', false],
             ['[::1]', '::1', true],
@@ -137,7 +152,11 @@ final class EnvironmentProxyTest extends TestCase
     #[Test]
     public function a_proxy_the_server_cannot_use_is_said_without_its_password(): void
     {
-        foreach (['https://u:hidden@proxy:443' => 'by https,', 'socks4://u:hidden@proxy' => 'by socks4,', 'http://u:hidden@proxy:99999' => 'has no address that can be read', 'http://' => 'has no address', 'http://hidden@proxy' => 'a user and no password'] as $value => $says) {
+        $long = str_repeat('l', 251);
+        foreach (['https://u:hidden@proxy:443' => 'by https,', 'socks4://u:hidden@proxy' => 'by socks4,', 'http://u:hidden@proxy:99999' => 'has no address that can be read', 'http://' => 'has no address', 'http://hidden@proxy' => 'a user and no password', 'http://:hidden@proxy' => 'or the other way round',
+            // One sign of the address mistyped, and its "host" is all of it.
+            'user:hidden%40proxy' => 'has no address', 'http://user:hidden:proxy:3128' => 'has no address', 'http://user:hidden%40proxy:3128' => 'has no address', 'http://user\\hidden' => 'has no address', 'http://user hidden' => 'has no address', 'http://user%3Ahidden' => 'has no address',
+            'http://hidden:' . $long . '@proxy' => 'too long', 'socks5://' . $long . ':hidden@proxy' => 'too long', 'socks5://hidden:' . $long . '@proxy' => 'too long'] as $value => $says) {
             try {
                 self::proxyOf('https://example.test/', ['HTTPS_PROXY' => $value]);
                 self::fail("{$value} was taken");
@@ -147,6 +166,37 @@ final class EnvironmentProxyTest extends TestCase
             }
             self::assertNull(self::proxyOf('https://example.test/', ['HTTPS_PROXY' => $value, 'NO_PROXY' => 'example.test']), 'not asked, not refused');
         }
+    }
+
+    /** NO_PROXY and whoever let the call go have judged the address; the hook tells an HTTP proxy the host of the header instead. */
+    #[Test]
+    #[TestWith(['http://example.test/', '', true])]
+    #[TestWith(['http://example.test/', 'Example.test', true])]
+    #[TestWith(['http://example.test/', 'example.test:80', true])]
+    #[TestWith(['http://example.test:8080/', 'example.test', true])]
+    #[TestWith(['http://example.test:8080/', 'example.test:8080', true])]
+    #[TestWith(['http://example.test:8080/', 'example.test:80', false])]
+    #[TestWith(['http://example.test/', 'other.test', false])]
+    #[TestWith(['https://example.test/', 'other.test', true])]
+    #[TestWith(['http://example.test/', 'other.test', true, 'socks5://proxy'])]
+    public function a_host_header_of_another_site_does_not_lead_there(string $url, string $header, bool $goes, string $proxy = 'http://proxy'): void
+    {
+        self::proxyOf($url, ['http_proxy' => $proxy, 'https_proxy' => $proxy]);
+        if (!$goes) {
+            $this->expectException(\UnexpectedValueException::class);
+        }
+
+        self::assertNotNull(EnvironmentProxy::of($url, $header));
+    }
+
+    /** A caller may be in the middle of its own strtok(). */
+    #[Test]
+    public function reading_no_proxy_leaves_a_split_of_the_caller_alone(): void
+    {
+        $first = strtok('one two', ' ');
+        self::proxyOf('https://example.test/', ['HTTPS_PROXY' => 'http://proxy', 'NO_PROXY' => 'a.test,b.test']);
+
+        self::assertSame(['one', 'two'], [$first, strtok(' ')]);
     }
 
     /**

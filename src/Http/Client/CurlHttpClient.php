@@ -268,7 +268,7 @@ final class CurlHttpClient implements HttpClientInterface
             try {
                 if (!$noProxy && $handle::class !== \CurlHandle::class) {
                     // libcurl reads the environment by itself, the hook does not.
-                    $curlOptions += EnvironmentProxy::of($request->url)?->curlOptions() ?? [];
+                    $curlOptions += EnvironmentProxy::of($request->url, $request->header('Host') ?? '')?->curlOptions() ?? [];
                 }
                 curl_setopt_array($handle, $curlOptions);
             } catch (\Throwable $e) {
@@ -313,7 +313,7 @@ final class CurlHttpClient implements HttpClientInterface
         }
         if ($ok === false || $errno !== 0) {
             // libcurl says the address of a proxy it cannot read as it stands in the environment, password and all.
-            $error = (string) preg_replace("/'.*@/s", "'***@", $error);
+            $error = (string) preg_replace("/(proxy[^']*)'.*'/si", "$1'***'", $error);
             throw new HttpTransportException(self::kindOf($errno), $request->method, $request->url, $error !== '' ? $error : "curl error {$errno}");
         }
 

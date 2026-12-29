@@ -85,6 +85,45 @@ final class CurlHttpClientProxyTest extends TestCase
         self::assertStringContainsString('Proxy-Authorization: Basic ' . base64_encode('us er:p+@ss') . "\r\n", $this->asked());
     }
 
+    /** Who has the name looked up differs with the console: there it is so by socks5h alone. */
+    #[Test]
+    #[DataProvider('places')]
+    public function a_call_goes_through_a_socks_proxy(bool $hooked): void
+    {
+        putenv("http_proxy=socks5h://127.0.0.1:{$this->port}");
+        self::assertSame('by the proxy', $this->get($hooked, 'http://nobody-knows.invalid/x'));
+        self::assertStringStartsWith("SOCKS5 nobody-knows.invalid:80\r\nGET /x HTTP/1.1\r\n", $this->asked());
+
+        $password = str_repeat('p', 250);
+        putenv("http_proxy=socks5h://us%20er:{$password}@127.0.0.1:{$this->port}");
+        self::assertSame('by the proxy', $this->get($hooked, 'http://nobody-knows.invalid/'));
+        self::assertStringStartsWith("SOCKS5 us er:{$password}@nobody-knows.invalid:80\r\n", $this->asked());
+    }
+
+    /** Swoole would send a part of the one, leave out the other and go directly, or have the proxy ask another site. */
+    #[Test]
+    public function what_would_go_another_way_inside_the_server_is_refused_there(): void
+    {
+        $here = "127.0.0.1:{$this->port}";
+        putenv('http_proxy=http://u:' . str_repeat('p', 253) . "@{$here}");
+        self::assertSame('by the proxy', $this->get(true, 'http://nobody-knows.invalid/'));
+        self::assertStringContainsString('Proxy-Authorization: Basic ' . base64_encode('u:' . str_repeat('p', 253)) . "\r\n", $this->asked());
+
+        foreach (["http_proxy=http://u:" . str_repeat('p', 254) . "@{$here}", "http_proxy=socks5://u:" . str_repeat('p', 251) . "@{$here}"] as $setting) {
+            putenv($setting);
+            self::assertStringContainsString('too long', $this->failure(true, "http://{$here}/")->getMessage());
+        }
+
+        putenv("http_proxy=http://{$here}");
+        foreach ([['Host' => 'other.invalid'], ['host' => 'nobody-knows.invalid:81']] as $headers) {
+            self::assertStringContainsString('the Host header of another site', $this->failure(true, 'http://nobody-knows.invalid/', $headers)->getMessage());
+        }
+        self::assertFileDoesNotExist($this->dir . '/asked');
+
+        self::assertSame('by the proxy', $this->get(true, 'http://nobody-knows.invalid:81/', headers: ['Host' => 'Nobody-Knows.invalid:81']));
+        self::assertMatchesRegularExpression('#^GET http://nobody-knows\.invalid:81/ #i', $this->asked());
+    }
+
     #[Test]
     #[DataProvider('places')]
     public function a_call_that_shall_not_goes_directly(bool $hooked): void
@@ -123,12 +162,13 @@ final class CurlHttpClientProxyTest extends TestCase
     #[DataProvider('places')]
     public function an_address_of_a_proxy_that_cannot_be_read_is_said_without_its_password(bool $hooked): void
     {
-        foreach (['http://user:hidden@proxy.invalid:99999', "ftp://user:hid'den@hidden@proxy.invalid"] as $address) {
+        // The last two have no @, for a mistyped one.
+        foreach (['http://user:hidden@proxy.invalid:99999', "ftp://user:hid'den@hidden@proxy.invalid", 'http://user:hidden%40proxy:3128', 'user:hidden'] as $address) {
             putenv("HTTPS_PROXY={$address}");
-            $failure = (string) $this->failure($hooked, 'https://nobody-knows.invalid/');
-            self::assertStringContainsString('proxy', $failure);
-            self::assertStringNotContainsString('hidden', $failure);
-            self::assertStringNotContainsString("hid'den", $failure);
+            $failure = $this->failure($hooked, 'https://nobody-knows.invalid/');
+            self::assertStringContainsString('proxy', $failure->getMessage());
+            self::assertStringNotContainsString('hidden', (string) $failure);
+            self::assertStringNotContainsString("hid'den", (string) $failure);
         }
     }
 
@@ -170,8 +210,8 @@ final class CurlHttpClientProxyTest extends TestCase
                 Coroutine::create(static fn () => $site->start());
                 try {
                     $outcomes[$name] = (new CurlHttpClient())->postJson("https://site.test:{$port}/", ['a' => 1], [], new HttpCallOptions(timeout: 5))->body;
-                } catch (HttpTransportException) {
-                    $outcomes[$name] = 'refused';
+                } catch (HttpTransportException $e) {
+                    $outcomes[$name] = $e->kind->name . ' ' . $e->detail;
                 } finally {
                     $site->shutdown();
                 }
@@ -179,24 +219,26 @@ final class CurlHttpClientProxyTest extends TestCase
             }
         });
 
-        self::assertSame(['good' => 'the site: {"a":1}', 'other-host' => 'refused', 'untrusted' => 'refused'], $outcomes);
+        self::assertSame(['good' => 'the site: {"a":1}', 'other-host' => 'Connect SSL verify failed', 'untrusted' => 'Connect SSL verify failed'], $outcomes);
     }
 
-    private function get(bool $hooked, string $url, HttpCallOptions $options = new HttpCallOptions(timeout: 5.0)): string
+    /** @param array<string, string> $headers */
+    private function get(bool $hooked, string $url, HttpCallOptions $options = new HttpCallOptions(timeout: 5.0), array $headers = []): string
     {
         $body = '';
-        $call = static function () use ($url, $options, &$body): void {
-            $body = (new CurlHttpClient())->get($url, [], $options)->body;
+        $call = static function () use ($url, $headers, $options, &$body): void {
+            $body = (new CurlHttpClient())->get($url, $headers, $options)->body;
         };
         $hooked ? $this->inTheServer($call) : $call();
 
         return $body;
     }
 
-    private function failure(bool $hooked, string $url): HttpTransportException
+    /** @param array<string, string> $headers */
+    private function failure(bool $hooked, string $url, array $headers = []): HttpTransportException
     {
         try {
-            $this->get($hooked, $url);
+            $this->get($hooked, $url, headers: $headers);
         } catch (HttpTransportException $e) {
             return $e;
         }
@@ -216,6 +258,7 @@ final class CurlHttpClientProxyTest extends TestCase
     private function inTheServer(\Closure $do): void
     {
         $failed = null;
+        $hooks = Runtime::getHookFlags();
         Runtime::enableCoroutine(SWOOLE_HOOK_ALL);
         try {
             Coroutine\run(static function () use ($do, &$failed): void {
@@ -227,7 +270,7 @@ final class CurlHttpClientProxyTest extends TestCase
             });
         } finally {
             Runtime::enableCoroutine(0);
-            Coroutine::set(['hook_flags' => SWOOLE_HOOK_ALL]);
+            Coroutine::set(['hook_flags' => $hooks ?: SWOOLE_HOOK_ALL]); // as before; {@see CurlHttpClientCoroutineTest} says why
         }
         if ($failed !== null) {
             throw $failed;
