@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\Tests\Unit\Lifecycle;
 
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Http\Client\CurlHttpClient;
@@ -93,14 +94,16 @@ final class PreviewSandboxTest extends TestCase
     }
 
     #[Test]
-    public function an_allowed_host_passes_in_a_preview_but_never_in_a_replay(): void
+    #[TestWith(['http://127.0.0.1:1/'])]
+    #[TestWith(['http:/127.0.0.1:1/'])]
+    public function an_allowed_host_passes_in_a_preview_but_never_in_a_replay(string $address): void
     {
         putenv('PREVIEW_ALLOWED_HOSTS= Stub.Local ,127.0.0.1');
         $client = new CurlHttpClient();
 
         try {
             // Port 1 refuses: getting as far as connecting is the proof the guard let it through.
-            $client->send(new HttpRequest('GET', 'http://127.0.0.1:1/'));
+            $client->send(new HttpRequest('GET', $address));
             self::fail('nothing listens on port 1');
         } catch (HttpTransportException $e) {
             self::assertSame(HttpTransportKind::Connect, $e->kind, $e->getMessage());
@@ -109,7 +112,7 @@ final class PreviewSandboxTest extends TestCase
 
         SandboxGuard::enter('ai:trace replay');
         try {
-            $client->send(new HttpRequest('GET', 'http://127.0.0.1:1/'));
+            $client->send(new HttpRequest('GET', $address));
             self::fail('a replay sent a request');
         } catch (HttpTransportException $e) {
             self::assertSame(HttpTransportKind::Withheld, $e->kind);

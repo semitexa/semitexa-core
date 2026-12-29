@@ -90,6 +90,29 @@ final class CurlHttpClientProxyTest extends TestCase
         self::assertStringContainsString('Proxy-Authorization: Basic ' . base64_encode('us er:p+@ss') . "\r\n", $this->asked());
     }
 
+    /**
+     * tk-http-hook-reads-a-one-slash-address-another-way: the proxy was chosen for `https:/host`, and the hook called `http://https:/`.
+     */
+    #[Test]
+    #[TestWith([false, 'http:/'])]
+    #[TestWith([true, 'http:/'])]
+    #[TestWith([false, 'http:///'])]
+    #[TestWith([true, 'http:///'])]
+    #[TestWith([true, 'HTTP:/'])]
+    public function an_address_with_another_number_of_slashes_is_the_same_address(bool $hooked, string $written): void
+    {
+        self::assertSame('directly', $this->get($hooked, "{$written}127.0.0.1:{$this->port}/x"));
+        self::assertStringStartsWith("GET /x HTTP/1.1\r\n", $this->asked());
+
+        putenv("http_proxy=http://127.0.0.1:{$this->port}");
+        self::assertSame('by the proxy', $this->get($hooked, "{$written}nobody-knows.invalid/x"));
+        self::assertMatchesRegularExpression('#^GET http://nobody-knows\.invalid(:80)?/x HTTP/1\.1\r\n#', $this->asked());
+
+        putenv("https_proxy=http://127.0.0.1:{$this->port}");
+        $this->failure($hooked, str_ireplace('http', 'https', $written) . 'nobody-knows.invalid/');
+        self::assertStringStartsWith("CONNECT nobody-knows.invalid:443 HTTP/1.1\r\n", $this->asked());
+    }
+
     /** Who has the name looked up differs with the console: there it is so by socks5h alone. */
     #[Test]
     #[DataProvider('places')]
