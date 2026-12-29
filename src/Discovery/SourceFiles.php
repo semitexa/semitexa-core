@@ -72,10 +72,7 @@ final class SourceFiles
     /** One place may be under several of Composer's directories (App\ in src, App\Shop\ in src/Shop): it is named once in a start. */
     public static function warnOnce(string $message): void
     {
-        $start = BootDiagnostics::current();
-        if (!array_any($start->getWarnings(), static fn (BootWarning $said): bool => $said->message === $message)) {
-            $start->skip('ClassDiscovery', $message);
-        }
+        BootDiagnostics::current()->skipOnce('ClassDiscovery', $message);
     }
 
     /** Whether the directory is the other one, or one above it; both by their real paths. */
