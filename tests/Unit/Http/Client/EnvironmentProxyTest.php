@@ -16,7 +16,7 @@ use Semitexa\Core\Http\Client\EnvironmentProxy;
  */
 final class EnvironmentProxyTest extends TestCase
 {
-    private const NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY'];
+    private const NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY', 'ftp_proxy'];
 
     /** @var array<string, string|false> the process's own */
     private array $before = [];
@@ -61,6 +61,13 @@ final class EnvironmentProxyTest extends TestCase
         yield 'no scheme and no port' => ['https://example.test/', ['HTTPS_PROXY' => 'proxy'], 'http://proxy:1080'];
         yield 'no scheme' => ['https://example.test/', ['HTTPS_PROXY' => 'proxy:3128'], 'http://proxy:3128'];
         yield 'an address without a scheme is of http' => ['example.test/x', ['http_proxy' => 'http://proxy:3128', 'HTTPS_PROXY' => 'http://other:1'], 'http://proxy:3128'];
+        yield 'an address with another in it, and no scheme of its own' => ['example.test/?next=https://other.test/', ['http_proxy' => 'http://proxy:3128', 'HTTPS_PROXY' => 'http://other:1'], 'http://proxy:3128'];
+        yield 'one slash after the scheme' => ['https:/example.test/', ['HTTPS_PROXY' => 'http://proxy:3128'], 'http://proxy:3128'];
+        yield 'three slashes after the scheme' => ['https:///example.test/', ['HTTPS_PROXY' => 'http://proxy:3128'], 'http://proxy:3128'];
+        yield 'a web socket by the one of http' => ['ws://example.test/', ['http_proxy' => 'http://proxy:3128'], 'http://proxy:3128'];
+        yield 'a web socket under tls by the one of https' => ['wss://example.test/', ['HTTPS_PROXY' => 'http://proxy:3128'], 'http://proxy:3128'];
+        yield 'another scheme by its own' => ['ftp://example.test/', ['ftp_proxy' => 'http://proxy:3128', 'http_proxy' => 'http://other:1'], 'http://proxy:3128'];
+        yield 'a file has none' => ['file:///etc/hostname', ['ALL_PROXY' => 'http://proxy:3128'], null];
         yield 'a proxy by its number' => ['https://example.test/', ['HTTPS_PROXY' => 'http://10.0.0.1:3128'], 'http://10.0.0.1:3128'];
         yield 'socks' => ['https://example.test/', ['HTTPS_PROXY' => 'socks5h://proxy:9050'], 'socks5://proxy:9050'];
     }
@@ -232,6 +239,17 @@ final class EnvironmentProxyTest extends TestCase
                 self::assertStringContainsString('the Host header of another site', $e->getMessage());
             }
         }
+    }
+
+    /** Of two spellings the hook keeps the last header only, and where it does not see that one it asks for port 80. */
+    #[Test]
+    public function a_host_header_that_the_hook_sees_does_not_vouch_for_one_after_it(): void
+    {
+        self::proxyOf('', ['http_proxy' => 'http://proxy']);
+        self::assertNotNull(EnvironmentProxy::of('http://[::1]:81/', ['HOST' => ['[::1]:81'], 'Host' => ['[::1]:81']]));
+
+        $this->expectExceptionMessage('would be asked for port 80');
+        EnvironmentProxy::of('http://[::1]:81/', ['Host' => ['[::1]:81'], 'HOST' => ['[::1]:81']]);
     }
 
     /** A caller may be in the middle of its own strtok(). */

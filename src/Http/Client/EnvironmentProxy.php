@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Semitexa\Core\Http\Client;
 
 /**
- * The proxy that the environment names for an address. In the console libcurl
- * reads it by itself. Inside the server curl is Swoole's hook, which reads
- * nothing: where a proxy is the only way out, every call ended in "Could not
- * resolve host" (tk-http-client-ignores-the-proxy-in-the-server).
+ * The proxy that the environment names for an address. Inside the server curl
+ * is Swoole's hook, which reads nothing: where a proxy is the only way out,
+ * every call ended in "Could not resolve host" (tk-http-client-ignores-the-proxy-in-the-server).
+ * libcurl in the console is told it too, so that one side alone decides.
  *
  * The rules are libcurl's (lib/proxy.c, 8.24): a name in lower case comes
  * first, an empty value is none, and HTTP_PROXY in capitals is not read, as a
@@ -44,7 +44,7 @@ final readonly class EnvironmentProxy
      */
     public static function of(string $url, #[\SensitiveParameter] array $headers = []): ?self
     {
-        $url = str_contains($url, '://') ? $url : 'http://' . $url;
+        $url = self::address($url);
         $proxy = self::named($url);
         if ($proxy === null) {
             return null;
@@ -95,18 +95,23 @@ final readonly class EnvironmentProxy
      * Its address as it stands in the environment; null: the address is reached directly.
      *
      * With a `/`, `?` or `#` in the credentials that is not encoded the address ends there, and what stands before it is
-     * taken for the host: a piece of the password, looked up as a name and said in the error. In the console libcurl does
-     * the same, so it is asked here before the call in both places.
+     * taken for the host: a piece of the password, looked up as a name and said in the error. libcurl does the same, so in
+     * the console too it is given what is named here, and nothing is left for it to find in the environment by itself.
      *
      * @throws \UnexpectedValueException such an address
      */
     public static function named(string $url): ?string
     {
-        $url = str_contains($url, '://') ? $url : 'http://' . $url;
-        $proxy = self::variable(...[...match (strtolower((string) parse_url($url, PHP_URL_SCHEME))) {
-            'https' => ['https_proxy', 'HTTPS_PROXY'],
-            'http' => ['http_proxy'],
-            default => [],
+        $url = self::address($url);
+        $scheme = strtolower((string) strstr($url, ':', true));
+        if ($scheme === 'file') {
+            return null;
+        }
+        $proxy = self::variable(...[...match ($scheme) {
+            'http' => ['http_proxy'], // HTTP_PROXY is what a web server makes of a header `Proxy`
+            'ws' => ['ws_proxy', 'WS_PROXY', 'http_proxy'],
+            'wss' => ['wss_proxy', 'WSS_PROXY', 'https_proxy', 'HTTPS_PROXY'],
+            default => ["{$scheme}_proxy", strtoupper($scheme) . '_PROXY'],
         }, 'all_proxy', 'ALL_PROXY']);
         $host = trim(rawurldecode((string) parse_url($url, PHP_URL_HOST)), '[]');
         if ($proxy === '' || self::goesDirectly($host, self::variable('no_proxy', 'NO_PROXY'))) {
@@ -117,6 +122,14 @@ final readonly class EnvironmentProxy
         }
 
         return $proxy;
+    }
+
+    /** As libcurl reads it: one to three slashes after the scheme, and without a scheme it is http. */
+    private static function address(string $url): string
+    {
+        $read = (string) preg_replace('~^([a-z][a-z0-9+.-]*):/{1,3}(?!/)~i', '$1://', $url, 1, $hasScheme);
+
+        return $hasScheme === 1 ? $read : 'http://' . $url;
     }
 
     private static function variable(string ...$names): string
@@ -167,8 +180,8 @@ final readonly class EnvironmentProxy
         foreach ($headers as $name => $values) {
             foreach (strcasecmp((string) $name, 'Host') === 0 ? $values : [] as $value) {
                 $one = strtolower(trim($value));
-                // Written in another way, it is one that the hook does not see.
-                $named = in_array($name, ['Host', 'host'], true) ? $one : $named;
+                // Written in another way, it is one that the hook does not see, nor another before it.
+                $named = in_array($name, ['Host', 'host'], true) ? $one : '';
                 if (!in_array($one, ['', $host, "{$host}:{$port}"], true)) {
                     throw new \UnexpectedValueException('a request with the Host header of another site cannot go through the proxy of the environment inside the server');
                 }

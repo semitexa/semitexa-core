@@ -266,11 +266,11 @@ final class CurlHttpClient implements HttpClientInterface
         $handle = curl_init();
         try {
             try {
+                // The hook does not read the environment, and libcurl may read it in another way than this did.
                 if (!$noProxy && $handle::class !== \CurlHandle::class) {
-                    // libcurl reads the environment by itself, the hook does not.
                     $curlOptions += EnvironmentProxy::of($request->url, $request->headers)?->curlOptions() ?? [];
                 } elseif (!$noProxy) {
-                    EnvironmentProxy::named($request->url);
+                    $curlOptions[CURLOPT_PROXY] = EnvironmentProxy::named($request->url) ?? '';
                 }
                 curl_setopt_array($handle, $curlOptions);
             } catch (\Throwable $e) {
