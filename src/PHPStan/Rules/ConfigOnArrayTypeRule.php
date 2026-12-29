@@ -9,6 +9,7 @@ use PhpParser\Node\Stmt\Property;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\Attribute\Config;
 
 /**
  * semitexa.configOnArrayType
@@ -56,7 +57,7 @@ final class ConfigOnArrayTypeRule implements Rule
         foreach ($node->attrGroups as $attrGroup) {
             foreach ($attrGroup->attrs as $attr) {
                 $name = $attr->name->toString();
-                if ($name === 'Semitexa\\Core\\Attributes\\Config' || $name === 'Config') {
+                if ($name === Config::class) {
                     return true;
                 }
             }

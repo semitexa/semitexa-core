@@ -9,6 +9,9 @@ use PhpParser\Node\Stmt\Property;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\Attribute\InjectAsFactory;
+use Semitexa\Core\Attribute\InjectAsMutable;
+use Semitexa\Core\Attribute\InjectAsReadonly;
 
 /**
  * semitexa.injectOnScalarType
@@ -24,12 +27,9 @@ final class InjectOnScalarTypeRule implements Rule
     private const RATIONALE = 'Why: #[InjectAs*] resolves a class or interface from the container; a scalar has nothing to resolve, and configuration values come through #[Config]. Policy since 2026-03-28; no incident on record.';
 
     private const INJECT_ATTRIBUTES = [
-        'Semitexa\\Core\\Attributes\\InjectAsReadonly',
-        'Semitexa\\Core\\Attributes\\InjectAsMutable',
-        'Semitexa\\Core\\Attributes\\InjectAsFactory',
-        'InjectAsReadonly',
-        'InjectAsMutable',
-        'InjectAsFactory',
+        InjectAsReadonly::class,
+        InjectAsMutable::class,
+        InjectAsFactory::class,
     ];
 
     private const SCALAR_TYPES = ['int', 'float', 'string', 'bool', 'array'];

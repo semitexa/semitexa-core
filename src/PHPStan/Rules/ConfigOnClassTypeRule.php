@@ -9,6 +9,7 @@ use PhpParser\Node\Stmt\Property;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\Attribute\Config;
 
 /**
  * semitexa.configOnClassType
@@ -89,8 +90,7 @@ final class ConfigOnClassTypeRule implements Rule
     {
         foreach ($node->attrGroups as $attrGroup) {
             foreach ($attrGroup->attrs as $attr) {
-                if ($attr->name->toString() === 'Semitexa\\Core\\Attributes\\Config'
-                    || $attr->name->toString() === 'Config') {
+                if ($attr->name->toString() === Config::class) {
                     return true;
                 }
             }

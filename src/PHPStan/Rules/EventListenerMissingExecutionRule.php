@@ -9,6 +9,7 @@ use PhpParser\Node\Stmt\Class_;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\Attribute\AsEventListener;
 
 /**
  * semitexa.eventListenerMissingExecution
@@ -32,8 +33,7 @@ final class EventListenerMissingExecutionRule implements Rule
         foreach ($node->attrGroups as $attrGroup) {
             foreach ($attrGroup->attrs as $attr) {
                 $name = $attr->name->toString();
-                if ($name !== 'Semitexa\\Core\\Attributes\\AsEventListener'
-                    && $name !== 'AsEventListener') {
+                if ($name !== AsEventListener::class) {
                     continue;
                 }
 
