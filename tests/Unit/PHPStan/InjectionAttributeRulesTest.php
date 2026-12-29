@@ -66,7 +66,7 @@ final class InjectionAttributeRulesTest extends RuleTestCase
     #[Test]
     public function every_class_of_core_that_a_rule_names_as_text_is_there(): void
     {
-        $gone = $named = [];
+        $gone = $named = $namespaces = [];
         $core = \dirname(__DIR__, 3) . '/src';
         foreach (glob($core . '/PHPStan/Rules/*.php') ?: [] as $file) {
             $source = file_get_contents($file);
@@ -75,16 +75,17 @@ final class InjectionAttributeRulesTest extends RuleTestCase
                 if (\is_array($token) && $token[0] === T_CONSTANT_ENCAPSED_STRING && preg_match('/^\'\\\\{0,2}(Semitexa(?:\\\\\\\\|\\\\)Core(?:(?:\\\\\\\\|\\\\)[A-Z]\w*)+)\'$/', $token[1], $match) === 1) {
                     $class = str_replace('\\\\', '\\', $match[1]);
                     $named[] = $class;
-                    // Or a namespace, as one that a rule is about.
-                    $folder = $core . strtr(substr($class, \strlen('Semitexa\Core')), '\\', '/');
-                    if (!class_exists($class) && !interface_exists($class) && !trait_exists($class) && !is_dir($folder)) {
-                        $gone[] = basename($file) . ': ' . $class;
+                    if (class_exists($class) || interface_exists($class) || trait_exists($class)) {
+                        continue;
                     }
+                    is_dir($core . strtr(substr($class, \strlen('Semitexa\Core')), '\\', '/')) ? $namespaces[] = $class : $gone[] = basename($file) . ': ' . $class;
                 }
             }
         }
 
         self::assertContains(\Semitexa\Core\Session\SessionInterface::class, $named, 'the names were found');
         self::assertSame([], $gone);
+        // verify:accept-test-change a folder stood in for any class that had moved; the namespaces a rule is about are named here
+        self::assertSame(['Semitexa\Core\Contract'], array_values(array_unique($namespaces)), 'a folder of that name is there, and no class: was the class moved?');
     }
 }
