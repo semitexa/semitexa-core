@@ -43,6 +43,8 @@ final class QueueWorkerAsyncResultDeliveryTest extends TestCase
         // With no delivery implementation bound the method returns at the
         // has() gate; if one is bound and throws, the catch swallows+logs.
         // Either way it must not propagate — the worker keeps draining.
+        // What is logged goes nowhere: PHPUnit takes a line on this process's STDERR for a failure of the test.
+        ini_set('error_log', '/dev/null');
         $this->invokeDeliver('session-xyz', new \stdClass(), 'SomeHandler');
         $this->addToAssertionCount(1);
     }
