@@ -131,24 +131,33 @@ final class LintResponsesCommand extends SentenceLintCommand
      */
     public static function standsOutsideTheHandlers(string $path): bool
     {
-        // Separators normalized before matching, as ClassDiscovery does: getPathname() yields backslashes on Windows and
-        // the exclusion would silently stop applying there.
-        $path = str_replace('\\', '/', $path);
-        // A package of the workspace, one cloned by itself, one that Composer installed.
-        $package = '(?:packages/[^/]+|semitexa-[a-z-]+|vendor/semitexa/[^/]+)';
-
-        return preg_match('#/(?:src/modules/[^/]+|' . $package . ')/tests/#', $path) === 1
-            || preg_match('#/(?:semitexa-core|semitexa/core)/src/(?:Http/|Application\.php$)#', $path) === 1
+        return self::isIn('src/modules/[^/]+|' . self::PACKAGE, 'tests/', $path)
+            || self::isIn(self::CORE, 'src/(?:Http/|Application\.php$)' . self::ITS_OWN, $path)
             // any package's Pipeline/ directory — pre-handler middleware; its Lifecycle/ — kernel lifecycle phases
-            || preg_match('#/' . $package . '/src/(?:Pipeline|Lifecycle)/#', $path) === 1
+            || self::isIn(self::PACKAGE, 'src/(?:Pipeline|Lifecycle)/' . self::ITS_OWN, $path)
             // tenancy error responders + pre-handler guards (not TypedHandler implementations)
-            || preg_match('#/(?:semitexa-tenancy|semitexa/tenancy)/src/Application/Service/(?:DefaultTenantErrorResponder|TenantRequiredGuard)\.php$#', $path) === 1;
+            || self::isIn('semitexa-tenancy|semitexa/tenancy', 'src/Application/Service/(?:DefaultTenantErrorResponder|TenantRequiredGuard)\.php$', $path);
     }
 
     /** Whether a file is core's own source. A project may be checked out in a folder of that name: its modules are not. */
     public static function isOfTheKernel(string $path): bool
     {
-        return preg_match('#/(?:semitexa-core|semitexa/core)/src/(?!modules/)#', str_replace('\\', '/', $path)) === 1;
+        return self::isIn(self::CORE, 'src/(?!modules/)' . self::ITS_OWN, $path);
+    }
+
+    private const string CORE = 'semitexa-core|semitexa/core';
+
+    /** A package of the workspace, one cloned by itself (a project's module may be named like that), one that Composer installed. */
+    private const string PACKAGE = 'packages/[^/]+|(?<!/modules/)semitexa-[a-z-]+|vendor/semitexa/[^/]+';
+
+    /** Below a package's `src/`: no other `src/`, which would be of a project that stands inside. */
+    private const string ITS_OWN = '(?!.*/src/)';
+
+    private static function isIn(string $folder, string $where, string $path): bool
+    {
+        // Separators normalized before matching, as ClassDiscovery does: getPathname() yields backslashes on Windows and
+        // the exclusion would silently stop applying there.
+        return preg_match('#/(?:' . $folder . ')/' . $where . '#', str_replace('\\', '/', $path)) === 1;
     }
 
     /**

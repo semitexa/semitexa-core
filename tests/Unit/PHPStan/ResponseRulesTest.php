@@ -7,6 +7,7 @@ namespace Semitexa\Core\Tests\Unit\PHPStan;
 use PHPStan\Rules\Rule;
 use PHPStan\Testing\RuleTestCase;
 use PHPUnit\Framework\Attributes\Test;
+use Semitexa\Core\Application\Console\Command\LintResponsesCommand;
 use Semitexa\Core\PHPStan\Rules\DirectResponseConstructionRule;
 use Semitexa\Core\PHPStan\Rules\HandlerReturnsResponseRule;
 
@@ -56,6 +57,8 @@ final class ResponseRulesTest extends RuleTestCase
         self::assertSame($built, $this->reported('src/modules/Shop/src/Application'));
         self::assertSame($built, $this->reported('packages/shop/src/Application/Handler'));
         self::assertSame($built, $this->reported('semitexa-core/src/modules/Shop/src/Application'), 'a project in a folder of that name is not the kernel');
+        self::assertSame($built, $this->reported('semitexa-core/src/projects/app/src/modules/Shop'), 'nor is a project that stands inside it');
+        self::assertSame($built, $this->reported('src/modules/semitexa-shop/src/Pipeline'), 'a module of a project is no package, whatever it is called');
         self::assertSame(array_slice($built, 0, 1), $this->reported('packages/semitexa-core/src/Server'), 'the kernel makes its own');
         self::assertSame(array_slice($built, 0, 1), $this->reported('vendor/semitexa/core/src/Server'), 'also where Composer installed it');
         $workspace = ['packages/shop/src/Pipeline', 'packages/shop/src/Lifecycle/Phase', 'packages/semitexa-core/src/Http', 'src/modules/Shop/tests/Unit', 'packages/shop/tests/Unit'];
@@ -63,6 +66,18 @@ final class ResponseRulesTest extends RuleTestCase
         foreach ([...$workspace, ...$byThemselves] as $outside) {
             self::assertSame([], $this->reported($outside), $outside);
         }
+    }
+
+    /** What the framework answers by itself with, file by file, and on Windows. */
+    #[Test]
+    public function the_files_of_the_framework_that_answer_by_themselves_are_known(): void
+    {
+        $tenancy = '/w/packages/semitexa-tenancy/src/Application/Service/';
+        $known = ['C:\\w\\packages\\shop\\src\\Pipeline\\Guard.php', '/w/semitexa-core/src/Application.php', $tenancy . 'DefaultTenantErrorResponder.php', $tenancy . 'TenantRequiredGuard.php', '/w/vendor/semitexa/tenancy/src/Application/Service/TenantRequiredGuard.php'];
+        $others = ['C:\\w\\packages\\shop\\src\\Handler\\Guard.php', '/w/semitexa-core/src/Application/Handler.php', $tenancy . 'Tenants.php', '/w/packages/shop/src/Application/Service/TenantRequiredGuard.php'];
+
+        self::assertSame($known, array_values(array_filter([...$known, ...$others], LintResponsesCommand::standsOutsideTheHandlers(...))));
+        self::assertTrue(LintResponsesCommand::isOfTheKernel('C:\\w\\semitexa-core\\src\\Server\\A.php'));
     }
 
     /** @return list<string> of the three classes, when they are in this directory of a project */
