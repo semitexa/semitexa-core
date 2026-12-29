@@ -102,6 +102,42 @@ final class StrTest extends TestCase
             '€'    => [-1 => '', 0 => '', 1 => '', 2 => '', 3 => '€', 4 => '€', 5 => '€', 6 => '€'],
         ], $cut);
         self::assertSame(['їжак', ''], [Str::cut('їжак', PHP_INT_MAX), Str::cut('їжак', PHP_INT_MIN)], 'the ends of what a limit can be');
-        self::assertSame(str_repeat("\x80", 5), Str::cut(str_repeat("\x80", 9), 5), 'no UTF-8: the bytes that fit');
+    }
+
+    /** No character crosses the limit, whatever its bytes look like: nothing before it is taken away. */
+    #[Test]
+    public function bytes_that_are_no_text_are_cut_where_the_limit_falls(): void
+    {
+        foreach ([[str_repeat("\x80", 9), 5], ["a\x80b", 1], ["ї\x80b", 2], ["\xf0\x9f\x98", 2], ["\xf0\x9f\x98b", 2], ["\xe2\x82", 1], ["\xc3b", 1], ["\xff\x80\x80\x80", 3], ["\xed\xa0\x80", 2]] as [$text, $bytes]) {
+            self::assertSame(bin2hex(substr($text, 0, $bytes)), bin2hex(Str::cut($text, $bytes)), bin2hex($text));
+        }
+        self::assertSame("\x80a", Str::cut("\x80a€", 4), 'and a whole one after them is kept or left out');
+    }
+
+    /** Every text of these characters up to four long, at every limit. */
+    #[Test]
+    public function a_cut_is_the_most_whole_characters_that_fit(): void
+    {
+        $texts = [''];
+        for ($from = 0; $from < 85; $from++) {
+            foreach (['a', 'ї', '€', '😀'] as $character) {
+                $texts[] = $texts[$from] . $character;
+            }
+        }
+        self::assertCount(341, array_unique($texts));
+        foreach ($texts as $text) {
+            for ($bytes = 0; $bytes <= strlen($text) + 1; $bytes++) {
+                $fits = '';
+                foreach (preg_split('//u', $text, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $character) {
+                    if (strlen($fits . $character) > $bytes) {
+                        break;
+                    }
+                    $fits .= $character;
+                }
+                if (Str::cut($text, $bytes) !== $fits) {
+                    self::fail("'{$text}' at {$bytes}: '" . Str::cut($text, $bytes) . "' for '{$fits}'");
+                }
+            }
+        }
     }
 }

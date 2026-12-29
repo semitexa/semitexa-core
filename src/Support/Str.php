@@ -109,9 +109,16 @@ class Str
         if (strlen($text) <= $bytes) {
             return $text;
         }
-        // 10xxxxxx continues a character, of four bytes at most.
-        for ($at = $bytes; $at >= 0 && $at > $bytes - 4; $at--) {
-            if ((ord($text[$at]) & 0b1100_0000) !== 0b1000_0000) {
+        // The limit falls inside a character that begins up to three bytes before it, says by its first byte that it goes on past it, and is whole.
+        for ($at = $bytes - 1; $at >= max(0, $bytes - 3); $at--) {
+            $first = ord($text[$at]);
+            $length = match (true) {
+                $first >= 0b1111_0000 => 4,
+                $first >= 0b1110_0000 => 3,
+                $first >= 0b1100_0000 => 2,
+                default => 1,
+            };
+            if ($at + $length > $bytes && preg_match('//u', substr($text, $at, $length)) === 1) {
                 return substr($text, 0, $at);
             }
         }
