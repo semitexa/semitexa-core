@@ -8,6 +8,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Discovery\BootDiagnostics;
 use Semitexa\Core\Discovery\BootWarning;
+use Semitexa\Core\Tests\Support\StaticState;
 
 /** tk-boot-warnings-are-compared-one-by-one: a start keeps the messages by themselves, not to read all its warnings for each new one. */
 final class BootWarningSaidOnceTest extends TestCase
@@ -31,11 +32,17 @@ final class BootWarningSaidOnceTest extends TestCase
     #[Test]
     public function the_next_start_says_it_again(): void
     {
-        (new BootDiagnostics())->skipOnce('ClassDiscovery', 'one');
-        $next = new BootDiagnostics();
-        $next->skipOnce('ClassDiscovery', 'one');
+        $before = StaticState::snapshot(BootDiagnostics::class);
+        try {
+            foreach (['one start', 'the next one'] as $start) {
+                BootDiagnostics::begin();
+                BootDiagnostics::current()->skipOnce('ClassDiscovery', 'one');
 
-        self::assertCount(1, $next->getWarnings());
+                self::assertCount(1, BootDiagnostics::current()->getWarnings(), $start);
+            }
+        } finally {
+            StaticState::restore($before);
+        }
     }
 
     /** Whoever says it without asking says it as often as it is so. */
