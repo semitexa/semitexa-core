@@ -83,7 +83,6 @@ final class InjectionAttributeRulesTest extends RuleTestCase
         }
 
         self::assertContains(\Semitexa\Core\Session\SessionInterface::class, $named, 'the names were found');
-        // tk-response-rules-name-a-class-that-is-gone: these two are silent still.
-        self::assertSame(['DirectResponseConstructionRule.php: Semitexa\Core\Response', 'HandlerReturnsResponseRule.php: Semitexa\Core\Response'], $gone);
+        self::assertSame([], $gone);
     }
 }

@@ -10,28 +10,22 @@ use PhpParser\Node\Expr\StaticCall;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\Application\Console\Command\LintResponsesCommand;
+use Semitexa\Core\Contract\ExceptionResponseMapperInterface;
+use Semitexa\Core\HttpResponse;
 
 /**
  * semitexa.directResponseConstruction
  *
- * Flags `new Response(` or `Response::` static calls outside
- * semitexa-core/src/Http/ and semitexa-core/src/Pipeline/.
+ * Flags `new HttpResponse(` and `HttpResponse::` static calls in application code, under whatever name the class is
+ * imported. `lint:responses` reads the same by text, and says what is no application code for both.
  *
  * @implements Rule<Node>
  */
 final class DirectResponseConstructionRule implements Rule
 {
     /** Printed with every report of this rule: why it exists, and what taught us. */
-    private const RATIONALE = 'Why: a Response built in application code skips ResponseRenderer, so the route\'s produces list, the CSP nonce and the deferred-region manifest are never applied to it. Policy since 2026-03-28; no incident on record.';
-
-    private const RESPONSE_CLASS = 'Semitexa\\Core\\Response';
-
-    /** Directories where Response construction is allowed */
-    private const ALLOWED_PATHS = [
-        'semitexa-core/src/Http/',
-        'semitexa-core/src/Pipeline/',
-        'semitexa-core/src/Application.php',
-    ];
+    private const RATIONALE = 'Why: an HttpResponse built in application code skips ResponseRenderer, so the route\'s produces list, the CSP nonce and the deferred-region manifest are never applied to it. Policy since 2026-03-28; no incident on record.';
 
     public function getNodeType(): string
     {
@@ -52,20 +46,20 @@ final class DirectResponseConstructionRule implements Rule
             return [];
         }
 
-        $file = $scope->getFile();
-        foreach (self::ALLOWED_PATHS as $allowed) {
-            if (str_contains($file, $allowed)) {
-                return [];
-            }
+        // An exception mapper is asked for one by its contract, wherever it lives; the kernel makes its own.
+        if (LintResponsesCommand::standsOutsideTheHandlers($scope->getFile())
+            || ($isResponseNew && str_contains(str_replace('\\', '/', $scope->getFile()), 'semitexa-core/'))
+            || $scope->getClassReflection()?->implementsInterface(ExceptionResponseMapperInterface::class) === true) {
+            return [];
         }
 
-        $action = $isResponseNew ? 'new Response(' : 'Response:: static call';
+        $action = $isResponseNew ? 'new HttpResponse(' : 'HttpResponse:: static call';
         return [
             RuleErrorBuilder::message(
                 sprintf(
                     '%s is forbidden in application code. '
                     . 'Handlers must return ResourceInterface DTOs. '
-                    . 'Only framework kernel code (Http/, Pipeline/) may construct Response objects.',
+                    . 'Only framework kernel code (Http/, Pipeline/, Lifecycle/) may construct HttpResponse objects.',
                     $action,
                 )
             )->tip(self::RATIONALE)->identifier('semitexa.directResponseConstruction')->build(),
@@ -76,9 +70,9 @@ final class DirectResponseConstructionRule implements Rule
     {
         $resolved = $name->getAttribute('resolvedName');
         if ($resolved instanceof Node\Name) {
-            return $resolved->toString() === self::RESPONSE_CLASS;
+            return $resolved->toString() === HttpResponse::class;
         }
 
-        return $name->toString() === self::RESPONSE_CLASS;
+        return $name->toString() === HttpResponse::class;
     }
 }

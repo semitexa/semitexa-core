@@ -65,38 +65,7 @@ final class LintResponsesCommand extends SentenceLintCommand
                     continue;
                 }
                 $path = $file->getPathname();
-                // Separators normalized before matching, as ClassDiscovery does:
-                // getPathname() yields backslashes on Windows and the exclusion
-                // would silently stop applying there.
-                $normalizedPath = str_replace('\\', '/', $path);
-
-                // Skip test code. Packages are scanned through their src/ only,
-                // so package tests were already out of scope; modules are scanned
-                // whole, which pulled their tests in and made the rule
-                // inconsistent between the two. A test that asserts envelope
-                // behaviour has to construct an HttpResponse to assert against.
-                if (preg_match('#/src/modules/[^/]+/tests/#', $normalizedPath)) {
-                    continue;
-                }
-
-                // Skip allowed kernel / framework-infrastructure directories.
-                // The rule is "user payload handlers must return ResourceInterface DTOs";
-                // it is not a ban on the framework itself producing HttpResponse from
-                // pipeline phases, lifecycle phases, exception mappers, or pre-handler
-                // tenancy guards. These run *outside* the user-handler pipeline.
-                // Every comparison below is separator-sensitive, so all of them
-                // read $normalizedPath. Only the real filesystem path is used
-                // for I/O further down.
-                if (str_contains($normalizedPath, 'semitexa-core/src/Http/')
-                    || str_contains($normalizedPath, 'semitexa-core/src/Application.php')
-                    // any package's Pipeline/ directory — pre-handler middleware
-                    || preg_match('#/packages/[^/]+/src/Pipeline/#', $normalizedPath)
-                    // any package's Lifecycle/ directory — kernel lifecycle phases
-                    || preg_match('#/packages/[^/]+/src/Lifecycle/#', $normalizedPath)
-                    // tenancy error responders + pre-handler guards (not TypedHandler implementations)
-                    || str_contains($normalizedPath, 'semitexa-tenancy/src/Application/Service/DefaultTenantErrorResponder.php')
-                    || str_contains($normalizedPath, 'semitexa-tenancy/src/Application/Service/TenantRequiredGuard.php')
-                ) {
+                if (self::standsOutsideTheHandlers($path)) {
                     continue;
                 }
 
@@ -150,6 +119,30 @@ final class LintResponsesCommand extends SentenceLintCommand
         }
         $io->error(sprintf('%d violation(s) found.', count($errors)));
         return self::FAILURE;
+    }
+
+    /**
+     * Whether a file answers for the framework itself, or is a test. The rule is "user payload handlers must return
+     * ResourceInterface DTOs"; it is not a ban on the framework producing an HttpResponse from pipeline phases, lifecycle
+     * phases, exception mappers or pre-handler tenancy guards. These run *outside* the user-handler pipeline. A test that
+     * asserts envelope behaviour has to construct an HttpResponse to assert against.
+     *
+     * The PHPStan rule on the same subject ({@see \Semitexa\Core\PHPStan\Rules\DirectResponseConstructionRule}) asks here too.
+     */
+    public static function standsOutsideTheHandlers(string $path): bool
+    {
+        // Separators normalized before matching, as ClassDiscovery does: getPathname() yields backslashes on Windows and
+        // the exclusion would silently stop applying there.
+        $path = str_replace('\\', '/', $path);
+
+        return preg_match('#/(?:src/modules|packages)/[^/]+/tests/#', $path) === 1
+            || str_contains($path, 'semitexa-core/src/Http/')
+            || str_contains($path, 'semitexa-core/src/Application.php')
+            // any package's Pipeline/ directory — pre-handler middleware; its Lifecycle/ — kernel lifecycle phases
+            || preg_match('#/packages/[^/]+/src/(?:Pipeline|Lifecycle)/#', $path) === 1
+            // tenancy error responders + pre-handler guards (not TypedHandler implementations)
+            || str_contains($path, 'semitexa-tenancy/src/Application/Service/DefaultTenantErrorResponder.php')
+            || str_contains($path, 'semitexa-tenancy/src/Application/Service/TenantRequiredGuard.php');
     }
 
     /**
