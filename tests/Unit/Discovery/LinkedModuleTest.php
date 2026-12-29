@@ -333,6 +333,7 @@ final class LinkedModuleTest extends TestCase
     /**
      * tk-discovery-passes-by-a-closed-directory: the application starts without what it could not read, as it did, and
      * the boot diagnostics name it, at every start: the index of files must not take it for one that declares nothing.
+     * Once in a start, though src/open is walked twice, as a directory of Composer's own and in src.
      */
     #[Test]
     public function what_cannot_be_read_is_passed_by_and_named(): void
@@ -345,19 +346,21 @@ final class LinkedModuleTest extends TestCase
         $this->command('Listed', $this->root . '/src/listed');
         $this->command('ListedToo', $this->root . '/src/listed');
         $this->command('Far', $this->elsewhere . '/far');
-        $rights = [$this->root . '/src/open/Locked.php' => 0, $this->root . '/src/closed' => 0, $this->root . '/src/listed' => 0o444, $this->root . '/src/modules/Linked/far' => 0];
+        $this->command('Shut', $this->root . '/src/open/shut');
+        $rights = [$this->root . '/src/open/Locked.php' => 0, $this->root . '/src/open/shut' => 0, $this->root . '/src/closed' => 0, $this->root . '/src/listed' => 0o444, $this->root . '/src/modules/Linked/far' => 0];
         array_walk($rights, static fn (int $of, string $path): bool => chmod($path, $of));
         try {
             $byRoot = is_readable($this->root . '/src/closed'); // who may read all of it
-            $all = array_map(fn (string $name): string => "App\\Modules\\{$this->module}\\{$name}", ['Open', 'Locked', 'Closed', 'Listed', 'ListedToo', 'Far']);
+            $all = array_map(fn (string $name): string => "App\\Modules\\{$this->module}\\{$name}", ['Open', 'Locked', 'Closed', 'Listed', 'ListedToo', 'Far', 'Shut']);
             foreach (['the first start', 'the next one'] as $start) {
                 BootDiagnostics::begin();
-                $found = $this->found(['App\\Modules\\' => 'src']);
+                $found = $this->found(['App\\Modules\\' => 'src', 'App\\Open\\' => 'src/open']);
                 $said = array_map(static fn (BootWarning $warning): string => "[{$warning->component}] {$warning->message}", BootDiagnostics::current()->getWarnings());
 
                 self::assertEqualsCanonicalizing($byRoot ? $all : [$all[0]], $found, $start);
                 self::assertEqualsCanonicalizing($byRoot ? [] : [
                     "[ClassDiscovery] {$this->root}/src/open/Locked.php cannot be read, so a class in it is not found.",
+                    "[ClassDiscovery] {$this->root}/src/open/shut cannot be read, so the classes in it are not found.",
                     "[ClassDiscovery] {$this->root}/src/closed cannot be read, so the classes in it are not found.",
                     "[ClassDiscovery] {$this->root}/src/listed cannot be read, so the classes in it are not found.",
                     "[ClassDiscovery] {$this->root}/src/modules/Linked/far cannot be read, so the classes in it are not found.",

@@ -44,7 +44,6 @@ final class SourceFiles
      */
     private static function below(string $directory): \Generator
     {
-        $entered = true;
         /** @var \SplFileInfo $file */
         foreach (new \FilesystemIterator($directory) as $file) {
             if ($file->isFile()) {
@@ -55,8 +54,7 @@ final class SourceFiles
                 } catch (\UnexpectedValueException) {
                     self::passedBy($file->getPathname());
                 }
-            } elseif ($entered && !is_executable($directory)) {
-                $entered = false;
+            } elseif (!is_executable($directory)) {
                 self::passedBy($directory);
             }
         }
@@ -67,7 +65,16 @@ final class SourceFiles
     {
         clearstatcache(true, $directory);
         if (is_dir($directory)) {
-            BootDiagnostics::current()->skip('ClassDiscovery', "{$directory} cannot be read, so the classes in it are not found.");
+            self::warnOnce("{$directory} cannot be read, so the classes in it are not found.");
+        }
+    }
+
+    /** One place may be under several of Composer's directories (App\ in src, App\Shop\ in src/Shop): it is named once in a start. */
+    public static function warnOnce(string $message): void
+    {
+        $start = BootDiagnostics::current();
+        if (!array_any($start->getWarnings(), static fn (BootWarning $said): bool => $said->message === $message)) {
+            $start->skip('ClassDiscovery', $message);
         }
     }
 
