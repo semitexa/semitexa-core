@@ -108,7 +108,7 @@ final readonly class EnvironmentProxy
             'http' => ['http_proxy'],
             default => [],
         }, 'all_proxy', 'ALL_PROXY']);
-        $host = trim((string) parse_url($url, PHP_URL_HOST), '[]');
+        $host = trim(rawurldecode((string) parse_url($url, PHP_URL_HOST)), '[]');
         if ($proxy === '' || self::goesDirectly($host, self::variable('no_proxy', 'NO_PROXY'))) {
             return null;
         }
@@ -180,10 +180,10 @@ final readonly class EnvironmentProxy
         }
     }
 
-    /** An IPv4 address that is written shorter or in another base (127.1, 0x7f000001) is one all the same. */
+    /** An IPv4 address that is written shorter, in another base or with a dot at its end (127.1, 0x7f000001, 127.0.0.1.) is one all the same. */
     private static function ipv4(string $host): ?string
     {
-        $parts = explode('.', $host);
+        $parts = explode('.', str_ends_with($host, '.') ? substr($host, 0, -1) : $host);
         if (count($parts) > 4 || preg_grep('/^(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)$/iD', $parts, PREG_GREP_INVERT) !== []) {
             return null;
         }
