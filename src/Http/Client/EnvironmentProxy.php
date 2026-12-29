@@ -37,10 +37,10 @@ final readonly class EnvironmentProxy
     /**
      * Null: the address is reached directly.
      *
-     * @param string $hostHeader the request's own `Host`, when it has one
+     * @param array<string, list<string>> $headers the request's own, a `Host` among them
      * @throws \UnexpectedValueException the hook cannot use the proxy that is named; the message says no password
      */
-    public static function of(string $url, string $hostHeader = ''): ?self
+    public static function of(string $url, #[\SensitiveParameter] array $headers = []): ?self
     {
         $url = str_contains($url, '://') ? $url : 'http://' . $url;
         $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
@@ -59,6 +59,9 @@ final readonly class EnvironmentProxy
         if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || preg_match('/^(\[[0-9a-f:.]+\]|[^\s:%@\\\\\[\]]+)$/iD', $parts['host']) !== 1) {
             throw new \UnexpectedValueException('the proxy that the environment names has no address that can be read');
         }
+        if (str_starts_with($parts['host'], '[')) {
+            throw new \UnexpectedValueException('the environment names a proxy by an IPv6 address, and inside the server only a name or an IPv4 address can be reached');
+        }
         // socks5h leaves the name to the proxy, and so does the hook with either.
         $type = ['http' => 'http', 'socks5' => 'socks5', 'socks5h' => 'socks5'][strtolower($parts['scheme'])] ?? null;
         if ($type === null) {
@@ -74,9 +77,11 @@ final readonly class EnvironmentProxy
         if ($type === 'http' ? strlen("{$user}:{$password}") > self::HTTP_CREDENTIALS_MAX : max(strlen($user), strlen($password)) > self::SOCKS_CREDENTIAL_MAX) {
             throw new \UnexpectedValueException('the environment names a proxy with a user or a password that is too long to be sent to it inside the server');
         }
-        if ($type === 'http' && $scheme === 'http' && !self::isOf($hostHeader, $url)) {
-            // The hook tells the proxy the host of the header: it would be asked for another site than the address names, past NO_PROXY and whatever else has judged that.
-            throw new \UnexpectedValueException('a request with the Host header of another site cannot go through the proxy of the environment inside the server');
+        if (str_contains($user . $password, "\0")) {
+            throw new \UnexpectedValueException('the environment names a proxy with a user or a password that has a NUL byte in it, and would be sent cut there');
+        }
+        if ($type === 'http' && $scheme === 'http') {
+            self::assertNamesTheSite($url, $headers);
         }
 
         return new self($type, $parts['host'], $parts['port'] ?? self::DEFAULT_PORT, $user, $password);
@@ -124,12 +129,29 @@ final readonly class EnvironmentProxy
         return false;
     }
 
-    /** Whether $hostHeader names the site of $url, or nothing. */
-    private static function isOf(string $hostHeader, string $url): bool
+    /**
+     * The hook tells an HTTP proxy the host of the request's last `Host` header: with another one the proxy would be asked
+     * for another site than the address names, past NO_PROXY and whatever else has judged that.
+     *
+     * @param array<string, list<string>> $headers
+     */
+    private static function assertNamesTheSite(string $url, #[\SensitiveParameter] array $headers): void
     {
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
-
-        return in_array(strtolower(trim($hostHeader)), ['', $host, $host . ':' . (parse_url($url, PHP_URL_PORT) ?: 80)], true);
+        $port = parse_url($url, PHP_URL_PORT) ?: 80;
+        $named = '';
+        foreach ($headers as $name => $values) {
+            foreach (strcasecmp((string) $name, 'Host') === 0 ? $values : [] as $value) {
+                $named = strtolower(trim($value));
+                if (!in_array($named, ['', $host, "{$host}:{$port}"], true)) {
+                    throw new \UnexpectedValueException('a request with the Host header of another site cannot go through the proxy of the environment inside the server');
+                }
+            }
+        }
+        if ($port !== 80 && str_starts_with($host, '[') && $named !== "{$host}:{$port}") {
+            // It adds the port to a host without a colon only.
+            throw new \UnexpectedValueException("the proxy of the environment would be asked for port 80 of {$host}: inside the server such a request needs the header `Host: {$host}:{$port}`");
+        }
     }
 
     /** An IPv4 address that is written shorter or in another base (127.1, 0x7f000001) is one all the same. */

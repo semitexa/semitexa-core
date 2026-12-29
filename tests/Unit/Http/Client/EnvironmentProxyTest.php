@@ -61,7 +61,7 @@ final class EnvironmentProxyTest extends TestCase
         yield 'no scheme and no port' => ['https://example.test/', ['HTTPS_PROXY' => 'proxy'], 'http://proxy:1080'];
         yield 'no scheme' => ['https://example.test/', ['HTTPS_PROXY' => 'proxy:3128'], 'http://proxy:3128'];
         yield 'an address without a scheme is of http' => ['example.test/x', ['http_proxy' => 'http://proxy:3128', 'HTTPS_PROXY' => 'http://other:1'], 'http://proxy:3128'];
-        yield 'a proxy by its number' => ['https://example.test/', ['HTTPS_PROXY' => 'http://[fd00::1]:3128'], 'http://[fd00::1]:3128'];
+        yield 'a proxy by its number' => ['https://example.test/', ['HTTPS_PROXY' => 'http://10.0.0.1:3128'], 'http://10.0.0.1:3128'];
         yield 'socks' => ['https://example.test/', ['HTTPS_PROXY' => 'socks5h://proxy:9050'], 'socks5://proxy:9050'];
     }
 
@@ -156,7 +156,8 @@ final class EnvironmentProxyTest extends TestCase
         foreach (['https://u:hidden@proxy:443' => 'by https,', 'socks4://u:hidden@proxy' => 'by socks4,', 'http://u:hidden@proxy:99999' => 'has no address that can be read', 'http://' => 'has no address', 'http://hidden@proxy' => 'a user and no password', 'http://:hidden@proxy' => 'or the other way round',
             // One sign of the address mistyped, and its "host" is all of it.
             'user:hidden%40proxy' => 'has no address', 'http://user:hidden:proxy:3128' => 'has no address', 'http://user:hidden%40proxy:3128' => 'has no address', 'http://user\\hidden' => 'has no address', 'http://user hidden' => 'has no address', 'http://user%3Ahidden' => 'has no address',
-            'http://hidden:' . $long . '@proxy' => 'too long', 'socks5://' . $long . ':hidden@proxy' => 'too long', 'socks5://hidden:' . $long . '@proxy' => 'too long'] as $value => $says) {
+            'http://hidden:' . $long . '@proxy' => 'too long', 'socks5://' . $long . ':hidden@proxy' => 'too long', 'socks5://hidden:' . $long . '@proxy' => 'too long',
+            'http://hidden:p%00w@proxy' => 'a NUL byte', 'socks5://p%00w:hidden@proxy' => 'a NUL byte', 'http://u:hidden@[fd00::1]:3128' => 'by an IPv6 address'] as $value => $says) {
             try {
                 self::proxyOf('https://example.test/', ['HTTPS_PROXY' => $value]);
                 self::fail("{$value} was taken");
@@ -179,14 +180,35 @@ final class EnvironmentProxyTest extends TestCase
     #[TestWith(['http://example.test/', 'other.test', false])]
     #[TestWith(['https://example.test/', 'other.test', true])]
     #[TestWith(['http://example.test/', 'other.test', true, 'socks5://proxy'])]
+    #[TestWith(['http://[fd00::9]/', '', true])]
+    #[TestWith(['http://[fd00::9]:8080/', '[fd00::9]:8080', true])]
+    #[TestWith(['http://[fd00::9]:8080/', '[fd00::9]', false])]
+    #[TestWith(['http://[fd00::9]:8080/', '', false])]
     public function a_host_header_of_another_site_does_not_lead_there(string $url, string $header, bool $goes, string $proxy = 'http://proxy'): void
     {
-        self::proxyOf($url, ['http_proxy' => $proxy, 'https_proxy' => $proxy]);
+        self::proxyOf('', ['http_proxy' => $proxy, 'https_proxy' => $proxy]); // sets them
         if (!$goes) {
             $this->expectException(\UnexpectedValueException::class);
         }
 
-        self::assertNotNull(EnvironmentProxy::of($url, $header));
+        self::assertNotNull(EnvironmentProxy::of($url, $header === '' ? [] : ['Accept' => ['other.test'], 'host' => [$header]]));
+    }
+
+    /** The last one is what the hook takes. */
+    #[Test]
+    public function every_host_header_of_a_request_is_looked_at(): void
+    {
+        self::proxyOf('http://example.test/', ['http_proxy' => 'http://proxy']);
+        self::assertNotNull(EnvironmentProxy::of('http://example.test/', ['Host' => ['example.test', 'example.test:80'], 'HOST' => ['Example.test']]));
+
+        foreach ([['Host' => ['example.test', 'other.test']], ['Host' => ['example.test'], 'host' => ['other.test']], ['Host' => [], 'host' => ['other.test']], ['Host' => ['', 'other.test']], ['Host' => ['other.test', 'example.test']]] as $headers) {
+            try {
+                EnvironmentProxy::of('http://example.test/', $headers);
+                self::fail(json_encode($headers, JSON_THROW_ON_ERROR) . ' was taken');
+            } catch (\UnexpectedValueException $e) {
+                self::assertStringContainsString('the Host header of another site', $e->getMessage());
+            }
+        }
     }
 
     /** A caller may be in the middle of its own strtok(). */

@@ -9,6 +9,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpCallOptions;
+use Semitexa\Core\Http\Client\HttpRequest;
 use Semitexa\Core\Http\Client\HttpTransportKind;
 use Semitexa\Core\Http\Exception\HttpTransportException;
 use Semitexa\Core\Tests\Support\MakesCertificates;
@@ -118,8 +119,19 @@ final class CurlHttpClientProxyTest extends TestCase
         foreach ([['Host' => 'other.invalid'], ['host' => 'nobody-knows.invalid:81']] as $headers) {
             self::assertStringContainsString('the Host header of another site', $this->failure(true, 'http://nobody-knows.invalid/', $headers)->getMessage());
         }
+        $two = new HttpRequest('GET', 'http://nobody-knows.invalid/', ['Host' => ['nobody-knows.invalid'], 'host' => ['other.invalid']]);
+        $this->inTheServer(static function () use ($two): void {
+            try {
+                (new CurlHttpClient())->send($two, new HttpCallOptions(timeout: 5.0));
+                self::fail('it was sent');
+            } catch (HttpTransportException $e) {
+                self::assertStringContainsString('the Host header of another site', $e->getMessage());
+            }
+        });
         self::assertFileDoesNotExist($this->dir . '/asked');
 
+        self::assertSame('by the proxy', $this->get(true, 'http://[fd00::9]:81/', headers: ['Host' => '[fd00::9]:81']));
+        self::assertStringStartsWith('GET http://[fd00::9]:81/ ', $this->asked());
         self::assertSame('by the proxy', $this->get(true, 'http://nobody-knows.invalid:81/', headers: ['Host' => 'Nobody-Knows.invalid:81']));
         self::assertMatchesRegularExpression('#^GET http://nobody-knows\.invalid:81/ #i', $this->asked());
     }
@@ -162,14 +174,20 @@ final class CurlHttpClientProxyTest extends TestCase
     #[DataProvider('places')]
     public function an_address_of_a_proxy_that_cannot_be_read_is_said_without_its_password(bool $hooked): void
     {
-        // The last two have no @, for a mistyped one.
-        foreach (['http://user:hidden@proxy.invalid:99999', "ftp://user:hid'den@hidden@proxy.invalid", 'http://user:hidden%40proxy:3128', 'user:hidden'] as $address) {
+        // Two have no @, for a mistyped one; the text about the last two ends inside them.
+        $long = str_repeat('hidden', 60);
+        foreach (['http://user:hidden@proxy.invalid:99999', "ftp://user:hid'den@hidden@proxy.invalid", 'http://user:hidden%40proxy:3128', 'user:hidden',
+            "http://user:{$long}@proxy.invalid:99999", "ftp://user:hid'den{$long}@proxy.invalid"] as $address) {
             putenv("HTTPS_PROXY={$address}");
             $failure = $this->failure($hooked, 'https://nobody-knows.invalid/');
             self::assertStringContainsString('proxy', $failure->getMessage());
             self::assertStringNotContainsString('hidden', (string) $failure);
             self::assertStringNotContainsString("hid'den", (string) $failure);
         }
+
+        // Why it cannot be is still said.
+        putenv('HTTPS_PROXY=http://user:hidden@proxy.invalid:99999');
+        self::assertStringContainsString($hooked ? 'has no address that can be read' : "'***': Port number", $this->failure($hooked, 'https://nobody-knows.invalid/')->getMessage());
     }
 
     /** In clear, its password would go to whoever listens. */
