@@ -24,6 +24,9 @@ final class BootDiagnostics
     /** @var list<BootWarning> */
     private array $warnings = [];
 
+    /** @var array<string, true> their messages, so that one more is not compared with each of them */
+    private array $said = [];
+
     private int $verbosity = self::VERBOSITY_SUMMARY;
 
     /** Whether {@see finalize()} has made its report: nobody prints the list after that. */
@@ -46,6 +49,14 @@ final class BootDiagnostics
         $this->add(new BootWarning(BootSeverity::Skip, $component, $message, $cause));
     }
 
+    /** One the start has said already, of any kind, is not said again. */
+    public function skipOnce(string $component, string $message): void
+    {
+        if (!isset($this->said[$message])) {
+            $this->skip($component, $message);
+        }
+    }
+
     public function invalidUsage(string $component, string $message, ?\Throwable $cause = null): void
     {
         $this->add(new BootWarning(BootSeverity::InvalidUsage, $component, $message, $cause));
@@ -59,6 +70,7 @@ final class BootDiagnostics
     private function add(BootWarning $warning): void
     {
         $this->warnings[] = $warning;
+        $this->said[$warning->message] = true;
         if ($this->reported) {
             $this->sayNow($warning);
         }
