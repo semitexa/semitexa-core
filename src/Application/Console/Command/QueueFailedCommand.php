@@ -8,6 +8,7 @@ use Semitexa\Core\Attribute\AsCommand;
 use Semitexa\Core\Attribute\InjectAsReadonly;
 use Semitexa\Core\Console\BaseCommand;
 use Semitexa\Core\Queue\QueueInspection;
+use Semitexa\Core\Support\Str;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\Table;
 use Symfony\Component\Console\Input\InputInterface;
@@ -92,7 +93,7 @@ final class QueueFailedCommand extends BaseCommand
                     $l['target'],
                     $l['attempts'],
                     $l['failed_at'] ?? '',
-                    mb_strimwidth($l['error'], 0, 80, '…'),
+                    Str::excerpt($l['error'], 80),
                 ], $entry['dead_letters']))
                 ->render();
             if ($withPayload) {

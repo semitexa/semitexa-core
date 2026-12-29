@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Exception;
 
+use Semitexa\Core\Support\Str;
+
 /**
  * Validation that failed in the PIPELINE, before any handler ran.
  *
@@ -83,7 +85,7 @@ class PayloadValidationException extends ValidationException
             if ($kept === [] && $size > self::MAX_BYTES - $noteRoom) {
                 // The first error stays, but not past the limit: its first
                 // message is cut to what fits beside the note (UTF-8 kept whole).
-                $messages = [mb_strcut($messages[0] ?? '', 0, max(0, self::MAX_BYTES - $noteRoom - strlen((string) $field)), 'UTF-8')];
+                $messages = [Str::cut($messages[0] ?? '', self::MAX_BYTES - $noteRoom - strlen((string) $field))];
                 $size = strlen((string) $field) + strlen($messages[0]);
                 $cut = true;
             }

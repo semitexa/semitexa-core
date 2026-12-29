@@ -11,6 +11,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - A module that is a link in `src/modules` to a directory elsewhere was half there: its classes loaded by name, and none of its commands, handlers and listeners was registered. They are found now. No other link is followed. A project kept under a directory named `tests` had none of its classes found; it has them.
 - A boot warning raised after the container is built is written to the log at once. Before, it was kept and never printed: a tenant layer whose provider fails, webhooks whose replays are not checked. `BOOT_STRICT_MODE` still refuses only what the build itself finds; a warning that comes later never fails a request.
 - A directory or a file of the code that the application may not read (rights lost in a copy or an image's build) is named in the boot diagnostics. Its commands, handlers and listeners were missing before with no word about it. `code:seal` refuses a directory in `src/` that it can list and not enter, as it refused one it cannot list.
+- On a PHP without the mbstring extension a long validation message, a log entry past one datagram, and the errors of `queue:failed` and `app:check` died on a function no polyfill has.
 
 ## 2026.12.27.0436 — 2026-12-27
 

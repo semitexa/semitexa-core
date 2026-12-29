@@ -67,4 +67,41 @@ final class StrTest extends TestCase
         self::assertSame(["їжак\u{FFFD}", ''], [Str::clip("їжак\xe9", PHP_INT_MAX), Str::clip("їжак\xe9", PHP_INT_MIN)], 'the ends of what a limit can be');
         self::assertSame(70000, preg_match_all('/./us', Str::clip(str_repeat('😀', 80000), 70000)), 'past what a pattern can repeat');
     }
+
+    #[Test]
+    public function an_excerpt_says_that_something_was_left_out(): void
+    {
+        $excerpts = [];
+        foreach (['їжак', 'a😀😀b', "\xe9t\xe9"] as $text) {
+            for ($characters = -1; $characters <= 5; $characters++) {
+                $excerpts[$text][$characters] = Str::excerpt($text, $characters);
+            }
+        }
+
+        self::assertSame([
+            'їжак'         => [-1 => '', 0 => '', 1 => '…', 2 => 'ї…', 3 => 'їж…', 4 => 'їжак', 5 => 'їжак'],
+            'a😀😀b'       => [-1 => '', 0 => '', 1 => '…', 2 => 'a…', 3 => 'a😀…', 4 => 'a😀😀b', 5 => 'a😀😀b'],
+            "\xe9t\xe9" => [-1 => '', 0 => '', 1 => '…', 2 => "\u{FFFD}…", 3 => "\u{FFFD}t\u{FFFD}", 4 => "\u{FFFD}t\u{FFFD}", 5 => "\u{FFFD}t\u{FFFD}"],
+        ], $excerpts);
+        self::assertSame(['їжак', ''], [Str::excerpt('їжак', PHP_INT_MAX), Str::excerpt('їжак', PHP_INT_MIN)], 'the ends of what a limit can be');
+    }
+
+    #[Test]
+    public function a_cut_counts_bytes_and_ends_between_two_characters(): void
+    {
+        $cut = [];
+        foreach (['їa', 'a😀b', '€'] as $text) {
+            for ($bytes = -1; $bytes <= 6; $bytes++) {
+                $cut[$text][$bytes] = Str::cut($text, $bytes);
+            }
+        }
+
+        self::assertSame([
+            'їa'   => [-1 => '', 0 => '', 1 => '', 2 => 'ї', 3 => 'їa', 4 => 'їa', 5 => 'їa', 6 => 'їa'],
+            'a😀b' => [-1 => '', 0 => '', 1 => 'a', 2 => 'a', 3 => 'a', 4 => 'a', 5 => 'a😀', 6 => 'a😀b'],
+            '€'    => [-1 => '', 0 => '', 1 => '', 2 => '', 3 => '€', 4 => '€', 5 => '€', 6 => '€'],
+        ], $cut);
+        self::assertSame(['їжак', ''], [Str::cut('їжак', PHP_INT_MAX), Str::cut('їжак', PHP_INT_MIN)], 'the ends of what a limit can be');
+        self::assertSame(str_repeat("\x80", 5), Str::cut(str_repeat("\x80", 9), 5), 'no UTF-8: the bytes that fit');
+    }
 }
