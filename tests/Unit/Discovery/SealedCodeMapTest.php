@@ -226,6 +226,20 @@ final class SealedCodeMapTest extends TestCase
         self::assertSame(array_diff_key($walked, ['warnings' => 1]), array_diff_key($this->start(true), ['warnings' => 1]), 'nothing of it is left');
     }
 
+    /** A directory that may be listed and not entered: what its names are of is not known. */
+    #[Test]
+    public function a_directory_that_cannot_be_entered_is_not_sealed(): void
+    {
+        $this->project('Listed/Feature.php', 'App\Listed', 'final class Feature {}');
+        $listed = $this->root . '/src/Listed';
+        chmod($listed, 0o444);
+        try {
+            self::assertSame(is_executable($listed) ? 'sealed' : "{$listed} cannot be read", $this->sealing());
+        } finally {
+            chmod($listed, 0o755);
+        }
+    }
+
     /** Composer takes a class by its name from a directory that a walk cannot list. */
     #[Test]
     public function a_directory_that_cannot_be_read_may_hold_any_class(): void

@@ -330,6 +330,68 @@ final class LinkedModuleTest extends TestCase
         }
     }
 
+    /**
+     * tk-discovery-passes-by-a-closed-directory: the application starts without what it could not read, as it did, and
+     * the boot diagnostics name it, at every start: the index of files must not take it for one that declares nothing.
+     */
+    #[Test]
+    public function what_cannot_be_read_is_passed_by_and_named(): void
+    {
+        symlink($this->elsewhere, $this->root . '/src/modules/Linked');
+        symlink('nowhere', $this->root . '/src/broken.php');
+        $this->command('Open', $this->root . '/src/open');
+        $this->command('Locked', $this->root . '/src/open');
+        $this->command('Closed', $this->root . '/src/closed/deep');
+        $this->command('Listed', $this->root . '/src/listed');
+        $this->command('ListedToo', $this->root . '/src/listed');
+        $this->command('Far', $this->elsewhere . '/far');
+        $rights = [$this->root . '/src/open/Locked.php' => 0, $this->root . '/src/closed' => 0, $this->root . '/src/listed' => 0o444, $this->root . '/src/modules/Linked/far' => 0];
+        array_walk($rights, static fn (int $of, string $path): bool => chmod($path, $of));
+        try {
+            $byRoot = is_readable($this->root . '/src/closed'); // who may read all of it
+            $all = array_map(fn (string $name): string => "App\\Modules\\{$this->module}\\{$name}", ['Open', 'Locked', 'Closed', 'Listed', 'ListedToo', 'Far']);
+            foreach (['the first start', 'the next one'] as $start) {
+                BootDiagnostics::begin();
+                $found = $this->found(['App\\Modules\\' => 'src']);
+                $said = array_map(static fn (BootWarning $warning): string => "[{$warning->component}] {$warning->message}", BootDiagnostics::current()->getWarnings());
+
+                self::assertEqualsCanonicalizing($byRoot ? $all : [$all[0]], $found, $start);
+                self::assertEqualsCanonicalizing($byRoot ? [] : [
+                    "[ClassDiscovery] {$this->root}/src/open/Locked.php cannot be read, so a class in it is not found.",
+                    "[ClassDiscovery] {$this->root}/src/closed cannot be read, so the classes in it are not found.",
+                    "[ClassDiscovery] {$this->root}/src/listed cannot be read, so the classes in it are not found.",
+                    "[ClassDiscovery] {$this->root}/src/modules/Linked/far cannot be read, so the classes in it are not found.",
+                ], $said, $start);
+            }
+        } finally {
+            array_walk($rights, static fn (int $of, string $path): bool => chmod($path, 0o755));
+        }
+    }
+
+    /** What is deleted while the walk is on its way has no classes to miss: an update of the code beside a start. */
+    #[Test]
+    public function what_was_deleted_since_it_was_listed_is_no_warning(): void
+    {
+        foreach (range(1, 9) as $number) {
+            $this->command("One{$number}", "{$this->root}/src/own/{$number}");
+        }
+        $this->at($this->root);
+        BootDiagnostics::begin();
+
+        $met = [];
+        foreach (SourceFiles::in($this->root . '/src/own') as $file) {
+            $met[] = $file->getFilename();
+            foreach (glob($this->root . '/src/own/*') ?: [] as $directory) {
+                if ($directory !== $file->getPath()) {
+                    exec('rm -rf ' . escapeshellarg($directory));
+                }
+            }
+        }
+
+        self::assertCount(1, $met);
+        self::assertSame([], BootDiagnostics::current()->getWarnings());
+    }
+
     private function at(string $root): void
     {
         (new \ReflectionProperty(ProjectRoot::class, 'root'))->setValue(null, $root);

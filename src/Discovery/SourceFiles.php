@@ -14,7 +14,8 @@ use Semitexa\Core\Support\ProjectRoot;
  * A module, src/modules/<name>, is the only link taken: one deeper, or anywhere else, is not entered, as it never was.
  *
  * One of these directories that cannot be read is an error: without its classes the application would start, and a
- * sealed map made then would keep it so. One deeper that cannot be read is passed by, a module's as the project's own.
+ * sealed map made then would keep it so. One deeper that cannot be read is passed by, a module's as the project's own,
+ * and the boot diagnostics name it (tk-discovery-passes-by-a-closed-directory).
  *
  * @internal
  */
@@ -27,18 +28,46 @@ final class SourceFiles
     public static function in(string $directory): \Generator
     {
         foreach ([$directory, ...self::linkedModules($directory)] as $from) {
-            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($from, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD);
-            foreach ($files as $file) {
-                if ($file instanceof \SplFileInfo && $file->isFile()) {
-                    yield $file;
-                }
-            }
+            yield from self::below($from);
             if (!is_dir($from)) {
                 throw new \UnexpectedValueException("{$from} was taken away while it was read.");
             }
             if (!is_executable($from)) { // its names may be listed all the same, and none of them is known for a file
                 throw new \UnexpectedValueException("{$from} cannot be entered.");
             }
+        }
+    }
+
+    /**
+     * @return \Generator<int, \SplFileInfo>
+     * @throws \UnexpectedValueException $directory itself cannot be listed
+     */
+    private static function below(string $directory): \Generator
+    {
+        $entered = true;
+        /** @var \SplFileInfo $file */
+        foreach (new \FilesystemIterator($directory) as $file) {
+            if ($file->isFile()) {
+                yield $file;
+            } elseif ($file->isDir() && !$file->isLink()) {
+                try {
+                    yield from self::below($file->getPathname());
+                } catch (\UnexpectedValueException) {
+                    self::passedBy($file->getPathname());
+                }
+            } elseif ($entered && !is_executable($directory)) {
+                $entered = false;
+                self::passedBy($directory);
+            }
+        }
+    }
+
+    /** Says so of a directory that is there; one deleted since it was listed has no classes to miss. */
+    private static function passedBy(string $directory): void
+    {
+        clearstatcache(true, $directory);
+        if (is_dir($directory)) {
+            BootDiagnostics::current()->skip('ClassDiscovery', "{$directory} cannot be read, so the classes in it are not found.");
         }
     }
 
