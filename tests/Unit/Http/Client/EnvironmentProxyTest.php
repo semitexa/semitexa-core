@@ -148,6 +148,19 @@ final class EnvironmentProxyTest extends TestCase
         );
     }
 
+    /** A path means nothing here, and is no mistake as long as it has no sign of credentials in it. */
+    #[Test]
+    public function what_stands_after_the_address_is_left_out(): void
+    {
+        foreach (['http://user:p%40ss@proxy:3128', 'http://user:p%40ss@proxy:3128/', 'user:p%40ss@proxy:3128/?x#y'] as $value) {
+            self::assertSame(
+                [CURLOPT_PROXY => 'http://proxy:3128', CURLOPT_PROXYUSERNAME => 'user', CURLOPT_PROXYPASSWORD => 'p@ss'],
+                self::proxyOf('https://example.test/', ['HTTPS_PROXY' => $value]),
+                $value,
+            );
+        }
+    }
+
     /** Never spoken to in another way than it is named: in clear, for one. */
     #[Test]
     public function a_proxy_the_server_cannot_use_is_said_without_its_password(): void
@@ -156,6 +169,8 @@ final class EnvironmentProxyTest extends TestCase
         foreach (['https://u:hidden@proxy:443' => 'by https,', 'socks4://u:hidden@proxy' => 'by socks4,', 'http://u:hidden@proxy:99999' => 'has no address that can be read', 'http://' => 'has no address', 'http://hidden@proxy' => 'a user and no password', 'http://:hidden@proxy' => 'or the other way round',
             // One sign of the address mistyped, and its "host" is all of it.
             'user:hidden%40proxy' => 'has no address', 'http://user:hidden:proxy:3128' => 'has no address', 'http://user:hidden%40proxy:3128' => 'has no address', 'http://user\\hidden' => 'has no address', 'http://user hidden' => 'has no address', 'http://user%3Ahidden' => 'has no address',
+            // The address ends at a sign of the password, and a piece of that is its "host" or its port.
+            'http://user:pa@hidden/x@proxy:3128' => 'has no address', 'user:pa@hidden?x@proxy:3128' => 'has no address', 'socks5h://user:pa@hidden#@proxy' => 'has no address', 'http://hidden/x:pa@proxy' => 'has no address', 'http://user:75/hidden@proxy' => 'has no address', 'http://user:pa@hidden/x%40proxy:3128' => 'has no address',
             'http://hidden:' . $long . '@proxy' => 'too long', 'socks5://' . $long . ':hidden@proxy' => 'too long', 'socks5://hidden:' . $long . '@proxy' => 'too long',
             'http://hidden:p%00w@proxy' => 'a NUL byte', 'socks5://p%00w:hidden@proxy' => 'a NUL byte', 'http://u:hidden@[fd00::1]:3128' => 'by an IPv6 address'] as $value => $says) {
             try {
@@ -184,14 +199,16 @@ final class EnvironmentProxyTest extends TestCase
     #[TestWith(['http://[fd00::9]:8080/', '[fd00::9]:8080', true])]
     #[TestWith(['http://[fd00::9]:8080/', '[fd00::9]', false])]
     #[TestWith(['http://[fd00::9]:8080/', '', false])]
-    public function a_host_header_of_another_site_does_not_lead_there(string $url, string $header, bool $goes, string $proxy = 'http://proxy'): void
+    #[TestWith(['http://[fd00::9]:8080/', '[fd00::9]:8080', false, 'http://proxy', 'HOST'])] // the hook does not see it, and would ask for port 80
+    #[TestWith(['http://[fd00::9]:8080/', '[fd00::9]:8080', true, 'http://proxy', 'Host'])]
+    public function a_host_header_of_another_site_does_not_lead_there(string $url, string $header, bool $goes, string $proxy = 'http://proxy', string $as = 'host'): void
     {
         self::proxyOf('', ['http_proxy' => $proxy, 'https_proxy' => $proxy]); // sets them
         if (!$goes) {
             $this->expectException(\UnexpectedValueException::class);
         }
 
-        self::assertNotNull(EnvironmentProxy::of($url, $header === '' ? [] : ['Accept' => ['other.test'], 'host' => [$header]]));
+        self::assertNotNull(EnvironmentProxy::of($url, $header === '' ? [] : ['Accept' => ['other.test'], $as => [$header]]));
     }
 
     /** The last one is what the hook takes. */

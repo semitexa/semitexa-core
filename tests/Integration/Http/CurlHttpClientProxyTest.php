@@ -153,8 +153,10 @@ final class CurlHttpClientProxyTest extends TestCase
 
         // Nor is one looked at that could not be used.
         putenv('NO_PROXY');
-        putenv('http_proxy=socks4://127.0.0.1:1');
-        self::assertSame('directly', $this->get($hooked, $site, new HttpCallOptions(noProxy: true)));
+        foreach (['socks4://127.0.0.1:1', 'http://user:a/b@127.0.0.1:1'] as $unusable) {
+            putenv("http_proxy={$unusable}");
+            self::assertSame('directly', $this->get($hooked, $site, new HttpCallOptions(noProxy: true)));
+        }
     }
 
     #[Test]
@@ -183,6 +185,14 @@ final class CurlHttpClientProxyTest extends TestCase
             self::assertStringContainsString('proxy', $failure->getMessage());
             self::assertStringNotContainsString('hidden', (string) $failure);
             self::assertStringNotContainsString("hid'den", (string) $failure);
+        }
+
+        // The address ends at the sign, and what is before it was looked up as the proxy's name. Nothing is asked now.
+        foreach (['http://user:pa@hidden/x@proxy.invalid', 'user:pa@hidden?x@proxy.invalid', 'https://hidden#x:pa@proxy.invalid'] as $address) {
+            putenv("HTTPS_PROXY={$address}");
+            $failure = $this->failure($hooked, 'https://nobody-knows.invalid/');
+            self::assertSame([HttpTransportKind::Protocol, 'the proxy that the environment names has no address that can be read'], [$failure->kind, $failure->detail]);
+            self::assertStringNotContainsString('hidden', (string) $failure);
         }
 
         // Why it cannot be is still said.
