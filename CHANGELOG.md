@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.29.1016 — 2026-12-29
 
 ### Fixed
 - Inside the server the HTTP client did not know the proxy of the environment (`HTTPS_PROXY`, `http_proxy`, `ALL_PROXY`), which it obeyed in the console: where that proxy is the only way out, every call ended in "Could not resolve host", a sign-in with Google among them. It goes through the proxy in both now. If such a variable is set, name in `NO_PROXY` each host inside your network that the application calls (an S3 store, a local model), this machine too: `localhost,127.0.0.1,minio,ollama`. A network such as `10.0.0.0/8` is for addresses written in numbers, not for names in it. A call with `pinnedResolve` never goes through a proxy, which would look the name up by itself. What the server cannot do is said, not done another way: a proxy spoken to by `https://` or `socks4://`, one named by an IPv6 address, a user without a password, `user:password` longer than 255 bytes (`socks5://`: 250 each) or with a NUL byte, a `Host` header of another site over plain HTTP.
