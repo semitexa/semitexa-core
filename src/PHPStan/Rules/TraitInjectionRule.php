@@ -9,6 +9,10 @@ use PhpParser\Node\Stmt\Property;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\Attribute\Config;
+use Semitexa\Core\Attribute\InjectAsFactory;
+use Semitexa\Core\Attribute\InjectAsMutable;
+use Semitexa\Core\Attribute\InjectAsReadonly;
 
 /**
  * semitexa.traitInjection
@@ -25,14 +29,10 @@ final class TraitInjectionRule implements Rule
     private const RATIONALE = 'Why: the container refuses an injection attribute inside a trait with an InjectionException when it first builds the class; this rule moves that failure from the first boot to analysis. Policy since 2026-03-28; no incident on record.';
 
     private const INJECTION_ATTRIBUTES = [
-        'Semitexa\\Core\\Attributes\\InjectAsReadonly',
-        'Semitexa\\Core\\Attributes\\InjectAsMutable',
-        'Semitexa\\Core\\Attributes\\InjectAsFactory',
-        'Semitexa\\Core\\Attributes\\Config',
-        'InjectAsReadonly',
-        'InjectAsMutable',
-        'InjectAsFactory',
-        'Config',
+        InjectAsReadonly::class,
+        InjectAsMutable::class,
+        InjectAsFactory::class,
+        Config::class,
     ];
 
     public function getNodeType(): string

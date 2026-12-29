@@ -65,38 +65,7 @@ final class LintResponsesCommand extends SentenceLintCommand
                     continue;
                 }
                 $path = $file->getPathname();
-                // Separators normalized before matching, as ClassDiscovery does:
-                // getPathname() yields backslashes on Windows and the exclusion
-                // would silently stop applying there.
-                $normalizedPath = str_replace('\\', '/', $path);
-
-                // Skip test code. Packages are scanned through their src/ only,
-                // so package tests were already out of scope; modules are scanned
-                // whole, which pulled their tests in and made the rule
-                // inconsistent between the two. A test that asserts envelope
-                // behaviour has to construct an HttpResponse to assert against.
-                if (preg_match('#/src/modules/[^/]+/tests/#', $normalizedPath)) {
-                    continue;
-                }
-
-                // Skip allowed kernel / framework-infrastructure directories.
-                // The rule is "user payload handlers must return ResourceInterface DTOs";
-                // it is not a ban on the framework itself producing HttpResponse from
-                // pipeline phases, lifecycle phases, exception mappers, or pre-handler
-                // tenancy guards. These run *outside* the user-handler pipeline.
-                // Every comparison below is separator-sensitive, so all of them
-                // read $normalizedPath. Only the real filesystem path is used
-                // for I/O further down.
-                if (str_contains($normalizedPath, 'semitexa-core/src/Http/')
-                    || str_contains($normalizedPath, 'semitexa-core/src/Application.php')
-                    // any package's Pipeline/ directory — pre-handler middleware
-                    || preg_match('#/packages/[^/]+/src/Pipeline/#', $normalizedPath)
-                    // any package's Lifecycle/ directory — kernel lifecycle phases
-                    || preg_match('#/packages/[^/]+/src/Lifecycle/#', $normalizedPath)
-                    // tenancy error responders + pre-handler guards (not TypedHandler implementations)
-                    || str_contains($normalizedPath, 'semitexa-tenancy/src/Application/Service/DefaultTenantErrorResponder.php')
-                    || str_contains($normalizedPath, 'semitexa-tenancy/src/Application/Service/TenantRequiredGuard.php')
-                ) {
+                if (self::standsOutsideTheHandlers($path)) {
                     continue;
                 }
 
@@ -132,7 +101,7 @@ final class LintResponsesCommand extends SentenceLintCommand
 
                 // Check for new HttpResponse(
                 if (preg_match('/new\s+HttpResponse\s*\(/', $content)
-                    && !str_contains($path, 'semitexa-core')) {
+                    && !self::isOfTheKernel($path)) {
                     $relativePath = str_replace($root . '/', '', $path);
                     $errors[] = "{$relativePath}: Contains 'new HttpResponse('. Only kernel code may construct HttpResponse objects.";
                 }
@@ -150,6 +119,46 @@ final class LintResponsesCommand extends SentenceLintCommand
         }
         $io->error(sprintf('%d violation(s) found.', count($errors)));
         return self::FAILURE;
+    }
+
+    /**
+     * Whether a file answers for the framework itself, or is a test. The rule is "user payload handlers must return
+     * ResourceInterface DTOs"; it is not a ban on the framework producing an HttpResponse from pipeline phases, lifecycle
+     * phases, exception mappers or pre-handler tenancy guards. These run *outside* the user-handler pipeline. A test that
+     * asserts envelope behaviour has to construct an HttpResponse to assert against.
+     *
+     * The PHPStan rule on the same subject ({@see \Semitexa\Core\PHPStan\Rules\DirectResponseConstructionRule}) asks here too.
+     */
+    public static function standsOutsideTheHandlers(string $path): bool
+    {
+        return self::isIn('src/modules/[^/]+|' . self::PACKAGE, 'tests/', $path)
+            || self::isIn(self::CORE, 'src/(?:Http/|Application\.php$)' . self::ITS_OWN, $path)
+            // any package's Pipeline/ directory — pre-handler middleware; its Lifecycle/ — kernel lifecycle phases
+            || self::isIn(self::PACKAGE, 'src/(?:Pipeline|Lifecycle)/' . self::ITS_OWN, $path)
+            // tenancy error responders + pre-handler guards (not TypedHandler implementations)
+            || self::isIn('semitexa-tenancy|semitexa/tenancy', 'src/Application/Service/(?:DefaultTenantErrorResponder|TenantRequiredGuard)\.php$', $path);
+    }
+
+    /** Whether a file is core's own source. */
+    public static function isOfTheKernel(string $path): bool
+    {
+        return self::isIn(self::CORE, 'src/(?!modules/)' . self::ITS_OWN, $path);
+    }
+
+    private const string CORE = 'semitexa-core|semitexa/core';
+
+    /** A package of the workspace, one cloned by itself, one that Composer installed. */
+    private const string PACKAGE = 'packages/[^/]+|semitexa-[a-z-]+|vendor/semitexa/[^/]+';
+
+    /** Below a package's `src/`: no other `src/`, which would be of a project that stands inside. */
+    private const string ITS_OWN = '(?!.*/src/)';
+
+    /** Whether the file is $where in such a $folder. A project may name its modules as packages are named: in its `src/modules/` they are its own. */
+    private static function isIn(string $folder, string $where, string $path): bool
+    {
+        // Separators normalized before matching, as ClassDiscovery does: getPathname() yields backslashes on Windows and
+        // the exclusion would silently stop applying there.
+        return preg_match('#(?<!/src/modules)/(?:' . $folder . ')/' . $where . '#', str_replace('\\', '/', $path)) === 1;
     }
 
     /**

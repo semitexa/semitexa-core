@@ -73,6 +73,7 @@ final class CurlHttpClient implements HttpClientInterface
         if ($options->followRedirects && $options->pinnedResolve !== []) {
             throw new \LogicException('pinnedResolve with followRedirects: a redirect would reach a host nobody checked.');
         }
+        $request = new HttpRequest($request->method, self::asCalled($request->url), $request->headers, $request->body);
 
         // Per call: SafeRequestTracer keeps a span stack of its own, and it is
         // what makes an observer that throws, or one recording nothing, cost
@@ -390,7 +391,7 @@ final class CurlHttpClient implements HttpClientInterface
 
     private static function redirected(#[\SensitiveParameter] HttpRequest $request, int $status, string $location, HttpCallOptions $options): HttpRequest
     {
-        $next = self::resolveUrl($request->url, $location);
+        $next = self::asCalled(self::resolveUrl($request->url, $location));
         $scheme = strtolower((string) parse_url($next, PHP_URL_SCHEME));
         if ($options->httpOnly && $scheme !== 'http' && $scheme !== 'https') {
             throw new HttpTransportException(HttpTransportKind::Protocol, $request->method, $request->url, 'a redirect to a non-HTTP URL');
@@ -421,6 +422,18 @@ final class CurlHttpClient implements HttpClientInterface
         }
 
         return new HttpRequest($method, $next, $headers, $body);
+    }
+
+    /**
+     * `https:/host`, `https:///host` and `HTTPS://host` are `https://host` to libcurl. Swoole's hook called `http://https:/`
+     * for the first and refused the others, and what asks parse_url() here, the sandbox's list and a redirect, found no host
+     * in the first two.
+     */
+    private static function asCalled(string $url): string
+    {
+        return preg_match('~^(https?):/{1,3}(?!/)~i', $url, $start) === 1
+            ? strtolower($start[1]) . '://' . substr($url, strlen($start[0]))
+            : $url;
     }
 
     private static function resolveUrl(string $base, string $location): string

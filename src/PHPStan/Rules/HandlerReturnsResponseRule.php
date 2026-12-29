@@ -9,18 +9,19 @@ use PhpParser\Node\Stmt\ClassMethod;
 use PHPStan\Analyser\Scope;
 use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
+use Semitexa\Core\HttpResponse;
 
 /**
  * semitexa.handlerReturnsResponse
  *
- * TypedHandlerInterface::handle() must not have Response as return type.
+ * TypedHandlerInterface::handle() must not have HttpResponse as return type.
  *
  * @implements Rule<ClassMethod>
  */
 final class HandlerReturnsResponseRule implements Rule
 {
     /** Printed with every report of this rule: why it exists, and what taught us. */
-    private const RATIONALE = 'Why: a handler that returns a Response bypasses the renderer, so content negotiation, the page-document path and the shell envelope never run for that route. Policy since the handler refactoring (2026-03); no incident on record.';
+    private const RATIONALE = 'Why: a handler that returns an HttpResponse bypasses the renderer, so content negotiation, the page-document path and the shell envelope never run for that route. Policy since the handler refactoring (2026-03); no incident on record.';
 
     public function getNodeType(): string
     {
@@ -44,14 +45,14 @@ final class HandlerReturnsResponseRule implements Rule
 
         $returnType = $node->getReturnType();
         foreach ($this->collectReturnTypeNames($returnType) as $name) {
-            if ($name !== 'Semitexa\\Core\\Response') {
+            if ($name !== HttpResponse::class) {
                 continue;
             }
 
             return [
                 RuleErrorBuilder::message(
                     sprintf(
-                        '%s::handle() must return a ResourceInterface, not a Response object. '
+                        '%s::handle() must return a ResourceInterface, not an HttpResponse. '
                         . 'Use domain exceptions for errors and resource DTO methods for data.',
                         $classReflection->getName(),
                     )

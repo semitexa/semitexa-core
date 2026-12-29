@@ -5,6 +5,16 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Fixed
+- Six PHPStan rules on injection report again, in `ai:verify` too: an injected property that is private or public, one of a scalar type,
+  injection inside a trait, `#[Config]` on an array or on a class, a listener that names no `execution`. They looked for the attributes in
+  a namespace that is gone since April and were silent. The container refused most of these when it was built; now you see them before.
+- Two PHPStan rules on responses report again: a handler whose `handle()` returns an `HttpResponse`, and an `HttpResponse` built in
+  application code, also where the class is imported under another name, which `lint:responses` does not see.
+- Inside the server the HTTP client calls `https:/host`, `https:///host` and `HTTPS://host` as the console does: they are `https://host`. The first was called in clear as a host named `https`, and the others were refused.
+
 ## 2026.12.29.1016 — 2026-12-29
 
 ### Fixed

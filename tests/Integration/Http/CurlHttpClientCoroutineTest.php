@@ -81,6 +81,13 @@ final class CurlHttpClientCoroutineTest extends TestCase
                             $response->header('Location', '/echo');
                             $response->end();
                         })(),
+                        '/one-slash' => (static function () use ($response, &$server): void {
+                            $port = $server->port;
+                            self::assertIsInt($port);
+                            $response->status(302);
+                            $response->header('Location', 'HTTP:/127.0.0.1:' . $port . '/echo');
+                            $response->end();
+                        })(),
                         '/flaky-stream' => (static function () use ($response, &$flakyStream): void {
                             $response->status(++$flakyStream < 2 ? 503 : 200);
                             $response->end($flakyStream < 2 ? 'error page' : 'data: 1');
@@ -182,6 +189,8 @@ final class CurlHttpClientCoroutineTest extends TestCase
                 $follow = new HttpCallOptions(followRedirects: true);
                 $results['away'] = $client->get($base . '/away', ['Authorization' => 'Bearer secret', 'Accept' => 'application/json'], $follow);
                 $results['home'] = $client->get($base . '/home', ['Authorization' => 'Bearer secret'], $follow);
+                $results['oneSlashAway'] = $client->get($base . '/one-slash', ['Authorization' => 'Bearer secret'], $follow);
+                $results['oneSlashHome'] = $client->get(str_replace('http://', 'http:/', $base) . '/home', ['Authorization' => 'Bearer secret'], $follow);
                 $results['emptyPost'] = $client->send(HttpRequest::make('POST', $base . '/echo'));
 
                 $chunks = '';
@@ -303,6 +312,8 @@ final class CurlHttpClientCoroutineTest extends TestCase
         self::assertSame(200, $results['away']->status);
         self::assertNull($results['away']->json()['auth'], 'credentials stay with their origin');
         self::assertSame('Bearer secret', $results['home']->json()['auth'], 'a same-origin hop keeps them');
+        self::assertStringContainsString('"auth":"Bearer secret"', $results['oneSlashAway']->body, 'http:/host is the same origin');
+        self::assertStringContainsString('"auth":"Bearer secret"', $results['oneSlashHome']->body, 'a path is resolved against that address too');
         self::assertSame('0', $results['emptyPost']->json()['length'], 'an empty POST says Content-Length: 0');
 
         // review: a stream handed the caller the 503 body, then the retried one.
