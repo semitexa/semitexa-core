@@ -34,12 +34,13 @@ final class BootWarningSaidOnceTest extends TestCase
     {
         $before = StaticState::snapshot(BootDiagnostics::class);
         try {
-            foreach (['one start', 'the next one'] as $start) {
-                BootDiagnostics::begin();
-                BootDiagnostics::current()->skipOnce('ClassDiscovery', 'one');
+            BootDiagnostics::begin();
+            BootDiagnostics::current()->skip('Routes', 'of the first start');
+            BootDiagnostics::current()->skipOnce('ClassDiscovery', 'one');
+            BootDiagnostics::begin();
+            BootDiagnostics::current()->skipOnce('ClassDiscovery', 'one');
 
-                self::assertCount(1, BootDiagnostics::current()->getWarnings(), $start);
-            }
+            self::assertSame(['one'], array_map(static fn (BootWarning $said): string => $said->message, BootDiagnostics::current()->getWarnings()));
         } finally {
             StaticState::restore($before);
         }
