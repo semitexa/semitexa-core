@@ -55,8 +55,12 @@ final class ResponseRulesTest extends RuleTestCase
 
         self::assertSame($built, $this->reported('src/modules/Shop/src/Application'));
         self::assertSame($built, $this->reported('packages/shop/src/Application/Handler'));
+        self::assertSame($built, $this->reported('semitexa-core/src/modules/Shop/src/Application'), 'a project in a folder of that name is not the kernel');
         self::assertSame(array_slice($built, 0, 1), $this->reported('packages/semitexa-core/src/Server'), 'the kernel makes its own');
-        foreach (['packages/shop/src/Pipeline', 'packages/shop/src/Lifecycle/Phase', 'packages/semitexa-core/src/Http', 'src/modules/Shop/tests/Unit', 'packages/shop/tests/Unit'] as $outside) {
+        self::assertSame(array_slice($built, 0, 1), $this->reported('vendor/semitexa/core/src/Server'), 'also where Composer installed it');
+        $workspace = ['packages/shop/src/Pipeline', 'packages/shop/src/Lifecycle/Phase', 'packages/semitexa-core/src/Http', 'src/modules/Shop/tests/Unit', 'packages/shop/tests/Unit'];
+        $byThemselves = ['semitexa-core/src/Pipeline', 'semitexa-shop/tests/Unit', 'vendor/semitexa/core/src/Http', 'vendor/semitexa/auth/src/Lifecycle'];
+        foreach ([...$workspace, ...$byThemselves] as $outside) {
             self::assertSame([], $this->reported($outside), $outside);
         }
     }

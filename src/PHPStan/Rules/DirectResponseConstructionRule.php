@@ -48,7 +48,7 @@ final class DirectResponseConstructionRule implements Rule
 
         // An exception mapper is asked for one by its contract, wherever it lives; the kernel makes its own.
         if (LintResponsesCommand::standsOutsideTheHandlers($scope->getFile())
-            || ($isResponseNew && str_contains(str_replace('\\', '/', $scope->getFile()), 'semitexa-core/'))
+            || ($isResponseNew && LintResponsesCommand::isOfTheKernel($scope->getFile()))
             || $scope->getClassReflection()?->implementsInterface(ExceptionResponseMapperInterface::class) === true) {
             return [];
         }

@@ -101,7 +101,7 @@ final class LintResponsesCommand extends SentenceLintCommand
 
                 // Check for new HttpResponse(
                 if (preg_match('/new\s+HttpResponse\s*\(/', $content)
-                    && !str_contains($path, 'semitexa-core')) {
+                    && !self::isOfTheKernel($path)) {
                     $relativePath = str_replace($root . '/', '', $path);
                     $errors[] = "{$relativePath}: Contains 'new HttpResponse('. Only kernel code may construct HttpResponse objects.";
                 }
@@ -134,15 +134,21 @@ final class LintResponsesCommand extends SentenceLintCommand
         // Separators normalized before matching, as ClassDiscovery does: getPathname() yields backslashes on Windows and
         // the exclusion would silently stop applying there.
         $path = str_replace('\\', '/', $path);
+        // A package of the workspace, one cloned by itself, one that Composer installed.
+        $package = '(?:packages/[^/]+|semitexa-[a-z-]+|vendor/semitexa/[^/]+)';
 
-        return preg_match('#/(?:src/modules|packages)/[^/]+/tests/#', $path) === 1
-            || str_contains($path, 'semitexa-core/src/Http/')
-            || str_contains($path, 'semitexa-core/src/Application.php')
+        return preg_match('#/(?:src/modules/[^/]+|' . $package . ')/tests/#', $path) === 1
+            || preg_match('#/(?:semitexa-core|semitexa/core)/src/(?:Http/|Application\.php$)#', $path) === 1
             // any package's Pipeline/ directory — pre-handler middleware; its Lifecycle/ — kernel lifecycle phases
-            || preg_match('#/packages/[^/]+/src/(?:Pipeline|Lifecycle)/#', $path) === 1
+            || preg_match('#/' . $package . '/src/(?:Pipeline|Lifecycle)/#', $path) === 1
             // tenancy error responders + pre-handler guards (not TypedHandler implementations)
-            || str_contains($path, 'semitexa-tenancy/src/Application/Service/DefaultTenantErrorResponder.php')
-            || str_contains($path, 'semitexa-tenancy/src/Application/Service/TenantRequiredGuard.php');
+            || preg_match('#/(?:semitexa-tenancy|semitexa/tenancy)/src/Application/Service/(?:DefaultTenantErrorResponder|TenantRequiredGuard)\.php$#', $path) === 1;
+    }
+
+    /** Whether a file is core's own source. A project may be checked out in a folder of that name: its modules are not. */
+    public static function isOfTheKernel(string $path): bool
+    {
+        return preg_match('#/(?:semitexa-core|semitexa/core)/src/(?!modules/)#', str_replace('\\', '/', $path)) === 1;
     }
 
     /**

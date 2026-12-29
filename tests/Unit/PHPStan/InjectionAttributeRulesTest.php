@@ -69,7 +69,9 @@ final class InjectionAttributeRulesTest extends RuleTestCase
         $gone = $named = [];
         $core = \dirname(__DIR__, 3) . '/src';
         foreach (glob($core . '/PHPStan/Rules/*.php') ?: [] as $file) {
-            foreach (token_get_all((string) file_get_contents($file)) as $token) {
+            $source = file_get_contents($file);
+            self::assertIsString($source, "{$file} cannot be read");
+            foreach (token_get_all($source) as $token) {
                 if (\is_array($token) && $token[0] === T_CONSTANT_ENCAPSED_STRING && preg_match('/^\'\\\\{0,2}(Semitexa(?:\\\\\\\\|\\\\)Core(?:(?:\\\\\\\\|\\\\)[A-Z]\w*)+)\'$/', $token[1], $match) === 1) {
                     $class = str_replace('\\\\', '\\', $match[1]);
                     $named[] = $class;
