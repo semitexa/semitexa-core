@@ -23,11 +23,15 @@ final readonly class HttpCallOptions
         public bool $decodeContent = true,
         /** Off by default: a redirect to another host would carry the request's credentials there. */
         public bool $followRedirects = false,
-        /** Ignore HTTP(S)_PROXY from the environment. */
+        /**
+         * Ignore the proxy of the environment (`HTTPS_PROXY`, `http_proxy`, `ALL_PROXY`). Without it a call goes
+         * through that proxy, unless `NO_PROXY` names its host.
+         */
         public bool $noProxy = false,
         /**
          * curl RESOLVE entries (`host:port:ip`): connect to the address already
          * checked, so a DNS answer cannot change between the check and the call.
+         * Never through a proxy, which would look the name up by itself.
          *
          * @var list<string>
          */
