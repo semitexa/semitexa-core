@@ -305,7 +305,7 @@ final class SealedCodeMap
                 continue;
             }
             $seen[$directory] = true;
-            if (!is_readable($directory)) {
+            if (!is_readable($directory) || !is_executable($directory)) {
                 throw new \RuntimeException("{$directory} cannot be read");
             }
             /** @var \SplFileInfo $file */

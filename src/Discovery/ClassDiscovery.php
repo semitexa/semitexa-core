@@ -633,6 +633,8 @@ class ClassDiscovery
     {
         $source = @file_get_contents($filePath);
         if ($source === false) {
+            is_file($filePath) && SourceFiles::warnOnce("{$filePath} cannot be read, so a class in it is not found.");
+
             return false; // not read, which is not "declares nothing": the file index must not remember it
         }
 
