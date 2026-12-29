@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Integration\Http;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Http\Client\CurlHttpClient;
 use Semitexa\Core\Http\Client\HttpCallOptions;
@@ -28,7 +29,10 @@ final class CurlHttpClientProxyTest extends TestCase
 {
     use MakesCertificates;
 
-    private const NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY', 'SSL_CERT_FILE'];
+    private const NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'no_proxy', 'NO_PROXY', 'ftp_proxy', 'SSL_CERT_FILE'];
+
+    /** The address ends at the sign in the password, and `hidden.localhost` is taken for the proxy's name. */
+    private const CUT_SHORT = 'http://user:pa@hidden.localhost:1/x@proxy.localhost:3128';
 
     private string $dir;
     private Process $proxy;
@@ -153,8 +157,10 @@ final class CurlHttpClientProxyTest extends TestCase
 
         // Nor is one looked at that could not be used.
         putenv('NO_PROXY');
-        putenv('http_proxy=socks4://127.0.0.1:1');
-        self::assertSame('directly', $this->get($hooked, $site, new HttpCallOptions(noProxy: true)));
+        foreach (['socks4://127.0.0.1:1', 'http://user:a/b@127.0.0.1:1'] as $unusable) {
+            putenv("http_proxy={$unusable}");
+            self::assertSame('directly', $this->get($hooked, $site, new HttpCallOptions(noProxy: true)));
+        }
     }
 
     #[Test]
@@ -185,9 +191,43 @@ final class CurlHttpClientProxyTest extends TestCase
             self::assertStringNotContainsString("hid'den", (string) $failure);
         }
 
+        // The address ends at the sign, and what is before it was looked up as the proxy's name. Nothing is asked now.
+        foreach (['http://user:pa@hidden/x@proxy.invalid', 'user:pa@hidden?x@proxy.invalid', 'https://hidden#x:pa@proxy.invalid'] as $address) {
+            putenv("HTTPS_PROXY={$address}");
+            $failure = $this->failure($hooked, 'https://nobody-knows.invalid/');
+            self::assertSame([HttpTransportKind::Protocol, 'the proxy that the environment names has no address that can be read'], [$failure->kind, $failure->detail]);
+            self::assertStringNotContainsString('hidden', (string) $failure);
+        }
+
         // Why it cannot be is still said.
         putenv('HTTPS_PROXY=http://user:hidden@proxy.invalid:99999');
         self::assertStringContainsString($hooked ? 'has no address that can be read' : "'***': Port number", $this->failure($hooked, 'https://nobody-knows.invalid/')->getMessage());
+    }
+
+    /**
+     * libcurl, left to find the proxy by itself, found one where the check before it had seen none.
+     *
+     * @param array<string, string> $settings
+     */
+    #[Test]
+    #[TestWith(['127.0.0.1:9/?next=https://example.test/', ['http_proxy' => self::CUT_SHORT]])]
+    #[TestWith(['https:/127.0.0.1:9/', ['HTTPS_PROXY' => self::CUT_SHORT]])]
+    #[TestWith(['https:///127.0.0.1:9/', ['https_proxy' => self::CUT_SHORT]])]
+    #[TestWith(["http://\u{df}.localhost:9/", ['http_proxy' => self::CUT_SHORT, 'NO_PROXY' => "\u{df}.localhost"]])]
+    #[TestWith(['ws://127.0.0.1:9/', ['http_proxy' => self::CUT_SHORT]])]
+    #[TestWith(['ftp://127.0.0.1:9/', ['ftp_proxy' => self::CUT_SHORT]])]
+    public function no_way_of_writing_an_address_leads_past_the_check_in_the_console(string $url, array $settings): void
+    {
+        foreach ($settings as $name => $value) {
+            putenv("{$name}={$value}");
+        }
+        try {
+            (new CurlHttpClient())->get($url, options: new HttpCallOptions(timeout: 5.0, httpOnly: false));
+            self::fail("{$url} answered");
+        } catch (HttpTransportException $e) {
+            self::assertNotSame('', $e->detail);
+            self::assertStringNotContainsString('hidden', $e->detail);
+        }
     }
 
     /** In clear, its password would go to whoever listens. */

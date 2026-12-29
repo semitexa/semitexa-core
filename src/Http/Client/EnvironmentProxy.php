@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Semitexa\Core\Http\Client;
 
 /**
- * The proxy that the environment names for an address. In the console libcurl
- * reads it by itself. Inside the server curl is Swoole's hook, which reads
- * nothing: where a proxy is the only way out, every call ended in "Could not
- * resolve host" (tk-http-client-ignores-the-proxy-in-the-server).
+ * The proxy that the environment names for an address. Inside the server curl
+ * is Swoole's hook, which reads nothing: where a proxy is the only way out,
+ * every call ended in "Could not resolve host" (tk-http-client-ignores-the-proxy-in-the-server).
+ * libcurl in the console is told it too, so that one side alone decides.
  *
  * The rules are libcurl's (lib/proxy.c, 8.24): a name in lower case comes
  * first, an empty value is none, and HTTP_PROXY in capitals is not read, as a
@@ -24,6 +24,8 @@ final readonly class EnvironmentProxy
     /** What Swoole has room for: a longer `user:password` goes to an HTTP proxy cut short, and a longer half of one to none: the call goes directly. */
     private const HTTP_CREDENTIALS_MAX = 255;
     private const SOCKS_CREDENTIAL_MAX = 250;
+
+    private const UNREADABLE = 'the proxy that the environment names has no address that can be read';
 
     private function __construct(
         private string $scheme,
@@ -42,22 +44,16 @@ final readonly class EnvironmentProxy
      */
     public static function of(string $url, #[\SensitiveParameter] array $headers = []): ?self
     {
-        $url = str_contains($url, '://') ? $url : 'http://' . $url;
-        $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
-        $proxy = self::variable(...[...match ($scheme) {
-            'https' => ['https_proxy', 'HTTPS_PROXY'],
-            'http' => ['http_proxy'],
-            default => [],
-        }, 'all_proxy', 'ALL_PROXY']);
-        $host = trim((string) parse_url($url, PHP_URL_HOST), '[]');
-        if ($proxy === '' || self::goesDirectly($host, self::variable('no_proxy', 'NO_PROXY'))) {
+        $url = self::address($url);
+        $proxy = self::named($url);
+        if ($proxy === null) {
             return null;
         }
 
         $parts = parse_url(str_contains($proxy, '://') ? $proxy : 'http://' . $proxy);
         // With a sign mistyped the "host" is all of it, and would be said in an error with the password in it.
         if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || preg_match('/^(\[[0-9a-f:.]+\]|[^\s:%@\\\\\[\]]+)$/iD', $parts['host']) !== 1) {
-            throw new \UnexpectedValueException('the proxy that the environment names has no address that can be read');
+            throw new \UnexpectedValueException(self::UNREADABLE);
         }
         if (str_starts_with($parts['host'], '[')) {
             throw new \UnexpectedValueException('the environment names a proxy by an IPv6 address, and inside the server only a name or an IPv4 address can be reached');
@@ -80,7 +76,7 @@ final readonly class EnvironmentProxy
         if (str_contains($user . $password, "\0")) {
             throw new \UnexpectedValueException('the environment names a proxy with a user or a password that has a NUL byte in it, and would be sent cut there');
         }
-        if ($type === 'http' && $scheme === 'http') {
+        if ($type === 'http' && strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'http') {
             self::assertNamesTheSite($url, $headers);
         }
 
@@ -93,6 +89,47 @@ final readonly class EnvironmentProxy
         // Told apart: of an address with the credentials in it the hook takes them as they stand there, encoded.
         return [CURLOPT_PROXY => "{$this->scheme}://{$this->host}:{$this->port}"]
             + ($this->user === '' ? [] : [CURLOPT_PROXYUSERNAME => $this->user, CURLOPT_PROXYPASSWORD => $this->password]);
+    }
+
+    /**
+     * Its address as it stands in the environment; null: the address is reached directly.
+     *
+     * With a `/`, `?` or `#` in the credentials that is not encoded the address ends there, and what stands before it is
+     * taken for the host: a piece of the password, looked up as a name and said in the error. libcurl does the same, so in
+     * the console too it is given what is named here, and nothing is left for it to find in the environment by itself.
+     *
+     * @throws \UnexpectedValueException such an address
+     */
+    public static function named(string $url): ?string
+    {
+        $url = self::address($url);
+        $scheme = strtolower((string) strstr($url, ':', true));
+        if ($scheme === 'file') {
+            return null;
+        }
+        $proxy = self::variable(...[...match ($scheme) {
+            'http' => ['http_proxy'], // HTTP_PROXY is what a web server makes of a header `Proxy`
+            'ws' => ['ws_proxy', 'WS_PROXY', 'http_proxy'],
+            'wss' => ['wss_proxy', 'WSS_PROXY', 'https_proxy', 'HTTPS_PROXY'],
+            default => ["{$scheme}_proxy", strtoupper($scheme) . '_PROXY'],
+        }, 'all_proxy', 'ALL_PROXY']);
+        $host = trim(rawurldecode((string) parse_url($url, PHP_URL_HOST)), '[]');
+        if ($proxy === '' || self::goesDirectly($host, self::variable('no_proxy', 'NO_PROXY'))) {
+            return null;
+        }
+        if (preg_match('~^(?:[a-z][a-z0-9+.-]*://)?+[^/?#]*[/?#].*(?:@|%40)~is', $proxy) === 1) {
+            throw new \UnexpectedValueException(self::UNREADABLE);
+        }
+
+        return $proxy;
+    }
+
+    /** As libcurl reads it: one to three slashes after the scheme, and without a scheme it is http. */
+    private static function address(string $url): string
+    {
+        $read = (string) preg_replace('~^([a-z][a-z0-9+.-]*):/{1,3}(?!/)~i', '$1://', $url, 1, $hasScheme);
+
+        return $hasScheme === 1 ? $read : 'http://' . $url;
     }
 
     private static function variable(string ...$names): string
@@ -142,8 +179,10 @@ final readonly class EnvironmentProxy
         $named = '';
         foreach ($headers as $name => $values) {
             foreach (strcasecmp((string) $name, 'Host') === 0 ? $values : [] as $value) {
-                $named = strtolower(trim($value));
-                if (!in_array($named, ['', $host, "{$host}:{$port}"], true)) {
+                $one = strtolower(trim($value));
+                // Written in another way, it is one that the hook does not see, nor another before it.
+                $named = in_array($name, ['Host', 'host'], true) ? $one : '';
+                if (!in_array($one, ['', $host, "{$host}:{$port}"], true)) {
                     throw new \UnexpectedValueException('a request with the Host header of another site cannot go through the proxy of the environment inside the server');
                 }
             }
@@ -154,10 +193,10 @@ final readonly class EnvironmentProxy
         }
     }
 
-    /** An IPv4 address that is written shorter or in another base (127.1, 0x7f000001) is one all the same. */
+    /** An IPv4 address that is written shorter, in another base or with a dot at its end (127.1, 0x7f000001, 127.0.0.1.) is one all the same. */
     private static function ipv4(string $host): ?string
     {
-        $parts = explode('.', $host);
+        $parts = explode('.', str_ends_with($host, '.') ? substr($host, 0, -1) : $host);
         if (count($parts) > 4 || preg_grep('/^(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)$/iD', $parts, PREG_GREP_INVERT) !== []) {
             return null;
         }
