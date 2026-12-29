@@ -41,7 +41,7 @@ final class EveryKindOfRedisOutageOpensTheBreakerTest extends TestCase
     #[Test]
     public function a_refused_connect_opens_the_breaker_on_its_second_failure(): void
     {
-        $breaker = new RedisCircuitBreaker();
+        $breaker = self::breaker();
         $attempts = 0;
         $call = function () use (&$attempts): mixed {
             $attempts++;
@@ -63,7 +63,7 @@ final class EveryKindOfRedisOutageOpensTheBreakerTest extends TestCase
     #[Test]
     public function a_read_that_times_out_opens_the_breaker_on_its_second_failure(): void
     {
-        $breaker = new RedisCircuitBreaker();
+        $breaker = self::breaker();
         $call = fn (): mixed => $this->silentClient()->get('k');
 
         self::assertInstanceOf(TimeoutException::class, $this->failureOf($breaker, $call));
@@ -93,7 +93,7 @@ final class EveryKindOfRedisOutageOpensTheBreakerTest extends TestCase
     public function a_read_safe_to_repeat_is_retried_once_on_a_refused_connect_and_then_opens_the_breaker(): void
     {
         $made = 0;
-        $pool = new RedisConnectionPool(1, [], new RedisCircuitBreaker(), function () use (&$made): ClientInterface {
+        $pool = new RedisConnectionPool(1, [], self::breaker(), function () use (&$made): ClientInterface {
             $made++;
 
             return $this->refusedClient();
@@ -109,6 +109,16 @@ final class EveryKindOfRedisOutageOpensTheBreakerTest extends TestCase
 
         $this->expectException(RedisUnavailableException::class);
         $pool->withConnection(static fn (ClientInterface $redis): mixed => $redis->get('k'));
+    }
+
+    /**
+     * On a clock that stands still: what is asked here is which failures open it, not for how long. On the real one the
+     * first line it logs in a bare process builds the container, and with other suites running that took longer than the
+     * two seconds it stays open for (tk-core-breaker-test-races-the-container).
+     */
+    private static function breaker(): RedisCircuitBreaker
+    {
+        return new RedisCircuitBreaker(clock: static fn (): float => 100.0);
     }
 
     /** @param \Closure(): mixed $call */
