@@ -21,7 +21,7 @@ final class ComposerLoaderTest extends TestCase
 
     private ClassLoader $loader;
 
-    /** @var array<mixed> */
+    /** @var array{class: class-string, values: array<string, mixed>} */
     private array $before;
 
     protected function setUp(): void
@@ -94,13 +94,14 @@ final class ComposerLoaderTest extends TestCase
     {
         $server = (string) file_get_contents((string) (new \ReflectionClass(SwooleBootstrap::class))->getFileName());
         $said = 'ComposerLoader::catchUp(';
-        $master = (int) strpos($server, 'public static function run(): void');
-        $worker = (int) strpos($server, 'SwooleEvent::WorkerStart->value');
+        $run = self::at($server, 'public static function run(): void');
+        $worker = self::at($server, 'SwooleEvent::WorkerStart->value', $run);
+        $inMaster = self::at($server, $said, $run);
+        $inWorker = self::at($server, $said, $worker);
 
         self::assertSame(2, substr_count($server, $said));
-        self::assertLessThan((int) strpos($server, 'ContainerBuildProbe::', $master), (int) strpos($server, $said, $master));
-        self::assertGreaterThan($worker, (int) strrpos($server, $said));
-        self::assertLessThan((int) strpos($server, 'Environment::syncEnvFromFiles()', $worker), (int) strrpos($server, $said));
+        self::assertLessThan(self::at($server, 'ContainerBuildProbe::', $run), $inMaster);
+        self::assertLessThan(self::at($server, 'Environment::syncEnvFromFiles()', $worker), $inWorker);
     }
 
     #[Test]
@@ -114,6 +115,15 @@ final class ComposerLoaderTest extends TestCase
         $this->dump(['App\\First' => '/first.php']);
         ComposerLoader::catchUp($this->root, startedAt: 1);
         self::assertSame(['App\\First' => '/first.php'], $this->loader->getClassMap(), 'the next worker reads the whole one');
+    }
+
+    /** Where $marker begins; a marker that is gone fails the test and is not taken for the first byte. */
+    private static function at(string $source, string $marker, int $from = 0): int
+    {
+        $at = strpos($source, $marker, $from);
+        self::assertIsInt($at, $marker);
+
+        return $at;
     }
 
     /**
