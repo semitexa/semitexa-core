@@ -50,7 +50,7 @@ class ErrorRenderer
                 $detail .= '<pre><code>' . htmlspecialchars($context->trace, ENT_QUOTES | ENT_HTML5) . '</code></pre>';
             }
 
-            $html = '<!doctype html><html><head><meta charset="utf-8"><title>' . $title . '</title>'
+            $html = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' . $title . '</title>'
                 . '<style>body{font-family:system-ui;padding:24px;color:#111;background:#fafafa}'
                 . '.card{max-width:720px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:16px}'
                 . '.meta{color:#4b5563;font-size:14px;margin-top:12px}'

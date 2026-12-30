@@ -164,6 +164,28 @@ final class ErrorRouteDispatcherTest extends TestCase
         self::assertStringContainsString('401', $response->getContent());
     }
 
+    /** Debug mode shows where a failure came from; a guest who is asked to sign in is no failure. */
+    #[Test]
+    public function a_guest_refused_in_debug_mode_sees_no_trace_and_a_failure_still_shows_one(): void
+    {
+        $routes = $this->createStub(RouteRegistry::class);
+        $routes->method('findByNameTyped')->willReturn(null);
+        $dispatcher = $this->makeDispatcher($routes, debug: true);
+
+        $refused = $dispatcher->dispatchThrowable(new AuthenticationException('Authentication required'), $this->makeHtmlRequest('/account'));
+        $broken = $dispatcher->dispatchThrowable(new \RuntimeException('Boom'), $this->makeHtmlRequest('/account'));
+
+        self::assertNotNull($refused);
+        self::assertNotNull($broken);
+        self::assertSame([401, 500], [$refused->getStatusCode(), $broken->getStatusCode()]);
+        self::assertStringContainsString('Authentication required', $refused->getContent());
+        self::assertStringNotContainsString('<pre>', $refused->getContent());
+        self::assertStringNotContainsString('#0 ', $refused->getContent());
+        self::assertStringContainsString('#0 ', $broken->getContent());
+        // Its words are English, whatever the site speaks: a page says its language.
+        self::assertStringContainsString('<html lang="en">', $refused->getContent());
+    }
+
     #[Test]
     public function a_request_that_failed_inside_session_setup_renders_its_error_page_as_a_guest(): void
     {

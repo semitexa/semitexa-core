@@ -186,7 +186,7 @@ final class ExceptionMapper implements ExceptionResponseMapperInterface
     {
         $title = htmlspecialchars($status->reason(), ENT_QUOTES | ENT_HTML5);
         $message = htmlspecialchars($body['message'] ?? '', ENT_QUOTES | ENT_HTML5);
-        $html = "<!DOCTYPE html><html><head><title>{$title}</title></head>"
+        $html = "<!DOCTYPE html><html lang=\"en\"><head><title>{$title}</title></head>"
             . "<body><h1>{$status->value} {$title}</h1><p>{$message}</p></body></html>";
 
         return HttpResponse::html($html, $status->value);

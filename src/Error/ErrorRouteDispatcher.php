@@ -255,7 +255,9 @@ final class ErrorRouteDispatcher
             debugEnabled: $debugEnabled,
             exceptionClass: $throwable !== null ? get_debug_type($throwable) : null,
             debugMessage: $debugEnabled && $throwable !== null ? $throwable->getMessage() : null,
-            trace: $debugEnabled && $throwable !== null ? $throwable->getTraceAsString() : null,
+            // A guest at a protected page is refused by design: nothing broke, in debug mode either. A trace
+            // there read as a crash, and an agent took the page for broken and made it public.
+            trace: $debugEnabled && $throwable !== null && $status !== HttpStatus::Unauthorized ? $throwable->getTraceAsString() : null,
             originalRouteName: $originalRouteName,
             returnTo: ErrorPageContext::returnToOf($request),
         );
