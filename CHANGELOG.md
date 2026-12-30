@@ -5,6 +5,14 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- `PrivateSoundingPath`: one rule for which public routes are asked why they are public (`/profile`, `/account`, `/admin` and such). `lint:access` and `make:page` ask by it.
+
+### Fixed
+- The built-in 401 page shows no stack trace in debug mode: a guest asked to sign in is no failure. The built-in error pages say they are in English.
+
 ## 2026.12.30.0435 — 2026-12-30
 
 ### Fixed
