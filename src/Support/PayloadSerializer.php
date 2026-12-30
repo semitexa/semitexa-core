@@ -30,7 +30,11 @@ class PayloadSerializer
             $name = $method->getName();
             if (str_starts_with($name, 'get') && strlen($name) > 3 && $method->getNumberOfRequiredParameters() === 0) {
                 $key = lcfirst(substr($name, 3));
-                $data[$key] = self::normalize($method->invoke($dto));
+                $value = $method->invoke($dto);
+                if ($value === null && self::refusesNull($dto, $key)) {
+                    continue;
+                }
+                $data[$key] = self::normalize($value);
             } elseif (self::isBoolAccessor($method, $dto)) {
                 $data[lcfirst(substr($name, 2))] = $method->invoke($dto);
             }
@@ -109,6 +113,17 @@ class PayloadSerializer
         }
 
         return [$method, $method->getParameters()[0]];
+    }
+
+    /**
+     * Nothing is there, and setFoo() takes no null: getFoo() says null of a thing that was never set (the template of a
+     * plain JSON answer). hydrate() could not put it back, and the whole object was lost with it.
+     */
+    private static function refusesNull(object $dto, string $key): bool
+    {
+        $setter = self::resolveSetter($dto, $key);
+
+        return $setter !== false && !$setter[1]->allowsNull();
     }
 
     /**
