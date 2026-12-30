@@ -150,6 +150,7 @@ final class ExceptionMapperTest extends TestCase
         self::assertSame(500, $response->getStatusCode());
         self::assertStringStartsWith('text/html', $response->getHeaders()['Content-Type'] ?? '');
         self::assertStringNotContainsString('Boom', $response->getContent(), 'the internal message stays internal');
+        self::assertStringContainsString('<html lang="en">', $response->getContent(), 'its words are English, and a screen reader is told so');
 
         $text = new Request('GET', '/broken', ['Accept' => 'text/plain'], [], [], [], []);
         $response = (new ExceptionMapper())->map(new \RuntimeException('Boom'), $text, $this->makeMetadata(null));

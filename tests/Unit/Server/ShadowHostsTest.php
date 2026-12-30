@@ -78,6 +78,7 @@ final class ShadowHostsTest extends TestCase
 
         self::assertSame(429, $plain->getStatusCode());
         self::assertStringContainsString('<h1>Too Many Requests</h1>', $plain->getContent());
+        self::assertStringContainsString('<html lang="en">', $plain->getContent());
         self::assertSame('7', $plain->getHeaders()['Retry-After'] ?? null);
         self::assertSame(['basket=3; Path=/'], $plain->getHeaders()['Set-Cookie'] ?? null);
         self::assertArrayNotHasKey('RateLimit-Limit', $plain->getHeaders());

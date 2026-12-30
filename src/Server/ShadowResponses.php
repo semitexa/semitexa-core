@@ -169,7 +169,7 @@ final class ShadowResponses
         if (!isset(self::$pages[$key])) {
             $reason = self::REASONS[$status] ?? ($status < 500 ? 'Bad Request' : 'Internal Server Error');
             self::$pages[$key] = self::appPage($status, $host)
-                ?? '<!DOCTYPE html><html><head><title>' . $status . ' ' . $reason . '</title></head>'
+                ?? '<!DOCTYPE html><html lang="en"><head><title>' . $status . ' ' . $reason . '</title></head>'
                 . '<body><h1>' . $reason . '</h1></body></html>';
         }
 
