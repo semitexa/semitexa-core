@@ -55,7 +55,8 @@ final class InjectedPropertyVisibilityRule implements Rule
             RuleErrorBuilder::message(
                 sprintf(
                     'Cannot inject into %s property $%s. '
-                    . 'Injected properties must be protected. No exceptions.',
+                    . 'Injected properties must be protected. No exceptions, a unit test included: '
+                    . 'createWithDependencies() of semitexa/testing builds the class with your substitutes.',
                     $visibility,
                     $propName,
                 )

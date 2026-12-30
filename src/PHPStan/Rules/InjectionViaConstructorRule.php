@@ -153,7 +153,8 @@ final class InjectionViaConstructorRule implements Rule
                 . 'a body would not run); initialization belongs in '
                 . 'Semitexa\Core\Contract\InitializesAfterInjectionInterface::initialize(). '
                 . 'Constructors are unrestricted on non-container-managed types '
-                . '(DTOs, payloads, resources, value objects).',
+                . '(DTOs, payloads, resources, value objects). '
+                . 'A unit test needs none of this either: createWithDependencies() of semitexa/testing builds the class with your substitutes.',
                 $classReflection->getName(),
             );
 

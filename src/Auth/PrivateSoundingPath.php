@@ -43,7 +43,7 @@ final class PrivateSoundingPath
         }
 
         return sprintf(
-            '%s is public, and "%s" sounds like something for signed-in visitors. If it is, declare #[AsProtectedPayload]: a guest is refused before the handler runs. If it is not, say why: #[AsPublicPayload(…, reason: \'…\')].',
+            '%s is public, and "%s" sounds like something for signed-in visitors. If it is, declare #[AsProtectedPayload]: a guest is refused before the handler runs, and is shown the page named error.401, your sign-in. If it is not, say why: #[AsPublicPayload(…, reason: \'…\')].',
             $path,
             $segment,
         );
