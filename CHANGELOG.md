@@ -13,9 +13,10 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   a namespace that is gone since April and were silent. The container refused most of these when it was built; now you see them before.
 - Two PHPStan rules on responses report again: a handler whose `handle()` returns an `HttpResponse`, and an `HttpResponse` built in
   application code, also where the class is imported under another name, which `lint:responses` does not see.
-- Handlers of one payload and resource run by their `priority`, the highest first, as `routes:show` has always listed them; equal ones
-  run in the order they are found, as before. It was recorded and never used: a handler that said `priority: -100` to come after a
-  package's own could run before it. If you gave a handler a priority, check that this is the order you meant.
+- Handlers of one payload and resource are taken by their `priority`, the highest first, as `routes:show` has always listed them; equal
+  ones keep the order they had. It was recorded and never used: a handler that said `priority: -100` to come after a package's own could
+  run before it. The ones that run in the request run in that order; an `Async` or `Queued` one is handed on at its turn and works later.
+  If you gave a handler a priority, check that this is the order you meant.
 - Inside the server the HTTP client calls `https:/host`, `https:///host` and `HTTPS://host` as the console does: they are `https://host`. The first was called in clear as a host named `https`, and the others were refused.
 
 ## 2026.12.29.1016 — 2026-12-29

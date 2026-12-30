@@ -64,7 +64,8 @@ final class HandlerRegistry
      * Find handlers matching a request class and response class.
      * Matches via subclass hierarchy (responseClass may be a subclass of the handler's resource).
      *
-     * In the order they run: the highest priority first, equal ones as they were registered.
+     * In the order they are taken: the highest priority first. Equal ones stay by their pair of payload and resource,
+     * the pair registered first before the next, and within it as they were registered.
      *
      * @return list<array{class: string, execution: string, transport: ?string, queue: ?string, priority: int, maxRetries?: int, retryDelay?: int}>
      */
