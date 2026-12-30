@@ -38,6 +38,31 @@ use Semitexa\Core\Attribute\Capability;
     ],
     usage: "\$this->validateNotBlank(\$errors, 'name', \$this->name);",
 )]
+#[Capability(
+    id: 'http.client',
+    summary: 'One client for the HTTP calls your code makes: timeouts, retries, the certificate check and what may reach a log are decided once, and FakeHttpClient answers in a test.',
+    useWhen: 'Your code calls an external API over HTTP: a payment provider, a map, exchange rates, a partner.',
+    avoidWhen: 'A package makes that call for you: a language model (llm.providers), an email (mail.outbound), your own events sent to subscribers (webhooks.outbound).',
+    replaces: [
+        'curl_init() or file_get_contents() on a URL, whose hooked form in the server checks no host name of a certificate',
+        'an HTTP library added to composer.json for a few calls',
+    ],
+    usage: <<<'USAGE'
+        use Semitexa\Core\Attribute\InjectAsReadonly;
+        use Semitexa\Core\Http\Client\{FakeHttpClient, HttpCallOptions, HttpClientInterface, HttpResponse, RetryPolicy};
+
+        #[InjectAsReadonly]
+        protected HttpClientInterface $http;
+
+        $response = $this->http->get('https://api.example.com/rates', ['Accept' => 'application/json'],
+            new HttpCallOptions(timeout: 10, retry: RetryPolicy::idempotent(3)));
+        // Every status comes back as a response; HttpTransportException means that none came.
+        $rates = $response->isSuccessful() ? $response->json() : null;
+
+        // In a test, in place of the injected client:
+        $http = (new FakeHttpClient())->when('GET', '#/rates$#', HttpResponse::make(200, '{"EUR":45}'));
+        USAGE,
+)]
 final class Capabilities
 {
 }
