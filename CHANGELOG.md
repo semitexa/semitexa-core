@@ -11,6 +11,10 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - `PrivateSoundingPath`: one rule for which public routes are asked why they are public (`/profile`, `/account`, `/admin` and such). It asks nobody by itself: the releases of `semitexa/authorization` and `semitexa/dev` that need this one use it in `lint:access` and `make:page`.
 - `ai:ask mechanisms` can name the HTTP client (`--id=http.client`), with an example: `HttpClientInterface` for the calls your code makes to an external API, and `FakeHttpClient` in place of it in a test.
 
+### Changed
+- A server beside Redis (`REDIS_HOST`) does not make the table for rate limits, which it never counted in: 8 MB less at rest. `RATE_LIMIT_STORE=table` makes it as before. A server whose `RATE_LIMIT_STORE` or `REDIS_HOST` was changed and that was only reloaded may have no table: each worker then counts alone until `server:restart`, and the log says so.
+- With sealed code (`SEMITEXA_SEALED_CODE=1`) a worker reads Composer's class map again only when the file changed after the server started. It did each time and kept a copy of its own: up to 3 MB for each worker with every package installed.
+
 ### Fixed
 - The built-in 401 page shows no stack trace in debug mode: a guest asked to sign in is no failure. The built-in error pages say they are in English.
 

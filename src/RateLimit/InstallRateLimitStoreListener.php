@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Semitexa\Core\RateLimit;
 
 use Semitexa\Core\Attribute\AsServerLifecycleListener;
+use Semitexa\Core\Log\StaticLoggerBridge;
 use Semitexa\Core\Redis\RedisSharedPool;
 use Semitexa\Core\Server\Lifecycle\ServerLifecycleContext;
 use Semitexa\Core\Server\Lifecycle\ServerLifecycleListenerInterface;
@@ -56,6 +57,10 @@ final class InstallRateLimitStoreListener implements ServerLifecycleListenerInte
 
         $table = $context->bootstrapState?->get(RateLimitStoreChoice::TABLE_STATE_KEY);
         if (!$table instanceof SwooleTableRateLimitStore) {
+            if ($choice->wantsTable()) {
+                StaticLoggerBridge::warning('rate_limit', 'This server was started with another RATE_LIMIT_STORE or REDIS_HOST and has no table for its workers to share: until it is restarted, each worker counts the limits alone.', []);
+            }
+
             return;
         }
         $storage->use($table);

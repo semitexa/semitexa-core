@@ -18,6 +18,7 @@ use Semitexa\Core\Console\Runtime\RuntimePidfile;
 use Semitexa\Core\Request;
 use Semitexa\Core\HttpResponse;
 use Semitexa\Core\Discovery\ClassDiscovery;
+use Semitexa\Core\Discovery\ComposerLoader;
 use Semitexa\Core\Discovery\NamedAttributeDiscovery;
 use Semitexa\Core\Server\Lifecycle\ServerLifecycleContext;
 use Semitexa\Core\Server\Lifecycle\ServerBootstrapState;
@@ -96,6 +97,7 @@ class SwooleBootstrap
     public static function run(): void
     {
         $bootStartedAt = time(); // MasterLoadedFiles: a file touched after this may not be what the master loaded
+        ComposerLoader::catchUp(\Semitexa\Core\Support\ProjectRoot::get()); // so a worker knows whether a dump came after the start
         // Every worker builds its own container: one that cannot build fails the start here, not in
         // a respawn loop of workers (Fable's review of tk-master-loads-no-app-classes). Before the
         // hooks below: a hooked proc_open needs a coroutine.
@@ -188,7 +190,7 @@ class SwooleBootstrap
             // the gate until every lifecycle phase below has run.
             $bootGate->close();
             try {
-                self::syncInheritedComposerAutoloader();
+                ComposerLoader::catchUp(\Semitexa\Core\Support\ProjectRoot::get());
                 Environment::syncEnvFromFiles();
                 $workerEnv = Environment::create();
                 $context = new ServerLifecycleContext(
@@ -487,51 +489,6 @@ class SwooleBootstrap
     }
 
     /**
-     * Sync the inherited Composer ClassLoader with the latest files from vendor/composer.
-     *
-     * The reload command does not rebuild autoload itself; this hook keeps newly-forked workers
-     * aligned with whatever autoload files are already present on disk after a restart or build.
-     */
-    private static function syncInheritedComposerAutoloader(): void
-    {
-        $composerDir = \Semitexa\Core\Support\ProjectRoot::get() . '/vendor/composer';
-        $classMapFile = $composerDir . '/autoload_classmap.php';
-        $psr4File = $composerDir . '/autoload_psr4.php';
-
-        if (!is_file($classMapFile)) {
-            return;
-        }
-
-        try {
-            // `require` returns whatever the file returns — mixed, and an
-            // empty or half-written map file returns `1`. Guarded so a bad
-            // dump-autoload degrades to "no refresh" instead of a TypeError
-            // inside worker startup.
-            $freshClassMap = require $classMapFile;
-            $freshPsr4 = is_file($psr4File) ? require $psr4File : [];
-            // Both are `class/namespace => path(s)` maps; a dumped file that
-            // is neither becomes empty rather than half-applied.
-            $freshClassMap = self::stringMap(is_array($freshClassMap) ? $freshClassMap : []);
-            $freshPsr4 = is_array($freshPsr4) ? Row::keyedByName($freshPsr4) : [];
-
-            foreach (spl_autoload_functions() as $loader) {
-                if (!is_array($loader) || !($loader[0] instanceof \Composer\Autoload\ClassLoader)) {
-                    continue;
-                }
-                /** @var \Composer\Autoload\ClassLoader $classLoader */
-                $classLoader = $loader[0];
-                $classLoader->addClassMap($freshClassMap);
-                foreach ($freshPsr4 as $namespace => $dirs) {
-                    $classLoader->addPsr4($namespace, $dirs);
-                }
-                break;
-            }
-        } catch (\Throwable) {
-            // Autoloader refresh is best-effort; never block worker startup.
-        }
-    }
-
-    /**
      * @throws JsonException
      */
     private static function handleError(
@@ -634,25 +591,6 @@ class SwooleBootstrap
     private static function monotonicSeconds(): float
     {
         return \hrtime(true) / 1_000_000_000;
-    }
-
-    /**
-     * A dumped classmap narrowed to the `class-string => path` shape composer
-     * declares, dropping any entry that is not one.
-     *
-     * @param array<mixed> $map
-     * @return array<string, string>
-     */
-    private static function stringMap(array $map): array
-    {
-        $out = [];
-        foreach ($map as $key => $value) {
-            if (is_string($value)) {
-                $out[(string) $key] = $value;
-            }
-        }
-
-        return $out;
     }
 
     private static function hostHeader(SwooleRequest $request): ?string

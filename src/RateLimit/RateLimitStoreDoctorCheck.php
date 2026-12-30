@@ -45,7 +45,7 @@ final class RateLimitStoreDoctorCheck implements DoctorCheckInterface
             ),
             $redisHost !== '' && $choice->wantsRedis() => DoctorResult::pass('Rate limits count in Redis: they hold across servers.'),
             $choice->wantsTable() => DoctorResult::pass(
-                'Rate limits count in a table this server\'s workers share (RATE_LIMIT_TABLE_SIZE rows); each server counts apart.',
+                'Rate limits count in a table this server\'s workers share (RATE_LIMIT_TABLE_SIZE rows), made when the server starts: after a change of RATE_LIMIT_STORE or REDIS_HOST it takes a server:restart. Each server counts apart.',
             ),
             default => DoctorResult::pass('Rate limits count in the one worker this server runs.'),
         };
