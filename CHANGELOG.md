@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.30.0435 — 2026-12-30
 
 ### Fixed
 - Six PHPStan rules on injection report again, in `ai:verify` too: an injected property that is private or public, one of a scalar type,
