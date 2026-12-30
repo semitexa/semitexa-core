@@ -6,7 +6,14 @@ namespace Semitexa\Core\Tests\Unit\Discovery;
 
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use Semitexa\Core\Attribute\AsPayloadHandler;
+use Semitexa\Core\Discovery\AttributeDiscovery;
+use Semitexa\Core\Discovery\BootDiagnostics;
+use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Discovery\HandlerRegistry;
+use Semitexa\Core\Discovery\RouteRegistry;
+use Semitexa\Core\ModuleRegistry;
+use Semitexa\Core\Tests\Support\StaticState;
 
 /**
  * Direct tests for {@see HandlerRegistry}.
@@ -102,6 +109,40 @@ final class HandlerRegistryTest extends TestCase
         self::assertSame(['App\\Handler\\H1', 'App\\Handler\\H2'], array_column($found, 'class'));
     }
 
+    /** A project's handler that said -100, to come after the package's own, ran first: what it had set was written over. */
+    #[Test]
+    public function they_run_by_priority_and_equal_ones_as_they_were_registered(): void
+    {
+        $registry = new HandlerRegistry();
+        foreach (['After' => -100, 'First' => 0, 'Before' => 10, 'Second' => 0] as $class => $priority) {
+            $registry->register(BasePayload::class, BaseResource::class, self::meta($class, $priority));
+        }
+        $registry->register(LeafPayload::class, LeafResource::class, self::meta('OfTheLeaf', 5));
+
+        self::assertSame(['Before', 'First', 'Second', 'After'], array_column($registry->findHandlers(BasePayload::class, BaseResource::class), 'class'));
+        self::assertSame(['Before', 'OfTheLeaf', 'First', 'Second', 'After'], array_column($registry->findHandlers(LeafPayload::class, LeafResource::class), 'class'), 'also with those of another pair');
+    }
+
+    /** From the attribute to the order: the priority is of use only when discovery hands it on. */
+    #[Test]
+    public function the_priority_a_handler_gives_is_the_one_it_is_taken_by(): void
+    {
+        $diagnostics = StaticState::snapshot(BootDiagnostics::class);
+        try {
+            $discovery = new AttributeDiscovery($this->discoveryOf(LastHandler::class, PlainHandler::class, FirstHandler::class), new ModuleRegistry(), new RouteRegistry());
+            // The route its payload would have: discovery refuses a handler whose payload has none.
+            (new \ReflectionProperty(AttributeDiscovery::class, 'httpRequests'))->setValue($discovery, [BasePayload::class => []]);
+            (new \ReflectionMethod(AttributeDiscovery::class, 'discoverHandlers'))->invoke($discovery, BootDiagnostics::begin());
+        } finally {
+            StaticState::restore($diagnostics);
+        }
+
+        self::assertSame(
+            [FirstHandler::class, PlainHandler::class, LastHandler::class],
+            array_column($discovery->getHandlerRegistry()->findHandlers(BasePayload::class, BaseResource::class), 'class'),
+        );
+    }
+
     #[Test]
     public function handler_metadata_is_retrievable_by_class(): void
     {
@@ -177,6 +218,26 @@ final class HandlerRegistryTest extends TestCase
         );
     }
 
+    /** @param class-string ...$classes */
+    private function discoveryOf(string ...$classes): ClassDiscovery
+    {
+        return new class (array_values($classes)) extends ClassDiscovery {
+            /** @param list<class-string> $classes */
+            public function __construct(private readonly array $classes)
+            {
+            }
+
+            public function initialize(): void
+            {
+            }
+
+            public function findClassesWithAttribute(string $attributeClass): array
+            {
+                return $attributeClass === AsPayloadHandler::class ? $this->classes : [];
+            }
+        };
+    }
+
     private static function registryWith(string $payload, string $resource): HandlerRegistry
     {
         $registry = new HandlerRegistry();
@@ -188,14 +249,14 @@ final class HandlerRegistryTest extends TestCase
     /**
      * @return array{class: string, execution: string, transport: ?string, queue: ?string, priority: int}
      */
-    private static function meta(string $class): array
+    private static function meta(string $class, int $priority = 0): array
     {
         return [
             'class' => $class,
             'execution' => 'sync',
             'transport' => null,
             'queue' => null,
-            'priority' => 0,
+            'priority' => $priority,
         ];
     }
 }
@@ -221,5 +282,20 @@ class LeafResource extends BaseResource
 }
 
 class OtherResource
+{
+}
+
+#[AsPayloadHandler(payload: BasePayload::class, resource: BaseResource::class, priority: -100)]
+final class LastHandler
+{
+}
+
+#[AsPayloadHandler(payload: BasePayload::class, resource: BaseResource::class)]
+final class PlainHandler
+{
+}
+
+#[AsPayloadHandler(payload: BasePayload::class, resource: BaseResource::class, priority: 10)]
+final class FirstHandler
 {
 }
