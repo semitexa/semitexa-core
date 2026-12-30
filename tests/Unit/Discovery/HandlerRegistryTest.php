@@ -102,6 +102,20 @@ final class HandlerRegistryTest extends TestCase
         self::assertSame(['App\\Handler\\H1', 'App\\Handler\\H2'], array_column($found, 'class'));
     }
 
+    /** A project's handler that said -100, to come after the package's own, ran first: what it had set was written over. */
+    #[Test]
+    public function they_run_by_priority_and_equal_ones_as_they_were_registered(): void
+    {
+        $registry = new HandlerRegistry();
+        foreach (['After' => -100, 'First' => 0, 'Before' => 10, 'Second' => 0] as $class => $priority) {
+            $registry->register(BasePayload::class, BaseResource::class, self::meta($class, $priority));
+        }
+        $registry->register(LeafPayload::class, LeafResource::class, self::meta('OfTheLeaf', 5));
+
+        self::assertSame(['Before', 'First', 'Second', 'After'], array_column($registry->findHandlers(BasePayload::class, BaseResource::class), 'class'));
+        self::assertSame(['Before', 'OfTheLeaf', 'First', 'Second', 'After'], array_column($registry->findHandlers(LeafPayload::class, LeafResource::class), 'class'), 'also with those of another pair');
+    }
+
     #[Test]
     public function handler_metadata_is_retrievable_by_class(): void
     {
@@ -188,14 +202,14 @@ final class HandlerRegistryTest extends TestCase
     /**
      * @return array{class: string, execution: string, transport: ?string, queue: ?string, priority: int}
      */
-    private static function meta(string $class): array
+    private static function meta(string $class, int $priority = 0): array
     {
         return [
             'class' => $class,
             'execution' => 'sync',
             'transport' => null,
             'queue' => null,
-            'priority' => 0,
+            'priority' => $priority,
         ];
     }
 }

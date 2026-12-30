@@ -11,6 +11,9 @@ use Semitexa\Core\Queue\HandlerExecution;
  * Marks a class as an HTTP payload (request) handler.
  * Match by (payload, resource): this handler runs for the given Payload and builds the given Resource.
  *
+ * Several handlers of one pair run one after another on one resource, the highest `priority` first (0 when it is not
+ * given): a project's handler of a package's payload says a negative one to change what the package's own handler has
+ * built. Listeners go the other way round, the lowest first.
  *
  * @api
  */
