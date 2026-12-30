@@ -24,6 +24,26 @@ final class PayloadSerializerTest extends TestCase
         self::assertSame(['title' => 'Report', 'count' => 3], PayloadSerializer::toArray($dto));
     }
 
+    /** A getter says null of what was never set, and the setter takes none: the whole object could not be made again. */
+    #[Test]
+    public function what_was_never_set_and_cannot_be_set_to_nothing_is_left_out(): void
+    {
+        $dto = new SerializerUnsetFixture();
+        self::assertSame(['note' => null], PayloadSerializer::toArray($dto), 'a null that can be put back stays: it may stand for one that was taken away');
+
+        $dto->setTemplate('page');
+        $again = PayloadSerializer::hydrate(new SerializerUnsetFixture(), PayloadSerializer::toArray($dto));
+        self::assertSame('page', $again->getTemplate());
+    }
+
+    /** What comes from outside is not made better than it is. */
+    #[Test]
+    public function a_null_where_none_is_taken_is_still_refused(): void
+    {
+        $this->expectException(\TypeError::class);
+        PayloadSerializer::hydrate(new SerializerUnsetFixture(), ['template' => null]);
+    }
+
     #[Test]
     public function backed_enum_and_dates_serialize_to_scalars(): void
     {
@@ -233,4 +253,30 @@ final class SerializerFlagFixture
     public function setPair(bool $pair, string $why): void {}
     public static function isShared(): bool { return true; }
     public function setShared(bool $shared): void {}
+}
+
+final class SerializerUnsetFixture
+{
+    private ?string $template = null;
+    private ?string $note = null;
+
+    public function getTemplate(): ?string
+    {
+        return $this->template;
+    }
+
+    public function setTemplate(string $template): void
+    {
+        $this->template = $template;
+    }
+
+    public function getNote(): ?string
+    {
+        return $this->note;
+    }
+
+    public function setNote(?string $note): void
+    {
+        $this->note = $note;
+    }
 }

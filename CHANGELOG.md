@@ -13,6 +13,8 @@ next release tag. This file is machine-read by `update:changelog` and the OS
   a namespace that is gone since April and were silent. The container refused most of these when it was built; now you see them before.
 - Two PHPStan rules on responses report again: a handler whose `handle()` returns an `HttpResponse`, and an `HttpResponse` built in
   application code, also where the class is imported under another name, which `lint:responses` does not see.
+- An `Async` handler beside an answer with no template (plain JSON) runs. The copy of the answer it gets could not be made, the log said
+  "Async handler failed", and it never ran; a `Queued` one failed in its worker the same way.
 - Handlers of one payload and resource are taken by their `priority`, the highest first, as `routes:show` has always listed them; equal
   ones keep the order they had. It was recorded and never used: a handler that said `priority: -100` to come after a package's own could
   run before it. The ones that run in the request run in that order; an `Async` or `Queued` one is handed on at its turn and works later.
