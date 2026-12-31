@@ -40,7 +40,8 @@ final class NoEvalRule implements Rule
     {
         $file = $node->getNodes();
         $finder = new NodeFinder();
-        $isFactory = static fn (Node $found): bool => $found instanceof Class_ && $found->namespacedName?->toString() === PayloadFactory::class;
+        // isset(): PHPStan's node of a class without a name leaves that property unset.
+        $isFactory = static fn (Node $found): bool => $found instanceof Class_ && isset($found->namespacedName) && $found->namespacedName->toString() === PayloadFactory::class;
         if ($finder->findFirst($file, $isFactory) !== null) {
             return [];
         }
