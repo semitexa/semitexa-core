@@ -460,6 +460,17 @@ final class DiscoveryDiskCacheTest extends TestCase
             self::assertFalse(is_link($this->root . '/var/cache/twig'), $how);
             self::assertSame('not a cache', file_get_contents($elsewhere . '/keep.txt'), $how);
         }
+
+        // The place itself is a link: what it leads to is nobody's cache.
+        rename($site, $elsewhere . '/site');
+        file_put_contents($elsewhere . '/site/twig/keep.php', '<?php');
+        foreach ($clear as $how => $run) {
+            self::assertTrue(symlink($elsewhere . '/site', $site), $how);
+            self::assertSame(0, $run(), $how);
+            clearstatcache();
+            self::assertFalse(is_link($site), $how);
+            self::assertFileExists($elsewhere . '/site/twig/keep.php', $how);
+        }
     }
 
     /**

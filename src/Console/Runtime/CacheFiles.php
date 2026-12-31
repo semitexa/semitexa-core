@@ -32,6 +32,16 @@ final class CacheFiles
         $cleared = [];
         $failed = [];
         foreach (self::PLACES as $place) {
+            // A link for the site's place would lead every name below it elsewhere. One for
+            // var/cache itself is how the project was laid out, by whoever may write in var.
+            if ($place !== self::PLACES[0] && is_link($root . '/' . $place)) {
+                if (@unlink($root . '/' . $place)) {
+                    $cleared[] = $place;
+                } else {
+                    $failed[] = $place;
+                }
+                continue;
+            }
             // A place this user cannot search hides what is in it: is_dir() is false for
             // everything below, so its directories were skipped as absent ("Nothing to clear")
             // and the fallback into the container never ran (review semitexa-core#257).

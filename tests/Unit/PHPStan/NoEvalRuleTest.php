@@ -23,7 +23,7 @@ final class NoEvalRuleTest extends RuleTestCase
     public function text_run_as_code_is_reported_wherever_it_stands(): void
     {
         self::assertSame(
-            [[11, 'semitexa.noEval'], [16, 'semitexa.noEval'], [26, 'semitexa.noEval']],
+            array_map(static fn (int $line): array => [$line, 'semitexa.noEval'], [11, 16, 26, 33, 46]),
             $this->reported(__DIR__ . '/Fixtures/Evals.php'),
         );
     }

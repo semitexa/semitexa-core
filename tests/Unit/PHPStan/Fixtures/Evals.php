@@ -24,3 +24,25 @@ final class Evals
 }
 
 eval('return 1;');
+
+/** No class uses it: a payload part, which the factory of payloads joins. */
+trait EvalsInAPart
+{
+    public function sum(string $expression): mixed
+    {
+        return eval($expression);
+    }
+}
+
+final class UsesAnEval
+{
+    use EvalsForItsUser;
+}
+
+trait EvalsForItsUser
+{
+    public function sum(string $expression): mixed
+    {
+        return eval($expression);
+    }
+}
