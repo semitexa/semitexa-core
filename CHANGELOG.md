@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.31.0130 — 2026-12-31
 
 ### Added
 - `PrivateSoundingPath`: one rule for which public routes are asked why they are public (`/profile`, `/account`, `/admin` and such). It asks nobody by itself: the releases of `semitexa/authorization` and `semitexa/dev` that need this one use it in `lint:access` and `make:page`.
