@@ -5,6 +5,12 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
+## Unreleased
+
+### Added
+- `#[CliOnly]`: a class for a command, a worker or a scheduled job, never for a request. The PHPStan rule `semitexa.cliOnly` reports a class a request may build that draws with imagick, starts a process, calls pcntl, or injects or builds a class with this attribute. The web server gets an image of its own without imagick and pcntl (`semitexa/installer`), and this keeps your code able to run in it. A process a request has to start gets `@phpstan-ignore semitexa.cliOnly` with the reason.
+- `WorkWaits::for('media:work')` tells a worker that starts only when there is work (`WORKER_ON_DEMAND`) that there is some, by a file in `var/run/work`. Without that setting it does nothing.
+
 ## 2026.12.31.0130 — 2026-12-31
 
 ### Added

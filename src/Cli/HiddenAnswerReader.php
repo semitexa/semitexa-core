@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Cli;
 
+use Semitexa\Core\Attribute\CliOnly;
 use Symfony\Component\Console\Exception\RuntimeException;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -21,6 +22,7 @@ use Symfony\Component\Console\Output\OutputInterface;
  *
  * Not yet @api: part of the console-on-payload proof (step S9 decides).
  */
+#[CliOnly]
 final class HiddenAnswerReader
 {
     /** The longest line a terminal hands over whole; one this long may have been cut. */

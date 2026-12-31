@@ -33,6 +33,7 @@ final class ContainerBuildProbe
         // it must not refuse a server whose container builds (Fable's review, core#232).
         $stderr = tempnam(sys_get_temp_dir(), 'semitexa-build-probe-');
         $stderr = $stderr === false ? '/dev/null' : $stderr;
+        // @phpstan-ignore semitexa.cliOnly (the server's own start, before it takes a request)
         $process = proc_open(
             [PHP_BINARY, '-d', 'display_errors=stdout', '-d', 'log_errors=0', '-r', $script],
             [1 => ['pipe', 'w'], 2 => ['file', $stderr, 'w']],

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Console\Runtime;
 
+use Semitexa\Core\Attribute\CliOnly;
 use Semitexa\Core\Environment;
 use Semitexa\Core\Support\ProjectRoot;
 use Symfony\Component\Console\Formatter\OutputFormatter;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Process\Process;
 
+#[CliOnly]
 final class StartRuntimeAction
 {
     public function __construct(private readonly SymfonyStyle $io) {}

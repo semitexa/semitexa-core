@@ -57,6 +57,9 @@ rules:
     - Semitexa\Core\PHPStan\Rules\WorkerServiceConnectionHandleRule
     - Semitexa\Core\PHPStan\Rules\WorkerServiceCallerStateRule
 
+    # --- What a request may do: the web server's image has no imagick and no pcntl.
+    - Semitexa\Core\PHPStan\Rules\CliOnlyRule
+
     # --- Persistence: mappers and the models they map.
     - Semitexa\Core\PHPStan\Rules\NoOpMapperRule
     - Semitexa\Core\PHPStan\Rules\MapperTypeConversionRule
