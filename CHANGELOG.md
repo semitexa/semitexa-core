@@ -14,6 +14,9 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 - When the memory limit of the worker's container ends one of its processes, the log of `worker:run` names the setting to raise, `WORKER_MEMORY_LIMIT` in `.env`. It said only `killed by signal 9`.
 - `WorkWaits::for('media:work')` tells a worker that starts only when there is work (`WORKER_ON_DEMAND`) that there is some, by a file in `var/run/work`. Without that setting it does nothing.
 
+### Changed
+- A server starts faster: the build it tries before the start compiles the code for its workers, not for itself alone. The first page of a new container came after 0.77-1.16 s instead of 0.98-1.46 s, and the site took 5 MB less. Without OPcache (`PHP_OPCACHE=0`) nothing changes. When the container does not build, what the build printed stands right above the refusal.
+
 ## 2026.12.31.0130 — 2026-12-31
 
 ### Added
