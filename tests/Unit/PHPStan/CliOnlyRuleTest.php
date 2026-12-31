@@ -61,6 +61,12 @@ final class CliOnlyRuleTest extends RuleTestCase
         ], $this->reported('TakesAnotherWay'));
     }
 
+    /** Its name is not null but never set, and a read of that is an error: the whole analysis stopped. */
+    public function testAClassWithoutANameIsReadLikeAnyOther(): void
+    {
+        self::assertSame(['26 draws with imagick'], $this->reported('HoldsAClassWithoutAName'));
+    }
+
     /** Else a warm cache keeps saying that a contract marked meanwhile is not. */
     public function testAMarkThatComesOrGoesEndsTheResultCache(): void
     {

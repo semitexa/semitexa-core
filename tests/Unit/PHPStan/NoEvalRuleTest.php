@@ -28,6 +28,13 @@ final class NoEvalRuleTest extends RuleTestCase
         );
     }
 
+    /** Its name is not null but never set, and a read of that is an error: the whole analysis stopped. */
+    #[Test]
+    public function a_class_without_a_name_is_read_like_any_other(): void
+    {
+        self::assertSame([[13, 'semitexa.noEval']], $this->reported(__DIR__ . '/Fixtures/EvalsInAClassWithoutAName.php'));
+    }
+
     /** The one place that has it: were it gone from there, the exception should go too. */
     #[Test]
     public function the_factory_of_payloads_is_the_only_exception(): void

@@ -246,7 +246,8 @@ final class CliOnlyRule implements Rule
             $finder = new NodeFinder();
             $body = $finder->findFirst(
                 $part->getFileName() === null ? [] : $parser->parseFile($part->getFileName()),
-                static fn (Node $node): bool => $node instanceof Node\Stmt\ClassLike && $node->namespacedName?->toString() === $part->getName(),
+                // isset(): PHPStan's node of a class without a name leaves that property unset.
+                static fn (Node $node): bool => $node instanceof Node\Stmt\ClassLike && isset($node->namespacedName) && $node->namespacedName->toString() === $part->getName(),
             );
 
             return $body !== null && $finder->findFirst([$body], self::isTheQuestion(...)) !== null;
