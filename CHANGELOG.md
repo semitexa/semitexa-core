@@ -5,7 +5,7 @@ Changes to `semitexa/core` that a consuming application can notice. Sections are
 next release tag. This file is machine-read by `update:changelog` and the OS
 "What's new" surface — keep entries short and operator-facing.
 
-## Unreleased
+## 2026.12.31.2212 — 2026-12-31
 
 ### Added
 - `cache:clear` and `server:reload` also clear `var/cache/site`, where a site in an image of its own keeps its cache (`docker-compose.site.yml`). `server:reload` no longer follows a link that stands in place of `var/cache/twig`: it emptied the directory the link named. A link in place of `var/cache/site` itself is removed: mount that directory if the cache is to live elsewhere.
