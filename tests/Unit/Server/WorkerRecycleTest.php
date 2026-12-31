@@ -72,8 +72,9 @@ final class WorkerRecycleTest extends TestCase
     public static function swooleLimits(): iterable
     {
         // verify:accept-test-change Swoole gets a limit no worker reaches in place of 0, and one worker is treated as several
-        yield 'several workers' => [10000, 4, 20000];
-        yield 'one worker, which has a manager only while there is a limit' => [10000, 1, 20000];
+        yield 'several workers' => [10000, 4, 2147483647];
+        yield 'one worker, which has a manager only while there is a limit' => [10000, 1, 2147483647];
+        yield 'the largest number an .env can hold' => [PHP_INT_MAX, 1, 2147483647];
         yield 'switched off' => [0, 4, 0];
     }
 

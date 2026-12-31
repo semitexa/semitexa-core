@@ -30,7 +30,8 @@ namespace Semitexa\Core\Server;
  * arrived, so slow routes gain less: on a 200 ms handler the loss fell to a quarter.
  *
  * One worker goes the same way: Swoole keeps a manager for it as long as max_request
- * is set, and it starts another. New connections wait for that one to boot. Eight
+ * is set, and it starts another once the first is gone. New connections wait for that:
+ * the requests still being answered (WorkerExitDrain bounds them), then a boot. Eight
  * clients without a pause lost 38 requests in 16 renewals where Swoole's own lost 116;
  * four that pause lost 2 of 16000 in place of 18.
  *
@@ -38,6 +39,9 @@ namespace Semitexa\Core\Server;
  */
 final class WorkerRecycle
 {
+    /** Swoole adds up to half as much to it, in 32 bits. */
+    private const OUT_OF_REACH = 0x7FFFFFFF;
+
     /** How long a leaving worker gives its clients to go, in milliseconds. */
     public const LEAVE_AFTER_MS = 100;
 
@@ -59,12 +63,13 @@ final class WorkerRecycle
     }
 
     /**
-     * What Swoole gets as its max_request: more than a worker ever serves here. It is not 0,
-     * or Swoole runs a single worker without a manager, and stop() ends the server.
+     * What Swoole gets as its max_request: a number no worker reaches, or it would cut
+     * the clients first. It is not 0, or Swoole runs a single worker without a manager,
+     * and stop() ends the server.
      */
     public static function limitForSwoole(int $maxRequests): int
     {
-        return 2 * $maxRequests;
+        return $maxRequests > 0 ? self::OUT_OF_REACH : 0;
     }
 
     /** A request arrived on this connection: true when its response must end it. */
