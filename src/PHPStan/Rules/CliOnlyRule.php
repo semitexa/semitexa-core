@@ -6,7 +6,9 @@ namespace Semitexa\Core\PHPStan\Rules;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr;
+use PhpParser\NodeFinder;
 use PHPStan\Analyser\Scope;
+use PHPStan\Parser\Parser;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ReflectionProvider;
 use PHPStan\Rules\IdentifierRuleError;
@@ -52,9 +54,13 @@ final class CliOnlyRule implements Rule
     /** @var array<string, bool> class name => whether it asks if pcntl is there */
     private array $asksForPcntl = [];
 
-    /** @param list<string> $notLookedAt parts of class names, with a leading backslash */
+    /**
+     * @param Parser $parser one that leaves the bodies of methods in, also of a file that is not analysed
+     * @param list<string> $notLookedAt parts of class names, with a leading backslash
+     */
     public function __construct(
         private readonly ReflectionProvider $reflectionProvider,
+        private readonly Parser $parser,
         private readonly array $notLookedAt = self::NOT_LOOKED_AT,
     ) {}
 
@@ -227,23 +233,37 @@ final class CliOnlyRule implements Rule
         return $value instanceof Expr\ClassConstFetch && $value->name instanceof Node\Identifier && $value->name->toLowerString() === 'class';
     }
 
-    /** Read in the text: a trait is in another file, whose nodes are not at hand here. */
+    /** Read from the file: a trait is in another one, whose nodes are not at hand here. */
     private function asksForPcntl(?ClassReflection $class): bool
     {
         if ($class === null) {
             return false;
         }
 
-        return $this->asksForPcntl[$class->getName()] ??= array_any([$class, ...$class->getTraits(true)], static function (ClassReflection $part): bool {
-            $lines = $part->getFileName() === null ? [] : (array) file($part->getFileName());
-            $from = (int) $part->getNativeReflection()->getStartLine();
-            $code = '';
-            foreach (\PhpToken::tokenize('<?php ' . implode('', \array_slice($lines, $from - 1, (int) $part->getNativeReflection()->getEndLine() - $from + 1))) as $token) {
-                $code .= $token->isIgnorable() ? '' : $token->text;
-            }
+        return $this->asksForPcntl[$class->getName()] ??= array_any([$class, ...$class->getTraits(true)], function (ClassReflection $part): bool {
+            $finder = new NodeFinder();
+            $body = $finder->findFirst(
+                $part->getFileName() === null ? [] : $this->parser->parseFile($part->getFileName()),
+                static fn (Node $node): bool => $node instanceof Node\Stmt\ClassLike && $node->namespacedName?->toString() === $part->getName(),
+            );
 
-            return preg_match('/\b(?:(?:function_exists|is_callable)\([\'"]pcntl_|extension_loaded\([\'"]pcntl[\'"])/i', $code) === 1;
+            return $body !== null && $finder->findFirst([$body], self::isTheQuestion(...)) !== null;
         });
+    }
+
+    /** extension_loaded('pcntl'), or function_exists() of one of its functions; an alias of either is resolved by the parser. */
+    private static function isTheQuestion(Node $node): bool
+    {
+        if (!$node instanceof Expr\FuncCall || !$node->name instanceof Node\Name) {
+            return false;
+        }
+        $of = ($node->args[0] ?? null) instanceof Node\Arg ? $node->args[0]->value : null;
+
+        return $of instanceof Node\Scalar\String_ && match ($node->name->toLowerString()) {
+            'extension_loaded' => strtolower($of->value) === 'pcntl',
+            'function_exists', 'is_callable' => str_starts_with(strtolower(ltrim($of->value, '\\')), 'pcntl_'),
+            default => false,
+        };
     }
 
     /** The function a node calls, in lower case, or ''. One of the project's own by the same name is another. */

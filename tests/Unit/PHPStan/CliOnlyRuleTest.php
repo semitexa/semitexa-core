@@ -23,7 +23,7 @@ final class CliOnlyRuleTest extends RuleTestCase
 
     protected function getRule(): Rule
     {
-        return new CliOnlyRule($this->createReflectionProvider(), ...($this->notLookedAt === null ? [] : [$this->notLookedAt]));
+        return new CliOnlyRule($this->createReflectionProvider(), self::getContainer()->getService('currentPhpVersionRichParser'), ...($this->notLookedAt === null ? [] : [$this->notLookedAt]));
     }
 
     public function testAClassARequestMayBuildDoesNoWorkOfACommand(): void
@@ -120,7 +120,7 @@ final class CliOnlyRuleTest extends RuleTestCase
 
     public function testMarkedClassesCommandsAndGuardedSignalsAreLeftAlone(): void
     {
-        foreach (['Renderer', 'ChildOfTheRenderer', 'RenderCommand', 'AsksWhetherThereIsPcntl', 'KeepsTheAnswer', 'AsksForTheExtension', 'LeavesTheWorkForAWorker'] as $fixture) {
+        foreach (['Renderer', 'ChildOfTheRenderer', 'RenderCommand', 'AsksWhetherThereIsPcntl', 'KeepsTheAnswer', 'AsksForTheExtension', 'AsksByAnotherName', 'LeavesTheWorkForAWorker'] as $fixture) {
             self::assertSame([], $this->reported($fixture), $fixture);
         }
     }
@@ -128,13 +128,13 @@ final class CliOnlyRuleTest extends RuleTestCase
     /** Its body is in no class of its own, and PHPStan reads it only where both files are analysed. */
     public function testATraitIsReadAsPartOfTheClassThatUsesIt(): void
     {
-        $alone = $this->reported('RendersInARequest');
-        $both = $this->reported('RendersInARequest', 'WaitsForAProcess');
-        self::assertSame(['11 starts a process'], array_values(array_diff($both, $alone)));
-        self::assertCount(\count($alone) + 1, $both);
+        $expected = [...$this->reported('RendersInARequest'), '11 starts a process'];
+        sort($expected, SORT_NATURAL);
+        // verify:accept-test-change one comparison of the whole list, where two of its parts let a doubled report stand for a lost one
+        self::assertSame($expected, $this->reported('RendersInARequest', 'WaitsForAProcess'));
         self::assertSame([], $this->reported('Renderer', 'WaitsForAProcess'), 'a marked class may');
         self::assertSame([], $this->reported('AsksInATrait', 'AlarmsWhereItCan'), 'the trait asks whether pcntl is there');
-        self::assertSame(['12 calls pcntl_alarm(), which the web server does not have'], $this->reported('OnlySaysItAsks'), 'a comment asks nothing');
+        self::assertSame(['13 calls pcntl_alarm(), which the web server does not have'], $this->reported('OnlySaysItAsks'), 'neither a comment nor a message asks');
     }
 
     /** @return list<string> */
