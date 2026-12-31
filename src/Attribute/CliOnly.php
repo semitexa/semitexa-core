@@ -15,9 +15,11 @@ namespace Semitexa\Core\Attribute;
  * reports such work in a class without it, and a class without it that injects
  * or builds one with it.
  *
- * A request that needs the work done leaves it where a worker finds it: an
- * event with `execution: HandlerExecution::Queued`, a scheduled job, or a row
- * a command of yours takes (as `media:work` does).
+ * A request that needs the work done leaves it where a worker finds it: a row
+ * that a scheduled job or a command of yours takes (as `media:work` does), or
+ * an event with `execution: HandlerExecution::Queued`. The event only where
+ * EVENTS_ASYNC=1: with 0, as in `semitexa/essential`, its listener runs in the
+ * web server itself, after the answer.
  *
  * ```php
  * #[AsService]

@@ -149,7 +149,7 @@ final class CliOnlyRuleTest extends RuleTestCase
             $said[] = $error->getLine() . ' ' . strtr($error->getMessage(), [
                 $class . ' ' => '',
                 'is #[CliOnly] and ' => '',
-                ', and nothing keeps a request from building it. Mark the class #[CliOnly] and reach it through a command, a queued listener or a scheduled job.' => '',
+                ', and nothing keeps a request from building it. Mark the class #[CliOnly] and reach it through a command or a scheduled job, or through a queued listener where EVENTS_ASYNC=1 (without it the listener runs in the web server).' => '',
             ]);
         }
 
