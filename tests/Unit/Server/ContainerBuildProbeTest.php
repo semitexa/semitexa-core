@@ -64,12 +64,23 @@ final class ContainerBuildProbeTest extends TestCase
         self::assertSame([0, 'Missing DB_HOST'], $this->probe("<?php\necho 'Missing DB_HOST';\nexit(1);\n", streams: '2>&1 >/dev/null'));
     }
 
+    /** PHP drops its buffers then, and what goes to STDOUT is not above the refusal. */
+    #[Test]
+    public function a_build_that_runs_out_of_memory_says_so_on_stderr(): void
+    {
+        [$code, $said] = $this->probe("<?php\necho 'Building; ';\nini_set('memory_limit', '8M');\nstr_repeat('x', 64 << 20);\n", streams: '2>&1 >/dev/null');
+
+        self::assertSame(0, $code);
+        self::assertStringStartsWith('Building; ', $said);
+        self::assertStringContainsString('Allowed memory size of 8388608 bytes exhausted', $said);
+    }
+
     #[Test]
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
     public function a_build_that_was_ended_is_a_failure_and_a_signal_to_the_server_is_none(): void
     {
-        self::assertSame([0, 'the build was ended by signal 9'], $this->probe("<?php\nposix_kill(getmypid(), SIGKILL);\n"));
+        self::assertSame([0, 'half; the build was ended by signal 9; what it printed is above'], $this->probe("<?php\necho 'half; ';\nposix_kill(getmypid(), SIGKILL);\n"));
         self::assertSame([0, 'the process that built the container was lost'], $this->probe(self::BUILDS, around: 'pcntl_signal(SIGCHLD, SIG_IGN);'));
 
         // `server:reload` during a start: the waiting ends, the build goes on.
@@ -81,7 +92,6 @@ final class ContainerBuildProbeTest extends TestCase
     public function a_build_that_completes_is_no_failure(): void
     {
         self::assertSame([0, 'builds'], $this->probe(self::BUILDS));
-        self::assertSame([0, 'builds'], $this->probe(str_replace('create(): void {}', 'create(): void { echo $notThere, "a notice"; }', self::BUILDS)), 'the workers say it');
 
         // An entrypoint's own job (`job & exec php server.php`) is this process's child too, and may end first.
         self::assertSame([0, 'builds'], $this->probe(str_replace('final class', 'usleep(400000); final class', self::BUILDS), before: 'true & exec '));

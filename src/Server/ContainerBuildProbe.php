@@ -28,19 +28,16 @@ final class ContainerBuildProbe
     {
         // @phpstan-ignore semitexa.cliOnly (the server's own start, before it takes a request)
         $process = new \Swoole\Process(static function () use ($projectRoot): void {
-            // What it prints is told of a build that fails; the workers print it again themselves.
-            ob_start(static function (string $printed, int $phase): string {
-                if (($phase & PHP_OUTPUT_HANDLER_CLEAN) === 0) {
-                    fwrite(STDERR, $printed);
-                }
+            // At once and unbuffered: a build that runs out of memory loses what waits in a buffer.
+            ini_set('display_errors', 'stderr');
+            ini_set('log_errors', '0');
+            ob_start(static function (string $echoed): string { // display_errors moves only PHP's own messages
+                fwrite(STDERR, $echoed);
 
                 return '';
-            });
-            ini_set('display_errors', 'stdout'); // into that buffer
-            ini_set('log_errors', '0');
+            }, 1);
             require $projectRoot . '/vendor/autoload.php';
             \Semitexa\Core\Container\ContainerFactory::create();
-            ob_end_clean();
         }, false, 0, false);
         $pid = $process->start();
         if (!is_int($pid)) {
@@ -57,7 +54,7 @@ final class ContainerBuildProbe
         }
 
         return match (true) {
-            $signal !== 0 => "the build was ended by signal {$signal}",
+            $signal !== 0 => "the build was ended by signal {$signal}; what it printed is above",
             $code !== 0 => "the build exited with code {$code}; what it printed is above",
             default => null,
         };
