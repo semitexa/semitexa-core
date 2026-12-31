@@ -20,6 +20,37 @@ use Swoole\Http\Response as SwooleResponse;
 
 final class SwooleBootstrapTest extends TestCase
 {
+    /** The site's own image switches proc_open() off (disable_functions), and Swoole's DNS functions and its mail() start a helper by it. */
+    #[Test]
+    public function without_proc_open_a_dns_question_is_answered_and_the_start_says_nothing(): void
+    {
+        $script = tempnam(sys_get_temp_dir(), 'semitexa-hooks-');
+        self::assertIsString($script);
+        file_put_contents($script, sprintf(<<<'PHP'
+            <?php
+            require %s;
+            $hooks = (new \ReflectionMethod(\Semitexa\Core\Server\SwooleBootstrap::class, 'hooks'))->invoke(null, function_exists('proc_open'));
+            \Swoole\Runtime::enableCoroutine($hooks);
+            \Swoole\Coroutine\run(static function (): void {
+                try {
+                    echo gettype(checkdnsrr('localhost', 'A')), "\n";
+                } catch (\Throwable $e) {
+                    echo $e::class, ': ', $e->getMessage(), "\n";
+                }
+            });
+            echo ($hooks & SWOOLE_HOOK_TCP) !== 0 && ($hooks & SWOOLE_HOOK_SLEEP) !== 0 ? 'the others are hooked' : 'too few hooks', "\n";
+            PHP, var_export(dirname((string) (new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(), 2) . '/autoload.php', true)));
+        try {
+            exec('php -d disable_functions=proc_open ' . escapeshellarg($script) . ' 2>&1', $said, $exit);
+        } finally {
+            unlink($script);
+        }
+
+        self::assertSame([0, ['boolean', 'the others are hooked']], [$exit, $said]);
+        $all = (new \ReflectionMethod(SwooleBootstrap::class, 'hooks'))->invoke(null, true);
+        self::assertSame(SWOOLE_HOOK_ALL, $all, 'with proc_open() nothing changes');
+    }
+
     /** Whatever a handler before the app throws is answered and logged; uncaught it ended the worker. */
     #[Test]
     public function an_error_before_the_app_is_a_plain_500_unless_the_answer_is_over(): void

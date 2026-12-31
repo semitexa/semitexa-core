@@ -8,6 +8,8 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Added
+- `cache:clear` and `server:reload` also clear `var/cache/site`, where a site in an image of its own keeps its cache (`docker-compose.site.yml`). `server:reload` no longer follows a link that stands in place of `var/cache/twig`: it emptied the directory the link named. A link in place of `var/cache/site` itself is removed: mount that directory if the cache is to live elsewhere.
+- The PHPStan rule `semitexa.noEval` reports `eval()`, in what a request runs and in commands. `bin/semitexa ai:verify` runs it with the others. Your own code that has one gets `@phpstan-ignore semitexa.noEval` with the reason, or loses it.
 - `#[CliOnly]`: a class for a command, a worker or a scheduled job, never for a request. The PHPStan rule `semitexa.cliOnly` reports a class a request may build that draws with imagick, starts a process, calls pcntl, or injects or builds a class with this attribute. The web server gets an image of its own without imagick and pcntl (`semitexa/installer`), and this keeps your code able to run in it. A queued listener runs in the web server where no worker reads its transport (`in-memory`, what `EVENTS_ASYNC=0` gives), so there such work belongs to a scheduled job. A process a request has to start gets `@phpstan-ignore semitexa.cliOnly` with the reason.
 - When the memory limit of the worker's container ends one of its processes, the log of `worker:run` names the setting to raise, `WORKER_MEMORY_LIMIT` in `.env`. It said only `killed by signal 9`.
 - `WorkWaits::for('media:work')` tells a worker that starts only when there is work (`WORKER_ON_DEMAND`) that there is some, by a file in `var/run/work`. Without that setting it does nothing.

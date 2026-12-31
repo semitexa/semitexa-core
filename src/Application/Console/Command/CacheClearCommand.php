@@ -12,6 +12,7 @@ use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Semitexa\Core\Console\Runtime\CacheFiles;
 use Semitexa\Core\Console\Runtime\ReloadRuntimeAction;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Process\Process;
@@ -55,7 +56,7 @@ class CacheClearCommand extends BaseCommand
      * checks that against the sources on every boot, so nothing has to clear it for an edit to
      * show; clearing it is the way to make the next boot read every file again regardless.
      */
-    private const CACHE_DIRS = ['twig', 'discovery'];
+    private const CACHE_NAMES = ['twig', 'discovery', 'resource-metadata.php'];
 
     protected function configure(): void
     {
@@ -76,58 +77,8 @@ class CacheClearCommand extends BaseCommand
             return $this->runViaDocker($io, $root, $input);
         }
 
-        $baseDir = $root . '/var/cache';
-        $twigOnly = (bool) $input->getOption('twig');
-
-        $dirsToClear = $twigOnly ? ['twig'] : self::CACHE_DIRS;
-        $cleared = [];
-        $failed = [];
-
-        // A var/cache this user cannot search hides what is in it: is_dir() is false for
-        // everything below, so its directories were skipped as absent ("Nothing to clear")
-        // and the fallback into the container never ran (review semitexa-core#257).
-        $unsearchable = is_dir($baseDir) && !$this->canSearch($baseDir);
-        if ($unsearchable) {
-            foreach ($dirsToClear as $subDir) {
-                $failed[] = 'var/cache/' . $subDir;
-            }
-            $dirsToClear = [];
-        }
-
-        foreach ($dirsToClear as $subDir) {
-            $path = $baseDir . '/' . $subDir;
-            // is_dir() follows a link: a cache directory that is one would have the files of
-            // its target deleted. The link is what sits in var/cache, so the link is removed.
-            if (is_link($path)) {
-                if (@unlink($path)) {
-                    $cleared[] = 'var/cache/' . $subDir;
-                } else {
-                    $failed[] = 'var/cache/' . $subDir;
-                }
-                continue;
-            }
-            if (!is_dir($path)) {
-                continue;
-            }
-            if ($this->removeDirectoryContents($path)) {
-                $cleared[] = 'var/cache/' . $subDir;
-            } else {
-                $failed[] = 'var/cache/' . $subDir;
-            }
-        }
-
-        if (!$twigOnly && $unsearchable) {
-            $failed[] = 'var/cache/resource-metadata.php';
-        } elseif (!$twigOnly) {
-            $resourceMetadata = $baseDir . '/resource-metadata.php';
-            if (is_file($resourceMetadata)) {
-                if (@unlink($resourceMetadata)) {
-                    $cleared[] = 'var/cache/resource-metadata.php';
-                } else {
-                    $failed[] = 'var/cache/resource-metadata.php';
-                }
-            }
-        }
+        $names = $input->getOption('twig') ? ['twig'] : self::CACHE_NAMES;
+        ['cleared' => $cleared, 'failed' => $failed] = CacheFiles::clear($root, $names, $this->canSearch(...));
 
         if ($failed !== [] && $this->canRunViaDocker($root)) {
             $io->note('Could not clear from host (permission denied). Running inside Docker container...');
@@ -236,53 +187,4 @@ class CacheClearCommand extends BaseCommand
         return $process->isSuccessful();
     }
 
-
-    /**
-     * Remove all contents of a directory (files and subdirs). Directory itself is kept.
-     */
-    private function removeDirectoryContents(string $path): bool
-    {
-        if (!is_dir($path) || !is_readable($path)) {
-            return false;
-        }
-        $ok = true;
-        $items = @scandir($path);
-        if ($items === false) {
-            return false;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $full = $path . '/' . $item;
-            if (!is_link($full) && is_dir($full)) {
-                $ok = $this->removeDirectoryRecursive($full) && $ok;
-            } else {
-                $ok = @unlink($full) && $ok;
-            }
-        }
-        return $ok;
-    }
-
-    private function removeDirectoryRecursive(string $path): bool
-    {
-        if (!is_dir($path)) {
-            return true;
-        }
-        $items = @scandir($path);
-        if ($items === false) {
-            return false;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $full = $path . '/' . $item;
-            if (!is_link($full) && is_dir($full)) {
-                $this->removeDirectoryRecursive($full);
-            }
-            @unlink($full);
-        }
-        return @rmdir($path);
-    }
 }

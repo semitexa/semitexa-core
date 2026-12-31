@@ -8,11 +8,15 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use Semitexa\Core\Application\Console\Command\CacheClearCommand;
+use Semitexa\Core\Console\Runtime\ClearCacheAction;
 use Semitexa\Core\Discovery\BootDiagnostics;
 use Semitexa\Core\Discovery\ClassDiscovery;
 use Semitexa\Core\Discovery\DiscoveryCacheStore;
 use Semitexa\Core\Discovery\DiscoveryFileIndex;
 use Semitexa\Core\Support\ProjectRoot;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Console\Tester\CommandTester;
 
 /**
@@ -423,6 +427,50 @@ final class DiscoveryDiskCacheTest extends TestCase
         self::assertSame('not a cache', file_get_contents($elsewhere . '/keep.txt'), 'cache:clear emptied the directory the link points at');
         self::assertFalse(is_link($directory), 'the link is what was in var/cache, so the link is what goes');
         self::assertFileDoesNotExist($directory);
+    }
+
+    /** docker-compose.site.yml gives the site var/cache/site as its var/cache; a container has that directory mounted. */
+    #[Test]
+    public function every_way_to_clear_empties_the_cache_the_site_keeps_apart(): void
+    {
+        $elsewhere = $this->root . '/elsewhere';
+        mkdir($elsewhere);
+        file_put_contents($elsewhere . '/keep.txt', 'not a cache');
+        $site = $this->root . '/var/cache/site';
+        $clear = [
+            'cache:clear' => static fn (): int => (new CommandTester(new CacheClearCommand()))->execute(['--no-reload' => true]),
+            'cache:clear --twig' => static fn (): int => (new CommandTester(new CacheClearCommand()))->execute(['--no-reload' => true, '--twig' => true]),
+            'server:reload' => static fn (): int => (int) !(new ClearCacheAction(new SymfonyStyle(new ArrayInput([]), new NullOutput())))->execute(),
+        ];
+        foreach ($clear as $how => $run) {
+            foreach (['/twig/profile', '/discovery/context'] as $directory) {
+                is_dir($site . $directory) || mkdir($site . $directory, 0o755, true);
+                file_put_contents($site . $directory . '/a.php', '<?php');
+            }
+            file_put_contents($site . '/resource-metadata.php', '<?php');
+            // A page with a hole left a link where a command removes files.
+            self::assertTrue(symlink($elsewhere, $this->root . '/var/cache/twig'), $how);
+
+            self::assertSame(0, $run(), $how);
+            clearstatcache();
+
+            self::assertSame(['.', '..'], scandir($site . '/twig'), $how);
+            self::assertSame($how !== 'cache:clear', is_file($site . '/discovery/context/a.php'), $how);
+            self::assertSame($how !== 'cache:clear', is_file($site . '/resource-metadata.php'), $how);
+            self::assertFalse(is_link($this->root . '/var/cache/twig'), $how);
+            self::assertSame('not a cache', file_get_contents($elsewhere . '/keep.txt'), $how);
+        }
+
+        // The place itself is a link: what it leads to is nobody's cache.
+        rename($site, $elsewhere . '/site');
+        file_put_contents($elsewhere . '/site/twig/keep.php', '<?php');
+        foreach ($clear as $how => $run) {
+            self::assertTrue(symlink($elsewhere . '/site', $site), $how);
+            self::assertSame(0, $run(), $how);
+            clearstatcache();
+            self::assertFalse(is_link($site), $how);
+            self::assertFileExists($elsewhere . '/site/twig/keep.php', $how);
+        }
     }
 
     /**

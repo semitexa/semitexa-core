@@ -12,8 +12,6 @@ use Symfony\Component\Process\Process;
 #[CliOnly]
 final class ClearCacheAction
 {
-    private const CACHE_DIRS = ['twig'];
-
     public function __construct(private readonly SymfonyStyle $io) {}
 
     public function execute(): bool
@@ -21,21 +19,7 @@ final class ClearCacheAction
         $this->io->text('<info>[prepare]</info> Clearing application cache...');
 
         $root = ProjectRoot::get();
-        $baseDir = $root . '/var/cache';
-        $cleared = [];
-        $failed = [];
-
-        foreach (self::CACHE_DIRS as $subDir) {
-            $path = $baseDir . '/' . $subDir;
-            if (!is_dir($path)) {
-                continue;
-            }
-            if ($this->removeDirectoryContents($path)) {
-                $cleared[] = 'var/cache/' . $subDir;
-            } else {
-                $failed[] = $subDir;
-            }
-        }
+        ['cleared' => $cleared, 'failed' => $failed] = CacheFiles::clear($root, ['twig']);
 
         // If host permissions failed, try via Docker
         if ($failed !== [] && $this->canRunViaDocker($root)) {
@@ -65,61 +49,6 @@ final class ClearCacheAction
         }
 
         return true; // cache clear is best-effort, never blocks lifecycle
-    }
-
-    private function removeDirectoryContents(string $path): bool
-    {
-        if (!is_dir($path) || !is_readable($path)) {
-            return false;
-        }
-        $ok = true;
-        $items = @scandir($path);
-        if ($items === false) {
-            return false;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $full = $path . '/' . $item;
-            if (is_link($full) || is_file($full)) {
-                $ok = @unlink($full) && $ok;
-                continue;
-            }
-            if (is_dir($full)) {
-                $ok = $this->removeDirectoryRecursive($full) && $ok;
-                continue;
-            }
-            $ok = @unlink($full) && $ok;
-        }
-        return $ok;
-    }
-
-    private function removeDirectoryRecursive(string $path): bool
-    {
-        if (!is_dir($path)) {
-            return true;
-        }
-        $items = @scandir($path);
-        if ($items === false) {
-            return false;
-        }
-        foreach ($items as $item) {
-            if ($item === '.' || $item === '..') {
-                continue;
-            }
-            $full = $path . '/' . $item;
-            if (is_link($full) || is_file($full)) {
-                @unlink($full);
-                continue;
-            }
-            if (is_dir($full)) {
-                $this->removeDirectoryRecursive($full);
-                continue;
-            }
-            @unlink($full);
-        }
-        return @rmdir($path);
     }
 
     private function canRunViaDocker(string $root): bool
