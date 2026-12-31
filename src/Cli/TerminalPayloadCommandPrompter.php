@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Cli;
 
+use Semitexa\Core\Attribute\CliOnly;
 use Symfony\Component\Console\Helper\QuestionHelper;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\ConsoleSectionOutput;
@@ -25,6 +26,7 @@ use Symfony\Component\Console\Question\Question;
  *
  * Not yet @api: part of the console-on-payload proof (step S9 decides).
  */
+#[CliOnly]
 final class TerminalPayloadCommandPrompter implements PayloadCommandPrompter
 {
     public function __construct(

@@ -256,6 +256,7 @@ final class WritableDirectory
 
             return $type !== 0o140000;
         }
+        // @phpstan-ignore semitexa.cliOnly (the server's own start, before it takes a request, and system:doctor)
         $process = @proc_open(['/bin/sh', '-c', self::OPEN_READ_WRITE, $path], [], $pipes);
 
         return is_resource($process) && proc_close($process) === 0;

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Queue;
 
+use Semitexa\Core\Attribute\CliOnly;
+
 /**
  * Runs every worker process as a child forked from this one, which has the
  * framework loaded already. Five `php bin/semitexa <role>` processes each
@@ -26,6 +28,7 @@ namespace Semitexa\Core\Queue;
  * (worker:run replaces itself); and a role started again while a loaded file
  * has changed is said, once for each set of changes.
  */
+#[CliOnly]
 final class WorkerSupervisor
 {
     /** @var array<int, int> pid => index in $slots */

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Semitexa\Core\Console\Runtime;
 
+use Semitexa\Core\Attribute\CliOnly;
 use Semitexa\Core\Support\ProjectRoot;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Process\Process;
 
+#[CliOnly]
 final class ClearCacheAction
 {
     private const CACHE_DIRS = ['twig'];

@@ -57,6 +57,9 @@ rules:
     - Semitexa\Core\PHPStan\Rules\WorkerServiceConnectionHandleRule
     - Semitexa\Core\PHPStan\Rules\WorkerServiceCallerStateRule
 
+    # --- What a request may do: the web server's image has no imagick and no pcntl.
+    - Semitexa\Core\PHPStan\Rules\CliOnlyRule
+
     # --- Persistence: mappers and the models they map.
     - Semitexa\Core\PHPStan\Rules\NoOpMapperRule
     - Semitexa\Core\PHPStan\Rules\MapperTypeConversionRule
@@ -73,3 +76,12 @@ rules:
     # --- The stability contract (docs: get-started/stability).
     - Semitexa\Core\PHPStan\Rules\DeprecatedApiRule
     - Semitexa\Core\PHPStan\Rules\DeprecatedApiTraitRule
+
+services:
+    # What cliOnly says of a class depends on the marks of other files.
+    -
+        class: Semitexa\Core\PHPStan\Rules\CliOnlyCacheKey
+        arguments:
+            analysedPaths: %analysedPaths%
+        tags:
+            - phpstan.resultCacheMetaExtension
