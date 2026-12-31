@@ -152,7 +152,7 @@ class SwooleBootstrap
         // reports on is the worker's own last few seconds and must not be shared.
         $drainReporter = new WorkerExitDrainReporter();
         $servedConnections = new ServedConnections();
-        $workerRecycle = new WorkerRecycle($env->swooleMaxRequest, $env->swooleWorkerNum);
+        $workerRecycle = new WorkerRecycle($env->swooleMaxRequest);
         $drain = new WorkerExitDrain(WorkerExitDrainPolicy::forMaxWaitTime(ServerConfigurator::maxWaitSeconds()), $drainReporter, $servedConnections);
 
         $corsHandler = new CorsHandler($env);
