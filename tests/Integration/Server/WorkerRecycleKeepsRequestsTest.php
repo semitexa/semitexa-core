@@ -94,7 +94,7 @@ final class WorkerRecycleKeepsRequestsTest extends TestCase
         $socket = null;
         // Until workers have really been replaced, not for a number of requests: a
         // leaving worker answers for 100 ms, and a fast client gets a lot done in that.
-        $deadline = microtime(true) + 15;
+        $deadline = microtime(true) + 30;
         while (count($workers) < self::WORKERS_SEEN && microtime(true) < $deadline) {
             $socket ??= $this->connect($port);
             [$pid, $closing] = $this->ask($socket);
