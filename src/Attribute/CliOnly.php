@@ -17,8 +17,9 @@ namespace Semitexa\Core\Attribute;
  *
  * A request that needs the work done leaves it where a worker finds it: a row
  * that a scheduled job or a command of yours takes (as `media:work` does), or
- * an event with `execution: HandlerExecution::Queued`. The event only where
- * EVENTS_ASYNC=1: with 0, as in `semitexa/essential`, its listener runs in the
+ * an event with `execution: HandlerExecution::Queued`. The event only with a
+ * transport a worker reads (`nats`, `database`): with `in-memory`, which is
+ * what EVENTS_ASYNC=0 gives (`semitexa/essential`), its listener runs in the
  * web server itself, after the answer.
  *
  * ```php
