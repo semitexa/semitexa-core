@@ -54,6 +54,13 @@ final class ContainerBuildProbeTest extends TestCase
         );
     }
 
+    /** Review, core#380: `echo` writes to STDOUT, which a host may keep elsewhere than the refusal. */
+    #[Test]
+    public function what_a_failed_build_echoes_is_on_stderr_too(): void
+    {
+        self::assertSame([0, 'Missing DB_HOST'], $this->probe("<?php\necho 'Missing DB_HOST';\nexit(1);\n", streams: '2>&1 >/dev/null'));
+    }
+
     #[Test]
     public function a_build_that_completes_is_no_failure(): void
     {
@@ -116,25 +123,26 @@ final class ContainerBuildProbeTest extends TestCase
     /**
      * @param list<string> $options of php
      * @param string $around said before the build and after it
+     * @param string $streams what the shell reads of them
      *
      * @return array{int, string}
      */
-    private function probe(string $autoload, array $options = [], string $before = '', string $around = ''): array
+    private function probe(string $autoload, array $options = [], string $before = '', string $around = '', string $streams = '2>&1'): array
     {
         file_put_contents($this->root . '/vendor/autoload.php', $autoload);
 
         return self::php($around . 'require ' . var_export(\dirname(__DIR__, 3) . '/src/Server/ContainerBuildProbe.php', true) . ';'
-            . 'echo \Semitexa\Core\Server\ContainerBuildProbe::failure(' . var_export($this->root, true) . ') ?? "builds";' . $around, $before, $options);
+            . 'echo \Semitexa\Core\Server\ContainerBuildProbe::failure(' . var_export($this->root, true) . ') ?? "builds";' . $around, $before, $options, $streams);
     }
 
     /**
      * @param list<string> $options of php
      *
-     * @return array{int, string} the exit code and what was printed, STDERR included
+     * @return array{int, string} the exit code and what was printed, STDERR included unless $streams says otherwise
      */
-    private static function php(string $code, string $before = '', array $options = self::NO_PROGRAMS): array
+    private static function php(string $code, string $before = '', array $options = self::NO_PROGRAMS, string $streams = '2>&1'): array
     {
-        exec($before . implode(' ', array_map(escapeshellarg(...), [PHP_BINARY, ...$options, '-r', $code])) . ' 2>&1', $lines, $exit);
+        exec($before . implode(' ', array_map(escapeshellarg(...), [PHP_BINARY, ...$options, '-r', $code])) . ' ' . $streams, $lines, $exit);
 
         return [$exit, implode("\n", $lines)];
     }

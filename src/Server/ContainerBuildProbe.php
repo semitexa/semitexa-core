@@ -30,6 +30,11 @@ final class ContainerBuildProbe
         $process = new \Swoole\Process(static function () use ($projectRoot): void {
             ini_set('display_errors', 'stderr');
             ini_set('log_errors', '0');
+            ob_start(static function (string $echoed): string { // display_errors moves only PHP's own messages
+                fwrite(STDERR, $echoed);
+
+                return '';
+            }, 1);
             require $projectRoot . '/vendor/autoload.php';
             \Semitexa\Core\Container\ContainerFactory::create();
         }, false, 0, false);
