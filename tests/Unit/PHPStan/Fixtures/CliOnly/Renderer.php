@@ -11,6 +11,10 @@ use Semitexa\Core\Attribute\SatisfiesServiceContract;
 #[SatisfiesServiceContract(of: MarkedContract::class)]
 class Renderer implements MarkedContract
 {
+    use WaitsForAProcess;
+
+    public const KEY = 'renderer';
+
     public function draw(string $file): string
     {
         $image = new \Imagick($file);

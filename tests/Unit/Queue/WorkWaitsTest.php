@@ -7,16 +7,23 @@ namespace Semitexa\Core\Tests\Unit\Queue;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Semitexa\Core\Queue\WorkWaits;
+use Semitexa\Core\Support\EnvFileCache;
 use Semitexa\Core\Support\ProjectRoot;
+use Semitexa\Core\Tests\Support\StaticState;
 
 final class WorkWaitsTest extends TestCase
 {
     private string $tmp = '';
     private string $cwd = '';
     private string|false $setting = false;
+    /** @var list<array{class: class-string, values: array<string, mixed>}> */
+    private array $statics = [];
 
     protected function setUp(): void
     {
+        $this->statics = [StaticState::snapshot(EnvFileCache::class), StaticState::snapshot(ProjectRoot::class)];
+        // What the process does not set is looked up in the project's env files.
+        (new \ReflectionProperty(EnvFileCache::class, 'values'))->setValue(null, []);
         $this->setting = getenv('WORKER_ON_DEMAND');
         $this->cwd = (string) getcwd();
         $this->tmp = sys_get_temp_dir() . '/semitexa-work-waits-' . bin2hex(random_bytes(6));
@@ -30,7 +37,7 @@ final class WorkWaitsTest extends TestCase
     {
         putenv($this->setting === false ? 'WORKER_ON_DEMAND' : "WORKER_ON_DEMAND={$this->setting}");
         chdir($this->cwd);
-        ProjectRoot::reset();
+        array_map(StaticState::restore(...), $this->statics);
         exec('rm -rf ' . escapeshellarg($this->tmp));
     }
 
