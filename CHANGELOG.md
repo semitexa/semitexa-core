@@ -9,6 +9,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Added
 - `#[CliOnly]`: a class for a command, a worker or a scheduled job, never for a request. The PHPStan rule `semitexa.cliOnly` reports a class a request may build that draws with imagick, starts a process, calls pcntl, or injects or builds a class with this attribute. The web server gets an image of its own without imagick and pcntl (`semitexa/installer`), and this keeps your code able to run in it. A queued listener runs in the web server where no worker reads its transport (`in-memory`, what `EVENTS_ASYNC=0` gives), so there such work belongs to a scheduled job. A process a request has to start gets `@phpstan-ignore semitexa.cliOnly` with the reason.
+- When the memory limit of the worker's container ends one of its processes, the log of `worker:run` names the setting to raise, `WORKER_MEMORY_LIMIT` in `.env`. It said only `killed by signal 9`.
 - `WorkWaits::for('media:work')` tells a worker that starts only when there is work (`WORKER_ON_DEMAND`) that there is some, by a file in `var/run/work`. Without that setting it does nothing.
 
 ## 2026.12.31.0130 — 2026-12-31

@@ -103,7 +103,10 @@ if ($mode === 'supervisor') {
 
     $held = getenv('WK_SOCKET') === '1' ? stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0) : null;
 
-    $supervisor = new WorkerSupervisor($role, $say, $changed, $fork);
+    $counter = (string) getenv('WK_MEMORY_KILLS');
+    $memoryKills = $counter === '' ? null : static fn (): int => (int) file_get_contents($counter);
+
+    $supervisor = new WorkerSupervisor($role, $say, $changed, $fork, $memoryKills);
     $code = $supervisor->supervise(WorkerRunCommand::processes($lines, $say));
     if ($supervisor->reloadAsked()) {
         WorkerRunCommand::replaceThisProcess();
