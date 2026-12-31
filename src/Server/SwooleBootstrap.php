@@ -100,7 +100,7 @@ class SwooleBootstrap
         ComposerLoader::catchUp(\Semitexa\Core\Support\ProjectRoot::get()); // so a worker knows whether a dump came after the start
         // Every worker builds its own container: one that cannot build fails the start here, not in
         // a respawn loop of workers (Fable's review of tk-master-loads-no-app-classes). Before the
-        // hooks below: a hooked proc_open needs a coroutine.
+        // server below: Swoole forks nothing once coroutines run.
         $buildFailure = ContainerBuildProbe::failure(\Semitexa\Core\Support\ProjectRoot::get());
         if ($buildFailure !== null) {
             fwrite(STDERR, "The container does not build, so no worker could start:\n{$buildFailure}\n");
