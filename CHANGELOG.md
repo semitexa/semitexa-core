@@ -16,6 +16,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 
 ### Changed
 - A server starts faster: the build it tries before the start compiles the code for its workers, not for itself alone. The first page of a new container came after 0.77-1.16 s instead of 0.98-1.46 s, and the site took 5 MB less. Without OPcache (`PHP_OPCACHE=0`) nothing changes. When the container does not build, what the build printed stands right above the refusal.
+- A server with one worker (`SWOOLE_WORKER_NUM=1`, the default of `semitexa/essential`) renews it as one with several does: it tells its clients to reconnect before it leaves. Swoole cut every request on its way each time, after `SWOOLE_MAX_REQUEST` requests. With eight clients at once a third of those losses is left, with visitors who pause about a tenth. Live pages still reconnect, and new requests wait a moment for the next worker.
 
 ## 2026.12.31.0130 — 2026-12-31
 

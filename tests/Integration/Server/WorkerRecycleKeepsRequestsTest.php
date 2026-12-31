@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Integration\Server;
 
 use Composer\Autoload\ClassLoader;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,11 +22,11 @@ final class WorkerRecycleKeepsRequestsTest extends TestCase
     private const SERVER = <<<'PHP'
         <?php
         require $argv[1];
-        [, , $port, $dir, $maxRequests] = $argv;
+        [, , $port, $dir, $maxRequests, $workers] = $argv;
         Swoole\Runtime::enableCoroutine(SWOOLE_HOOK_ALL);
-        $recycle = new Semitexa\Core\Server\WorkerRecycle((int) $maxRequests, 2);
+        $recycle = new Semitexa\Core\Server\WorkerRecycle((int) $maxRequests);
         $server = new Swoole\Http\Server('127.0.0.1', (int) $port, SWOOLE_BASE);
-        $server->set(['worker_num' => 2, 'max_request' => 0, 'reload_async' => true, 'max_wait_time' => 3,
+        $server->set(['worker_num' => (int) $workers, 'max_request' => Semitexa\Core\Server\WorkerRecycle::limitForSwoole((int) $maxRequests), 'reload_async' => true, 'max_wait_time' => 3,
             'log_file' => $dir . '/swoole.log', 'enable_coroutine' => true]);
         // Wired as SwooleBootstrap wires them.
         $connections = new Semitexa\Core\Server\ServedConnections();
@@ -80,10 +81,13 @@ final class WorkerRecycleKeepsRequestsTest extends TestCase
         $this->stopServer();
     }
 
+    /** Of one worker, the default of semitexa/essential, too: another is started in its place. */
     #[Test]
-    public function a_recycle_almost_never_costs_a_request(): void
+    #[TestWith([2])]
+    #[TestWith([1])]
+    public function a_recycle_almost_never_costs_a_request(int $serving): void
     {
-        $port = $this->startServer(maxRequests: 30);
+        $port = $this->startServer(maxRequests: 30, workers: $serving);
 
         $lost = 0;
         $workers = [];
@@ -175,7 +179,7 @@ final class WorkerRecycleKeepsRequestsTest extends TestCase
         return [$body, stripos($reply, "connection: close\r\n") !== false];
     }
 
-    private function startServer(int $maxRequests): int
+    private function startServer(int $maxRequests, int $workers = 2): int
     {
         $this->dir = sys_get_temp_dir() . '/semitexa-recycle-' . bin2hex(random_bytes(4));
         mkdir($this->dir);
@@ -187,7 +191,7 @@ final class WorkerRecycleKeepsRequestsTest extends TestCase
         file_put_contents($this->dir . '/server.php', self::SERVER);
         $autoload = dirname((string) (new \ReflectionClass(ClassLoader::class))->getFileName(), 2) . '/autoload.php';
         $process = proc_open(
-            [PHP_BINARY, $this->dir . '/server.php', $autoload, (string) $port, $this->dir, (string) $maxRequests],
+            [PHP_BINARY, $this->dir . '/server.php', $autoload, (string) $port, $this->dir, (string) $maxRequests, (string) $workers],
             [0 => ['pipe', 'r'], 1 => ['file', $this->dir . '/stdout', 'w'], 2 => ['file', $this->dir . '/stderr', 'w']],
             $pipes,
         );

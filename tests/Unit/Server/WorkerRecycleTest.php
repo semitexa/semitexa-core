@@ -17,26 +17,10 @@ use Semitexa\Core\Server\WorkerRecycle;
  */
 final class WorkerRecycleTest extends TestCase
 {
-    /** @return iterable<string, array{int, int, bool}> */
-    public static function settings(): iterable
-    {
-        yield 'several workers' => [10000, 4, true];
-        yield 'one worker: stop() would end the server' => [10000, 1, false];
-        yield 'recycling switched off' => [0, 4, false];
-    }
-
     #[Test]
-    #[DataProvider('settings')]
-    public function it_recycles_only_where_a_replacement_exists(int $maxRequests, int $workers, bool $expected): void
+    public function switched_off_it_touches_nothing(): void
     {
-        self::assertSame($expected, WorkerRecycle::manages($maxRequests, $workers));
-        self::assertSame($expected, (new WorkerRecycle($maxRequests, $workers))->isActive());
-    }
-
-    #[Test]
-    public function left_to_swoole_it_touches_nothing(): void
-    {
-        $recycle = new WorkerRecycle(1, 1);
+        $recycle = new WorkerRecycle(0);
 
         self::assertFalse($recycle->arrived(1));
         self::assertFalse($recycle->arrived(1));
@@ -46,7 +30,7 @@ final class WorkerRecycleTest extends TestCase
     #[Test]
     public function a_connection_ends_after_a_tenth_of_the_limit(): void
     {
-        $recycle = new WorkerRecycle(1000, 4);
+        $recycle = new WorkerRecycle(1000);
 
         for ($i = 1; $i < 100; $i++) {
             self::assertFalse($recycle->arrived(7), "request $i");
@@ -59,7 +43,7 @@ final class WorkerRecycleTest extends TestCase
     public function a_closed_session_starts_again(): void
     {
         // Forgotten on close, or the map would grow with every client a worker meets.
-        $recycle = new WorkerRecycle(20, 4);
+        $recycle = new WorkerRecycle(20);
         $recycle->arrived(7);
 
         $recycle->closed(7);
@@ -70,7 +54,7 @@ final class WorkerRecycleTest extends TestCase
     #[Test]
     public function the_worker_leaves_once_within_half_as_much_again(): void
     {
-        $recycle = new WorkerRecycle(100, 4);
+        $recycle = new WorkerRecycle(100);
 
         $served = 0;
         while (!$recycle->dueToLeave()) {
@@ -87,14 +71,15 @@ final class WorkerRecycleTest extends TestCase
     /** @return iterable<string, array{int, int, int}> */
     public static function swooleLimits(): iterable
     {
-        yield 'several workers: Swoole must not recycle as well' => [10000, 4, 0];
-        yield 'one worker stays with Swoole' => [10000, 1, 10000];
+        // verify:accept-test-change Swoole gets a limit no worker reaches in place of 0, and one worker is treated as several
+        yield 'several workers' => [10000, 4, 20000];
+        yield 'one worker, which has a manager only while there is a limit' => [10000, 1, 20000];
         yield 'switched off' => [0, 4, 0];
     }
 
     #[Test]
     #[DataProvider('swooleLimits')]
-    public function swoole_recycles_only_what_this_does_not(int $maxRequests, int $workers, int $expected): void
+    public function swoole_recycles_only_a_worker_that_did_not_leave(int $maxRequests, int $workers, int $expected): void
     {
         $env = new Environment(
             appEnv: 'test',
@@ -128,6 +113,6 @@ final class WorkerRecycleTest extends TestCase
     public function a_tiny_limit_still_counts(): void
     {
         // Storm runs set SWOOLE_MAX_REQUEST=5: a tenth of it must not become zero.
-        self::assertTrue((new WorkerRecycle(5, 2))->arrived(1));
+        self::assertTrue((new WorkerRecycle(5))->arrived(1));
     }
 }

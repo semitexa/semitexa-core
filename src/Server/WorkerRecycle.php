@@ -29,8 +29,10 @@ namespace Semitexa\Core\Server;
  * A request longer than the 100 ms a leaving worker waits heard nothing when it
  * arrived, so slow routes gain less: on a 200 ms handler the loss fell to a quarter.
  *
- * One worker is left to Swoole. Its stop() takes the whole server down, there is
- * no manager to start another (see WorkerCountDoctorCheck).
+ * One worker goes the same way: Swoole keeps a manager for it as long as max_request
+ * is set, and it starts another. New connections wait for that one to boot. Eight
+ * clients without a pause lost 38 requests in 16 renewals where Swoole's own lost 116;
+ * four that pause lost 2 of 16000 in place of 18.
  *
  * Built before start(), so every worker forks its own, empty copy.
  */
@@ -53,25 +55,22 @@ final class WorkerRecycle
 
     public function __construct(
         private readonly int $maxRequests,
-        private readonly int $workers,
     ) {
     }
 
-    /** Whether this class recycles the worker; otherwise Swoole's max_request does. */
-    public function isActive(): bool
+    /**
+     * What Swoole gets as its max_request: more than a worker ever serves here. It is not 0,
+     * or Swoole runs a single worker without a manager, and stop() ends the server.
+     */
+    public static function limitForSwoole(int $maxRequests): int
     {
-        return self::manages($this->maxRequests, $this->workers);
-    }
-
-    public static function manages(int $maxRequests, int $workers): bool
-    {
-        return $maxRequests > 0 && $workers > 1;
+        return 2 * $maxRequests;
     }
 
     /** A request arrived on this connection: true when its response must end it. */
     public function arrived(int $sessionId): bool
     {
-        if (!$this->isActive()) {
+        if ($this->maxRequests <= 0) {
             return false;
         }
         // Up to half as much again, as Swoole's own max_request_grace: workers
