@@ -6,7 +6,6 @@ namespace Semitexa\Core\PHPStan\Rules;
 
 use PhpParser\Node;
 use PhpParser\Node\Expr;
-use PhpParser\NodeFinder;
 use PHPStan\Analyser\Scope;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ReflectionProvider;
@@ -29,8 +28,9 @@ use Semitexa\Core\Attribute\SatisfiesServiceContract;
  *
  * pcntl alone is let through in a class that asks whether it is there: the
  * server's image has none, and such a class works without it. Asked for any of
- * its functions, which come together, and anywhere in the class, since the
- * answer may be kept in a property for another method (orm's LeaseRenewal).
+ * its functions, which come together, and anywhere in the class or a trait of
+ * it, since the answer may be kept in a property for another method (orm's
+ * LeaseRenewal).
  * Imagick is not: where it is there, a request would draw with it. The packages
  * that are commands from end to end are not looked at.
  *
@@ -65,11 +65,10 @@ final class CliOnlyRule implements Rule
 
     public function processNode(Node $node, Scope $scope): array
     {
-        // Comes before anything in the class does.
         if ($node instanceof Node\Stmt\ClassLike && $node->namespacedName !== null) {
-            $this->asksForPcntl[$node->namespacedName->toString()] = $this->asksForPcntl($node, $scope);
+            $name = $node->namespacedName->toString();
 
-            return $this->unmarkedContracts($node, $node->namespacedName->toString());
+            return $this->isNotLookedAt($name) ? [] : $this->unmarkedContracts($node, $name);
         }
         $what = match (true) {
             $node instanceof Expr => $this->heavy($node, $scope),
@@ -83,15 +82,15 @@ final class CliOnlyRule implements Rule
             : [self::error(sprintf('%s %s, and nothing keeps a request from building it.', $class->getDisplayName(), $what), $node->getStartLine())];
     }
 
+    private function isNotLookedAt(string $name): bool
+    {
+        return array_any($this->notLookedAt, static fn (string $part): bool => str_contains('\\' . $name, $part));
+    }
+
     private function mayDoIt(ClassReflection $class): bool
     {
-        foreach ($this->notLookedAt as $part) {
-            if (str_contains('\\' . $class->getName(), $part)) {
-                return true;
-            }
-        }
-
-        return $class->isAnonymous()
+        return $this->isNotLookedAt($class->getName())
+            || $class->isAnonymous()
             || $class->is(\PHPUnit\Framework\TestCase::class)
             || $class->is(\Symfony\Component\Console\Command\Command::class)
             || $this->isCliOnly($class);
@@ -104,7 +103,7 @@ final class CliOnlyRule implements Rule
         if ($node instanceof Expr\ShellExec || in_array($function, self::STARTS_A_PROCESS, true)) {
             return 'starts a process';
         }
-        if (str_starts_with($function, 'pcntl_') && !$scope->isInFunctionExists($function) && !($this->asksForPcntl[$scope->getClassReflection()?->getName() ?? ''] ?? false)) {
+        if (str_starts_with($function, 'pcntl_') && !$scope->isInFunctionExists($function) && !$this->asksForPcntl($scope->getClassReflection())) {
             return sprintf('calls %s(), which the web server does not have', $function);
         }
         $name = match (true) {
@@ -228,20 +227,23 @@ final class CliOnlyRule implements Rule
         return $value instanceof Expr\ClassConstFetch && $value->name instanceof Node\Identifier && $value->name->toLowerString() === 'class';
     }
 
-    private function asksForPcntl(Node\Stmt\ClassLike $class, Scope $scope): bool
+    /** Read in the text: a trait is in another file, whose nodes are not at hand here. */
+    private function asksForPcntl(?ClassReflection $class): bool
     {
-        foreach ((new NodeFinder())->findInstanceOf($class->stmts, Expr\FuncCall::class) as $call) {
-            $about = ($call->args[0] ?? null) instanceof Node\Arg ? $call->args[0]->value : null;
-            if ($about instanceof Node\Scalar\String_ && match ($this->functionOf($call, $scope)) {
-                'function_exists', 'is_callable' => str_starts_with(strtolower($about->value), 'pcntl_'),
-                'extension_loaded' => strtolower($about->value) === 'pcntl',
-                default => false,
-            }) {
-                return true;
-            }
+        if ($class === null) {
+            return false;
         }
 
-        return false;
+        return $this->asksForPcntl[$class->getName()] ??= array_any([$class, ...$class->getTraits(true)], static function (ClassReflection $part): bool {
+            $lines = $part->getFileName() === null ? [] : (array) file($part->getFileName());
+            $from = (int) $part->getNativeReflection()->getStartLine();
+            $code = '';
+            foreach (\PhpToken::tokenize('<?php ' . implode('', \array_slice($lines, $from - 1, (int) $part->getNativeReflection()->getEndLine() - $from + 1))) as $token) {
+                $code .= $token->isIgnorable() ? '' : $token->text;
+            }
+
+            return preg_match('/\b(?:(?:function_exists|is_callable)\([\'"]pcntl_|extension_loaded\([\'"]pcntl[\'"])/i', $code) === 1;
+        });
     }
 
     /** The function a node calls, in lower case, or ''. One of the project's own by the same name is another. */

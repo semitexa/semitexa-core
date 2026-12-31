@@ -68,6 +68,7 @@ final class ContainerBuildProbe
      */
     private static function failureInFork(string $projectRoot): ?string
     {
+        // @phpstan-ignore semitexa.cliOnly (the server's own start, before it takes a request)
         $process = new \Swoole\Process(static function () use ($projectRoot): void {
             ini_set('display_errors', 'stderr');
             ini_set('log_errors', '0');
