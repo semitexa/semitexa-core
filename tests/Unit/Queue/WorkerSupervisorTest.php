@@ -108,18 +108,18 @@ final class WorkerSupervisorTest extends TestCase
 
     /** The site goes on in another container, and "signal 9" says nothing of what to change. */
     #[Test]
-    public function a_role_ended_for_its_memory_names_the_line_to_raise(): void
+    public function what_the_memory_limit_ended_names_the_line_to_raise(): void
     {
         $counter = $this->log . '.kills';
         // The count is the container's for its whole life: what stood there before says nothing of this kill.
         file_put_contents($counter, '2');
         $this->supervise('supervisor', ['0 work mail', '5 work queue'], ['WK_MEMORY_KILLS' => $counter]);
-        $advice = 'worker: work mail took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env';
+        $advice = "worker: work mail killed by signal 9; again in 0s\nworker: a process of the worker was ended for its memory: raise WORKER_MEMORY_LIMIT in .env";
 
         posix_kill(self::role($this->waitForStarts(2), 'work mail')['pid'], SIGKILL);
         $this->waitFor(fn (): bool => count($this->started('work mail')) === 2);
         self::assertStringContainsString("worker: work mail killed by signal 9; again in 0s\n", $this->stderr());
-        self::assertStringNotContainsString($advice, $this->stderr(), 'killed by a person');
+        self::assertStringNotContainsString('WORKER_MEMORY_LIMIT', $this->stderr(), 'killed by a person');
 
         file_put_contents($counter, '3');
         posix_kill($this->started('work mail')[1]['pid'], SIGKILL);
@@ -128,7 +128,7 @@ final class WorkerSupervisorTest extends TestCase
 
         posix_kill($this->started('work mail')[2]['pid'], SIGKILL);
         $this->waitFor(fn (): bool => count($this->started('work mail')) === 4);
-        self::assertSame(1, substr_count($this->stderr(), $advice), 'the kill before this one was counted already');
+        self::assertSame(1, substr_count($this->stderr(), 'WORKER_MEMORY_LIMIT'), 'said once: this kill was a person\'s');
     }
 
     /** `kill <pid>` is how an operator restarts one role: it finishes the work in hand and is started again. */

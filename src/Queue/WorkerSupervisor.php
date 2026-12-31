@@ -44,7 +44,7 @@ final class WorkerSupervisor
     /** @var list<string>|null the changed files last said, so the same set is said once */
     private ?array $saidChanged = null;
 
-    /** How many processes the memory limit had ended when a role was last reaped. */
+    /** How many processes the memory limit had ended when that was last said. */
     private int $endedForMemory = 0;
 
     /** The longest a role that cannot be forked waits before the next try. */
@@ -147,13 +147,7 @@ final class WorkerSupervisor
     private function reap(): void
     {
         $status = 0;
-        $before = null;
         while (($pid = pcntl_waitpid(-1, $status, WNOHANG)) > 0) {
-            // Once for all that ended together: each may be the one it was.
-            if ($before === null) {
-                $before = $this->endedForMemory;
-                $this->endedForMemory = $this->endedForMemory();
-            }
             if (!isset($this->running[$pid]) || !is_int($status)) {
                 continue;
             }
@@ -168,12 +162,17 @@ final class WorkerSupervisor
             $ended = pcntl_wifsignaled($status)
                 ? 'killed by signal ' . pcntl_wtermsig($status)
                 : 'exited (' . pcntl_wexitstatus($status) . ')';
-            if (pcntl_wifsignaled($status) && pcntl_wtermsig($status) === SIGKILL && $this->endedForMemory > $before) {
-                ($this->say)(sprintf('worker: %s took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart', implode(' ', $process->command)));
-            }
             // A command that finished its work (scheduler:plan) is not news.
-            if ($ended !== 'exited (0)') {
-                ($this->say)(sprintf('worker: %s %s; again in %ds', implode(' ', $process->command), $ended, $process->pauseSeconds));
+            if ($ended === 'exited (0)') {
+                continue;
+            }
+            ($this->say)(sprintf('worker: %s %s; again in %ds', implode(' ', $process->command), $ended, $process->pauseSeconds));
+            // The count is the container's, so it does not say which process it
+            // was: a role, or a converter one of them started.
+            $endedForMemory = $this->endedForMemory();
+            if ($endedForMemory > $this->endedForMemory) {
+                $this->endedForMemory = $endedForMemory;
+                ($this->say)('worker: a process of the worker was ended for its memory: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart');
             }
         }
     }
