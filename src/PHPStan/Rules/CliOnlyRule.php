@@ -22,16 +22,17 @@ use Semitexa\Core\Attribute\SatisfiesServiceContract;
 /**
  * semitexa.cliOnly
  *
- * A class a request may build does no work that belongs to a command: it draws
+ * A class that is not marked #[CliOnly] may be built by a request, and does no work that belongs to a command: it draws
  * no picture with imagick, starts no process, forks nothing, and neither
  * injects nor builds a class marked #[CliOnly]. A command, a class marked
  * #[CliOnly] and a test may.
  *
- * pcntl alone is let through in a class that asks function_exists() for the
- * function it calls: the server's image has no pcntl, and such a class works
- * without it. Asked anywhere in the class, since the answer may be kept in a
- * property for another method (orm's LeaseRenewal). The packages that are
- * commands from end to end are not looked at.
+ * pcntl alone is let through in a class that asks whether it is there: the
+ * server's image has none, and such a class works without it. Asked for any of
+ * its functions, which come together, and anywhere in the class, since the
+ * answer may be kept in a property for another method (orm's LeaseRenewal).
+ * Imagick is not: where it is there, a request would draw with it. The packages
+ * that are commands from end to end are not looked at.
  *
  * Every node, not a class and what is found in it: a trait's body is no part of
  * the class that uses it, and PHPStan reads it in that class's place.
@@ -48,8 +49,8 @@ final class CliOnlyRule implements Rule
     /** The tools a developer runs, and tests. */
     private const NOT_LOOKED_AT = ['\\Semitexa\\Dev\\', '\\Semitexa\\McpDev\\', '\\Semitexa\\ProjectGraph\\', '\\Semitexa\\Update\\', '\\Tests\\'];
 
-    /** @var array<string, list<string>> class name => the functions it asks function_exists() for */
-    private array $asked = [];
+    /** @var array<string, bool> class name => whether it asks if pcntl is there */
+    private array $asksForPcntl = [];
 
     /** @param list<string> $notLookedAt parts of class names, with a leading backslash */
     public function __construct(
@@ -65,8 +66,8 @@ final class CliOnlyRule implements Rule
     public function processNode(Node $node, Scope $scope): array
     {
         // Comes before anything in the class does.
-        if ($node instanceof Node\Stmt\Class_ && $node->namespacedName !== null) {
-            $this->asked[$node->namespacedName->toString()] = self::functionsAskedFor($node);
+        if ($node instanceof Node\Stmt\ClassLike && $node->namespacedName !== null) {
+            $this->asksForPcntl[$node->namespacedName->toString()] = $this->asksForPcntl($node, $scope);
 
             return $this->unmarkedContracts($node, $node->namespacedName->toString());
         }
@@ -79,7 +80,7 @@ final class CliOnlyRule implements Rule
 
         return $what === null || $class === null || $this->mayDoIt($class)
             ? []
-            : [self::error(sprintf('%s %s, and a request may build it.', $class->getDisplayName(), $what), $node->getStartLine())];
+            : [self::error(sprintf('%s %s, and nothing keeps a request from building it.', $class->getDisplayName(), $what), $node->getStartLine())];
     }
 
     private function mayDoIt(ClassReflection $class): bool
@@ -99,23 +100,24 @@ final class CliOnlyRule implements Rule
     /** What the class does here that is a command's work, or null. */
     private function heavy(Expr $node, Scope $scope): ?string
     {
-        if ($node instanceof Expr\ShellExec || self::isCall($node, self::STARTS_A_PROCESS)) {
+        $function = $this->functionOf($node, $scope);
+        if ($node instanceof Expr\ShellExec || in_array($function, self::STARTS_A_PROCESS, true)) {
             return 'starts a process';
         }
-        if ($node instanceof Expr\FuncCall && $node->name instanceof Node\Name && str_starts_with($node->name->toLowerString(), 'pcntl_') && !$this->isAsked($node->name->toLowerString(), $scope)) {
-            return sprintf('calls %s(), which the web server does not have', $node->name->toString());
+        if (str_starts_with($function, 'pcntl_') && !$scope->isInFunctionExists($function) && !($this->asksForPcntl[$scope->getClassReflection()?->getName() ?? ''] ?? false)) {
+            return sprintf('calls %s(), which the web server does not have', $function);
         }
         $name = match (true) {
             $node instanceof Expr\New_, $node instanceof Expr\StaticCall => $node->class,
             // $container->get(Heavy::class)
-            $node instanceof Expr\MethodCall && $node->name instanceof Node\Identifier && $node->name->toLowerString() === 'get'
+            $node instanceof Expr\MethodCall && $node->name instanceof Node\Identifier && in_array($node->name->toLowerString(), ['get', 'getornull', 'resolve'], true)
                 && ($node->args[0] ?? null) instanceof Node\Arg && self::isClassName($node->args[0]->value) => $node->args[0]->value->class,
             default => null,
         };
         if (!$name instanceof Node\Name) {
             return null;
         }
-        if ($name->toString() === \Symfony\Component\Process\Process::class) {
+        if ($this->startsAProcess($name->toString(), $node)) {
             return 'starts a process';
         }
         if (preg_match('/^Imagick(Draw|Pixel|PixelIterator|Kernel)?$/i', $name->toString()) === 1) {
@@ -125,17 +127,41 @@ final class CliOnlyRule implements Rule
         return $this->isCliOnlyName($name->toString()) ? sprintf('uses %s, which is #[CliOnly]', $name->getLast()) : null;
     }
 
+    /** Symfony's Process and what is made of it, Swoole's, and Swoole's exec() in a coroutine. */
+    private function startsAProcess(string $class, Expr $node): bool
+    {
+        if (in_array(ltrim($class, '\\'), ['Swoole\Coroutine', 'Swoole\Coroutine\System', 'Co'], true)) {
+            return $node instanceof Expr\StaticCall && $node->name instanceof Node\Identifier && $node->name->toLowerString() === 'exec';
+        }
+        if (!$this->reflectionProvider->hasClass($class)) {
+            return false;
+        }
+        $reflection = $this->reflectionProvider->getClass($class);
+
+        return $reflection->is(\Symfony\Component\Process\Process::class) || $reflection->is(\Swoole\Process::class) && $node instanceof Expr\New_;
+    }
+
     private function injected(Node\Stmt\Property $property): ?string
     {
         if (!self::hasAttribute($property->attrGroups, [InjectAsReadonly::class, InjectAsMutable::class, InjectAsFactory::class])) {
             return null;
         }
-        // A factory names what it makes in the attribute: InjectAsFactory(of: Contract::class).
-        $type = self::factoryOf($property->attrGroups) ?? ($property->type instanceof Node\NullableType ? $property->type->type : $property->type);
+        $type = $property->type instanceof Node\NullableType ? $property->type->type : $property->type;
+        // A factory names what it makes in the attribute, InjectAsFactory(of: Contract::class), or is the contract's own Factory* interface.
+        $names = [self::factoryOf($property->attrGroups), ...($type instanceof Node\UnionType ? $type->types : [$type])];
+        foreach ($names as $name) {
+            if (!$name instanceof Node\Name) {
+                continue;
+            }
+            $made = (string) preg_replace('/(^|\\\\)Factory(?=\w+$)/', '$1', $name->toString());
+            foreach (array_unique([$name->toString(), $made]) as $class) {
+                if ($this->isCliOnlyName($class)) {
+                    return sprintf('injects %s, which is #[CliOnly]', $name->getLast());
+                }
+            }
+        }
 
-        return $type instanceof Node\Name && $this->isCliOnlyName($type->toString())
-            ? sprintf('injects %s, which is #[CliOnly]', $type->getLast())
-            : null;
+        return null;
     }
 
     /**
@@ -143,7 +169,7 @@ final class CliOnlyRule implements Rule
      *
      * @return list<IdentifierRuleError>
      */
-    private function unmarkedContracts(Node\Stmt\Class_ $node, string $name): array
+    private function unmarkedContracts(Node\Stmt\ClassLike $node, string $name): array
     {
         if (!$this->isCliOnlyName($name)) {
             return [];
@@ -202,31 +228,30 @@ final class CliOnlyRule implements Rule
         return $value instanceof Expr\ClassConstFetch && $value->name instanceof Node\Identifier && $value->name->toLowerString() === 'class';
     }
 
-    /** By the class, or right before the call: a trait's body is not in the class that was read. */
-    private function isAsked(string $function, Scope $scope): bool
+    private function asksForPcntl(Node\Stmt\ClassLike $class, Scope $scope): bool
     {
-        return in_array($function, $this->asked[$scope->getClassReflection()?->getName() ?? ''] ?? [], true)
-            || $scope->isInFunctionExists($function);
-    }
-
-    /** @return list<string> */
-    private static function functionsAskedFor(Node\Stmt\Class_ $class): array
-    {
-        $asked = [];
         foreach ((new NodeFinder())->findInstanceOf($class->stmts, Expr\FuncCall::class) as $call) {
-            $function = ($call->args[0] ?? null) instanceof Node\Arg ? $call->args[0]->value : null;
-            if ($function instanceof Node\Scalar\String_ && self::isCall($call, ['function_exists'])) {
-                $asked[] = strtolower($function->value);
+            $about = ($call->args[0] ?? null) instanceof Node\Arg ? $call->args[0]->value : null;
+            if ($about instanceof Node\Scalar\String_ && match ($this->functionOf($call, $scope)) {
+                'function_exists', 'is_callable' => str_starts_with(strtolower($about->value), 'pcntl_'),
+                'extension_loaded' => strtolower($about->value) === 'pcntl',
+                default => false,
+            }) {
+                return true;
             }
         }
 
-        return $asked;
+        return false;
     }
 
-    /** @param list<string> $functions */
-    private static function isCall(Node $node, array $functions): bool
+    /** The function a node calls, in lower case, or ''. One of the project's own by the same name is another. */
+    private function functionOf(Node $node, Scope $scope): string
     {
-        return $node instanceof Expr\FuncCall && $node->name instanceof Node\Name && in_array($node->name->toLowerString(), $functions, true);
+        if (!$node instanceof Expr\FuncCall || !$node->name instanceof Node\Name) {
+            return '';
+        }
+
+        return strtolower($this->reflectionProvider->resolveFunctionName($node->name, $scope) ?? $node->name->toString());
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Semitexa\Core\Tests\Unit\PHPStan;
 
 use PHPStan\Rules\Rule;
 use PHPStan\Testing\RuleTestCase;
+use Semitexa\Core\PHPStan\Rules\CliOnlyCacheKey;
 use Semitexa\Core\PHPStan\Rules\CliOnlyRule;
 
 /**
@@ -43,6 +44,45 @@ final class CliOnlyRuleTest extends RuleTestCase
         ], $this->reported('RendersInARequest'));
     }
 
+    /** The same work by a name the first list did not have (independent review, semitexa-core#376). */
+    public function testTheOtherWaysToAProcessAndToAMarkedClass(): void
+    {
+        self::assertSame([
+            '13 injects FactoryMarkedContract, which is #[CliOnly]',
+            '16 injects Renderer, which is #[CliOnly]',
+            '26 starts a process',
+            '27 starts a process',
+            '28 starts a process',
+            '29 starts a process',
+            '30 uses Renderer, which is #[CliOnly]',
+        ], $this->reported('TakesAnotherWay'));
+    }
+
+    /** Else a warm cache keeps saying that a contract marked meanwhile is not. */
+    public function testAMarkThatComesOrGoesEndsTheResultCache(): void
+    {
+        $dir = sys_get_temp_dir() . '/cli-only-marks-' . bin2hex(random_bytes(6));
+        mkdir($dir . '/vendor', 0o777, true);
+        try {
+            file_put_contents($dir . '/Contract.php', '<?php interface Contract {}');
+            $marks = new CliOnlyCacheKey([$dir]);
+            $before = $marks->getHash();
+            file_put_contents($dir . '/Contract.php', '<?php interface Contract { public function other(): void; }');
+            file_put_contents($dir . '/vendor/Other.php', '<?php #[CliOnly] interface Other {}');
+            self::assertSame($before, $marks->getHash(), 'PHPStan sees such changes itself');
+            file_put_contents($dir . '/Contract.php', '<?php #[CliOnly] interface Contract {}');
+            self::assertNotSame($before, $marked = $marks->getHash());
+            file_put_contents($dir . '/Contract.php', '<?php #[\\Semitexa\\Core\\Attribute\\CliOnly] interface Contract {}');
+            self::assertSame($marked, $marks->getHash(), 'by its whole name');
+            self::assertSame($marks->getHash(), (new CliOnlyCacheKey([$dir . '/Contract.php']))->getHash(), 'a file named by itself');
+        } finally {
+            unlink($dir . '/Contract.php');
+            unlink($dir . '/vendor/Other.php');
+            rmdir($dir . '/vendor');
+            rmdir($dir);
+        }
+    }
+
     /** Else whoever injects the contract gets the marked class, and the rule sees nothing. */
     public function testTheContractOfAMarkedClassIsMarkedToo(): void
     {
@@ -54,7 +94,7 @@ final class CliOnlyRuleTest extends RuleTestCase
 
     public function testMarkedClassesCommandsAndGuardedSignalsAreLeftAlone(): void
     {
-        foreach (['Renderer', 'ChildOfTheRenderer', 'RenderCommand', 'AsksWhetherThereIsPcntl', 'KeepsTheAnswer', 'LeavesTheWorkForAWorker'] as $fixture) {
+        foreach (['Renderer', 'ChildOfTheRenderer', 'RenderCommand', 'AsksWhetherThereIsPcntl', 'KeepsTheAnswer', 'AsksForTheExtension', 'LeavesTheWorkForAWorker'] as $fixture) {
             self::assertSame([], $this->reported($fixture), $fixture);
         }
     }
@@ -78,7 +118,7 @@ final class CliOnlyRuleTest extends RuleTestCase
             $said[] = $error->getLine() . ' ' . strtr($error->getMessage(), [
                 $class . ' ' => '',
                 'is #[CliOnly] and ' => '',
-                ', and a request may build it. Mark the class #[CliOnly] and reach it through a command, a queued listener or a scheduled job.' => '',
+                ', and nothing keeps a request from building it. Mark the class #[CliOnly] and reach it through a command, a queued listener or a scheduled job.' => '',
             ]);
         }
 

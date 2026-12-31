@@ -76,3 +76,12 @@ rules:
     # --- The stability contract (docs: get-started/stability).
     - Semitexa\Core\PHPStan\Rules\DeprecatedApiRule
     - Semitexa\Core\PHPStan\Rules\DeprecatedApiTraitRule
+
+services:
+    # What cliOnly says of a class depends on the marks of other files.
+    -
+        class: Semitexa\Core\PHPStan\Rules\CliOnlyCacheKey
+        arguments:
+            analysedPaths: %analysedPaths%
+        tags:
+            - phpstan.resultCacheMetaExtension
