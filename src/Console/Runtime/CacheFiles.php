@@ -7,7 +7,7 @@ namespace Semitexa\Core\Console\Runtime;
 use Semitexa\Core\Attribute\CliOnly;
 
 /**
- * What `cache:clear`, `server:reload` and a start remove from under var/cache.
+ * What `cache:clear` and `server:reload` remove from under var/cache.
  *
  * A site whose code is mounted for reading only (docker-compose.site.yml) keeps its cache in
  * var/cache/site, which it sees as its var/cache: PHP files it writes there are run by no

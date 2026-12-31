@@ -440,7 +440,7 @@ final class DiscoveryDiskCacheTest extends TestCase
         $clear = [
             'cache:clear' => static fn (): int => (new CommandTester(new CacheClearCommand()))->execute(['--no-reload' => true]),
             'cache:clear --twig' => static fn (): int => (new CommandTester(new CacheClearCommand()))->execute(['--no-reload' => true, '--twig' => true]),
-            'server:reload, a start' => static fn (): int => (int) !(new ClearCacheAction(new SymfonyStyle(new ArrayInput([]), new NullOutput())))->execute(),
+            'server:reload' => static fn (): int => (int) !(new ClearCacheAction(new SymfonyStyle(new ArrayInput([]), new NullOutput())))->execute(),
         ];
         foreach ($clear as $how => $run) {
             foreach (['/twig/profile', '/discovery/context'] as $directory) {
