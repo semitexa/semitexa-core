@@ -57,6 +57,9 @@ rules:
     - Semitexa\Core\PHPStan\Rules\WorkerServiceConnectionHandleRule
     - Semitexa\Core\PHPStan\Rules\WorkerServiceCallerStateRule
 
+    # --- What a request may do: the web server's image has no imagick and no pcntl.
+    - Semitexa\Core\PHPStan\Rules\CliOnlyRule
+
     # --- Persistence: mappers and the models they map.
     - Semitexa\Core\PHPStan\Rules\NoOpMapperRule
     - Semitexa\Core\PHPStan\Rules\MapperTypeConversionRule
@@ -75,15 +78,6 @@ rules:
     - Semitexa\Core\PHPStan\Rules\DeprecatedApiTraitRule
 
 services:
-    # A request may not do what the web server's image cannot. The parser is the
-    # one that keeps the bodies of methods, of files that are not analysed too.
-    -
-        class: Semitexa\Core\PHPStan\Rules\CliOnlyRule
-        arguments:
-            parser: @currentPhpVersionRichParser
-        tags:
-            - phpstan.rules.rule
-
     # What cliOnly says of a class depends on the marks of other files.
     -
         class: Semitexa\Core\PHPStan\Rules\CliOnlyCacheKey

@@ -23,7 +23,7 @@ final class CliOnlyRuleTest extends RuleTestCase
 
     protected function getRule(): Rule
     {
-        return new CliOnlyRule($this->createReflectionProvider(), self::getContainer()->getService('currentPhpVersionRichParser'), ...($this->notLookedAt === null ? [] : [$this->notLookedAt]));
+        return new CliOnlyRule($this->createReflectionProvider(), self::getContainer(), ...($this->notLookedAt === null ? [] : [$this->notLookedAt]));
     }
 
     public function testAClassARequestMayBuildDoesNoWorkOfACommand(): void

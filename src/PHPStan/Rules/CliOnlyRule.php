@@ -8,6 +8,7 @@ use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\NodeFinder;
 use PHPStan\Analyser\Scope;
+use PHPStan\DependencyInjection\Container;
 use PHPStan\Parser\Parser;
 use PHPStan\Reflection\ClassReflection;
 use PHPStan\Reflection\ReflectionProvider;
@@ -54,13 +55,10 @@ final class CliOnlyRule implements Rule
     /** @var array<string, bool> class name => whether it asks if pcntl is there */
     private array $asksForPcntl = [];
 
-    /**
-     * @param Parser $parser one that leaves the bodies of methods in, also of a file that is not analysed
-     * @param list<string> $notLookedAt parts of class names, with a leading backslash
-     */
+    /** @param list<string> $notLookedAt parts of class names, with a leading backslash */
     public function __construct(
         private readonly ReflectionProvider $reflectionProvider,
-        private readonly Parser $parser,
+        private readonly Container $container,
         private readonly array $notLookedAt = self::NOT_LOOKED_AT,
     ) {}
 
@@ -241,9 +239,13 @@ final class CliOnlyRule implements Rule
         }
 
         return $this->asksForPcntl[$class->getName()] ??= array_any([$class, ...$class->getTraits(true)], function (ClassReflection $part): bool {
+            // By its name, since PHPStan has several: this one keeps the bodies of
+            // methods, of a file that is not analysed too.
+            $parser = $this->container->getService('currentPhpVersionRichParser');
+            \assert($parser instanceof Parser);
             $finder = new NodeFinder();
             $body = $finder->findFirst(
-                $part->getFileName() === null ? [] : $this->parser->parseFile($part->getFileName()),
+                $part->getFileName() === null ? [] : $parser->parseFile($part->getFileName()),
                 static fn (Node $node): bool => $node instanceof Node\Stmt\ClassLike && $node->namespacedName?->toString() === $part->getName(),
             );
 
