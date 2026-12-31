@@ -297,7 +297,7 @@ final class CliOnlyRule implements Rule
 
     private static function error(string $message, int $line): IdentifierRuleError
     {
-        return RuleErrorBuilder::message($message . ' Mark the class #[CliOnly] and reach it through a command, a queued listener or a scheduled job.')
+        return RuleErrorBuilder::message($message . ' Mark the class #[CliOnly] and reach it through a command or a scheduled job, or through a queued listener whose transport a worker reads (nats, database): with in-memory, which EVENTS_ASYNC=0 gives, it runs in the web server.')
             ->line($line)
             ->tip(self::RATIONALE)->identifier('semitexa.cliOnly')->build();
     }
