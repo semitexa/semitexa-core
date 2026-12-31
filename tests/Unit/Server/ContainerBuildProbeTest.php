@@ -37,11 +37,14 @@ final class ContainerBuildProbeTest extends TestCase
     #[Test]
     public function a_build_that_throws_is_reported_with_what_it_printed(): void
     {
-        [$code, $said] = $this->probe("<?php\nthrow new \\RuntimeException('two services claim PaymentGatewayInterface');\n");
+        $throws = "throw new \\RuntimeException('two services claim PaymentGatewayInterface');";
+        foreach (['in the build' => str_replace('create(): void {}', "create(): void { {$throws} }", self::BUILDS), 'before it' => "<?php\n{$throws}\n"] as $where => $autoload) {
+            [$code, $said] = $this->probe($autoload, ['-d', 'display_errors=0']);
 
-        self::assertSame(0, $code);
-        self::assertStringContainsString('two services claim PaymentGatewayInterface', $said);
-        self::assertStringEndsWith('the build exited with code 255; what it printed is above', $said);
+            self::assertSame(0, $code, $where);
+            self::assertStringContainsString('two services claim PaymentGatewayInterface', $said, $where);
+            self::assertStringEndsWith('the build exited with code 255; what it printed is above', $said, $where);
+        }
     }
 
     /** Review, core#232: what a build writes to STDERR is part of the report. */
@@ -62,9 +65,23 @@ final class ContainerBuildProbeTest extends TestCase
     }
 
     #[Test]
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
+    public function a_build_that_was_ended_is_a_failure_and_a_signal_to_the_server_is_none(): void
+    {
+        self::assertSame([0, 'the build was ended by signal 9'], $this->probe("<?php\nposix_kill(getmypid(), SIGKILL);\n"));
+        self::assertSame([0, 'the process that built the container was lost'], $this->probe(self::BUILDS, around: 'pcntl_signal(SIGCHLD, SIG_IGN);'));
+
+        // `server:reload` during a start: the waiting ends, the build goes on.
+        $signals = str_replace('final class', 'posix_kill(posix_getppid(), SIGUSR1); usleep(300000); final class', self::BUILDS);
+        self::assertSame([0, 'builds'], $this->probe($signals, around: 'pcntl_signal(SIGUSR1, static fn () => null, false);'));
+    }
+
+    #[Test]
     public function a_build_that_completes_is_no_failure(): void
     {
         self::assertSame([0, 'builds'], $this->probe(self::BUILDS));
+        self::assertSame([0, 'builds'], $this->probe(str_replace('create(): void {}', 'create(): void { echo $notThere, "a notice"; }', self::BUILDS)), 'the workers say it');
 
         // An entrypoint's own job (`job & exec php server.php`) is this process's child too, and may end first.
         self::assertSame([0, 'builds'], $this->probe(str_replace('final class', 'usleep(400000); final class', self::BUILDS), before: 'true & exec '));

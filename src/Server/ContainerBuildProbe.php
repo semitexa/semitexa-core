@@ -28,31 +28,36 @@ final class ContainerBuildProbe
     {
         // @phpstan-ignore semitexa.cliOnly (the server's own start, before it takes a request)
         $process = new \Swoole\Process(static function () use ($projectRoot): void {
-            ini_set('display_errors', 'stderr');
-            ini_set('log_errors', '0');
-            ob_start(static function (string $echoed): string { // display_errors moves only PHP's own messages
-                fwrite(STDERR, $echoed);
+            // What it prints is told of a build that fails; the workers print it again themselves.
+            ob_start(static function (string $printed, int $phase): string {
+                if (($phase & PHP_OUTPUT_HANDLER_CLEAN) === 0) {
+                    fwrite(STDERR, $printed);
+                }
 
                 return '';
-            }, 1);
+            });
+            ini_set('display_errors', 'stdout'); // into that buffer
+            ini_set('log_errors', '0');
             require $projectRoot . '/vendor/autoload.php';
             \Semitexa\Core\Container\ContainerFactory::create();
+            ob_end_clean();
         }, false, 0, false);
         $pid = $process->start();
         if (!is_int($pid)) {
             return 'could not start a process to build the container';
         }
         do {
-            // Any child of this process answers: a job the entrypoint left behind (`job & exec php server.php`) is not the build.
+            // Any child of this process answers: a job the entrypoint left behind (`job & exec php server.php`) is not the
+            // build. And a signal to this process ends the waiting, not the build.
             $ended = \Swoole\Process::wait();
-        } while (is_array($ended) && ($ended['pid'] ?? null) !== $pid);
+        } while (is_array($ended) ? ($ended['pid'] ?? null) !== $pid : \Swoole\Process::kill($pid, 0));
         ['pid' => $which, 'code' => $code, 'signal' => $signal] = is_array($ended) ? $ended : ['pid' => null, 'code' => null, 'signal' => null];
         if ($which !== $pid || !is_int($code) || !is_int($signal)) {
             return 'the process that built the container was lost';
         }
 
         return match (true) {
-            $signal !== 0 => "the build was ended by signal {$signal}; what it printed is above",
+            $signal !== 0 => "the build was ended by signal {$signal}",
             $code !== 0 => "the build exited with code {$code}; what it printed is above",
             default => null,
         };
