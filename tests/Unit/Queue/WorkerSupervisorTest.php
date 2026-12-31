@@ -49,6 +49,7 @@ final class WorkerSupervisorTest extends TestCase
         @unlink($this->log);
         @unlink($this->log . '.err');
         @unlink($this->log . '.watched.php');
+        @unlink($this->log . '.kills');
     }
 
     #[Test]
@@ -103,6 +104,31 @@ final class WorkerSupervisorTest extends TestCase
         self::assertTrue(posix_kill($queue['pid'], 0), 'the other role is still running');
         self::assertCount(1, $this->started('work queue'), 'and was not restarted');
         self::assertTrue(posix_kill($this->pid, 0), 'the supervisor too');
+    }
+
+    /** The site goes on in another container, and "signal 9" says nothing of what to change. */
+    #[Test]
+    public function a_role_ended_for_its_memory_names_the_line_to_raise(): void
+    {
+        $counter = $this->log . '.kills';
+        // The count is the container's for its whole life: what stood there before says nothing of this kill.
+        file_put_contents($counter, '2');
+        $this->supervise('supervisor', ['0 work mail', '5 work queue'], ['WK_MEMORY_KILLS' => $counter]);
+        $advice = 'worker: work mail took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env';
+
+        posix_kill(self::role($this->waitForStarts(2), 'work mail')['pid'], SIGKILL);
+        $this->waitFor(fn (): bool => count($this->started('work mail')) === 2);
+        self::assertStringContainsString("worker: work mail killed by signal 9; again in 0s\n", $this->stderr());
+        self::assertStringNotContainsString($advice, $this->stderr(), 'killed by a person');
+
+        file_put_contents($counter, '3');
+        posix_kill($this->started('work mail')[1]['pid'], SIGKILL);
+        $this->waitFor(fn (): bool => count($this->started('work mail')) === 3);
+        self::assertSame(1, substr_count($this->stderr(), $advice), $this->stderr());
+
+        posix_kill($this->started('work mail')[2]['pid'], SIGKILL);
+        $this->waitFor(fn (): bool => count($this->started('work mail')) === 4);
+        self::assertSame(1, substr_count($this->stderr(), $advice), 'the kill before this one was counted already');
     }
 
     /** `kill <pid>` is how an operator restarts one role: it finishes the work in hand and is started again. */

@@ -44,6 +44,9 @@ final class WorkerSupervisor
     /** @var list<string>|null the changed files last said, so the same set is said once */
     private ?array $saidChanged = null;
 
+    /** How many processes the memory limit had ended when a role was last reaped. */
+    private int $endedForMemory = 0;
+
     /** The longest a role that cannot be forked waits before the next try. */
     private const FORK_BACKOFF_MAX = 60;
 
@@ -52,12 +55,14 @@ final class WorkerSupervisor
      * @param \Closure(string): void         $say          one line for the operator
      * @param (\Closure(): list<string>)|null $changedFiles the files this process loaded that changed since (WorkerLoadedFiles)
      * @param (\Closure(): int)|null          $fork         pcntl_fork(), unless a test says otherwise
+     * @param (\Closure(): int)|null          $memoryKills  how many processes the container's memory limit has ended, its whole life long
      */
     public function __construct(
         private readonly \Closure $run,
         private readonly \Closure $say,
         private readonly ?\Closure $changedFiles = null,
         private readonly ?\Closure $fork = null,
+        private readonly ?\Closure $memoryKills = null,
     ) {
     }
 
@@ -94,6 +99,7 @@ final class WorkerSupervisor
             $this->stopping = false;
             $this->reloading = false;
             $this->saidChanged = null;
+            $this->endedForMemory = $this->endedForMemory();
 
             // A connection open here would be every role's at once: two
             // processes reading one socket take each other's answers.
@@ -141,7 +147,13 @@ final class WorkerSupervisor
     private function reap(): void
     {
         $status = 0;
+        $before = null;
         while (($pid = pcntl_waitpid(-1, $status, WNOHANG)) > 0) {
+            // Once for all that ended together: each may be the one it was.
+            if ($before === null) {
+                $before = $this->endedForMemory;
+                $this->endedForMemory = $this->endedForMemory();
+            }
             if (!isset($this->running[$pid]) || !is_int($status)) {
                 continue;
             }
@@ -156,11 +168,29 @@ final class WorkerSupervisor
             $ended = pcntl_wifsignaled($status)
                 ? 'killed by signal ' . pcntl_wtermsig($status)
                 : 'exited (' . pcntl_wexitstatus($status) . ')';
+            if (pcntl_wifsignaled($status) && pcntl_wtermsig($status) === SIGKILL && $this->endedForMemory > $before) {
+                ($this->say)(sprintf('worker: %s took more memory than the worker may: raise WORKER_MEMORY_LIMIT in .env (or the limit in docker-compose.override.yml), then server:restart', implode(' ', $process->command)));
+            }
             // A command that finished its work (scheduler:plan) is not news.
             if ($ended !== 'exited (0)') {
                 ($this->say)(sprintf('worker: %s %s; again in %ds', implode(' ', $process->command), $ended, $process->pauseSeconds));
             }
         }
+    }
+
+    /** The kernel's own count for this container: cgroup 2, then 1. */
+    private function endedForMemory(): int
+    {
+        if ($this->memoryKills !== null) {
+            return ($this->memoryKills)();
+        }
+        foreach (['/sys/fs/cgroup/memory.events', '/sys/fs/cgroup/memory/memory.oom_control'] as $file) {
+            if (is_readable($file) && preg_match('/^oom_kill (\d+)$/m', (string) file_get_contents($file), $count) === 1) {
+                return (int) $count[1];
+            }
+        }
+
+        return 0;
     }
 
     private function startDue(): void
