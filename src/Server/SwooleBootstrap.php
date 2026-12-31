@@ -126,7 +126,9 @@ class SwooleBootstrap
         // Hook all blocking PHP functions (PDO, streams, file I/O, sleep, etc.)
         // so they yield to other coroutines instead of blocking the worker.
         // Must be called before Server creation.
-        \Swoole\Runtime::enableCoroutine(SWOOLE_HOOK_ALL);
+        // A proc_open() switched off (disable_functions, the web server's image) cannot be
+        // hooked, and Swoole would say so at every start.
+        \Swoole\Runtime::enableCoroutine(function_exists('proc_open') ? SWOOLE_HOOK_ALL : SWOOLE_HOOK_ALL & ~SWOOLE_HOOK_PROC);
 
         ErrorHandler::configure($env);
 

@@ -60,6 +60,9 @@ rules:
     # --- What a request may do: the web server's image has no imagick and no pcntl.
     - Semitexa\Core\PHPStan\Rules\CliOnlyRule
 
+    # --- Text is not run as code, in a request or in a command.
+    - Semitexa\Core\PHPStan\Rules\NoEvalRule
+
     # --- Persistence: mappers and the models they map.
     - Semitexa\Core\PHPStan\Rules\NoOpMapperRule
     - Semitexa\Core\PHPStan\Rules\MapperTypeConversionRule
