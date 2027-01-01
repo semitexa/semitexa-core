@@ -19,6 +19,7 @@ final class FluentPageResourceTypes
     public function redirect(FluentPageResource $resource): FluentPageResource
     {
         assertType('Semitexa\Core\Tests\Unit\Http\Fixtures\FluentPageResource', $resource->setRedirect('/done'));
+        assertType('Semitexa\Core\Tests\Unit\Http\Fixtures\FluentPageResource', $resource->setExternalRedirect('https://provider.example/'));
         assertType('Semitexa\Core\Tests\Unit\Http\Fixtures\FluentPageResource', $resource->setStatusCode(201));
         assertType('Semitexa\Core\Tests\Unit\Http\Fixtures\FluentPageResource', $resource->setContent('<p>done</p>'));
         assertType('Semitexa\Core\Tests\Unit\Http\Fixtures\FluentPageResource', $resource->setHeader('Cache-Control', 'no-store'));

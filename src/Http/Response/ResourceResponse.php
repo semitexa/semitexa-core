@@ -7,6 +7,7 @@ namespace Semitexa\Core\Http\Response;
 use Semitexa\Core\Contract\LayoutRenderableInterface;
 use Semitexa\Core\Contract\ResourceInterface;
 use Semitexa\Core\Http\HttpStatus;
+use Semitexa\Core\Http\RedirectTarget;
 use Semitexa\Core\HttpResponse as CoreResponse;
 
 class ResourceResponse implements ResourceInterface, LayoutRenderableInterface
@@ -119,13 +120,15 @@ class ResourceResponse implements ResourceInterface, LayoutRenderableInterface
 
     // Redirect support
     private ?string $redirectUrl = null;
+    private bool $redirectIsExternal = false;
 
     /**
      * Answer the request with a redirect: the one a handler uses.
      *
      * The renderer checks the target with RedirectTarget::sanitize(): a URL on
      * another host falls back to `/` unless that host is this one, a sibling of
-     * the same site, localhost, or a login provider such as github.com, and so
+     * the same site, localhost, or a login provider such as github.com (another site
+     * your code names: setExternalRedirect()), and so
      * does a target that is not plain http(s) or a browser would rewrite. It keeps
      * the current locale, then skips rendering. setRedirect() itself checks
      * nothing: a handler that redirects to a return address from the request
@@ -139,8 +142,38 @@ class ResourceResponse implements ResourceInterface, LayoutRenderableInterface
     public function setRedirect(string $url, int $statusCode = HttpStatus::Found->value): self
     {
         $this->redirectUrl = $url;
+        $this->redirectIsExternal = false;
         $this->statusCode = $statusCode;
         return $this;
+    }
+
+    /**
+     * Send the visitor to another site, one the code or the configuration names: the
+     * sign-in page of an outside provider on a host of its own, a payment page.
+     * setRedirect() answers `/` for a host it does not know.
+     *
+     * The address must never come from the request, not in part either (the host above
+     * all): your visitors would be sent wherever anyone likes, under your name. What is
+     * checked is its shape: an absolute https URL, or http to a development host (localhost,
+     * loopback, a name under .localhost or .test), with no credentials in it and nothing a browser reads apart from PHP.
+     *
+     * @return static
+     *
+     * @throws \InvalidArgumentException it is no such address
+     *
+     * @api
+     */
+    public function setExternalRedirect(string $url, int $statusCode = HttpStatus::SeeOther->value): self
+    {
+        $this->setRedirect(RedirectTarget::external($url), $statusCode);
+        $this->redirectIsExternal = true;
+        return $this;
+    }
+
+    /** Whether the target was given to setExternalRedirect(): the renderer sends it as it is. */
+    public function isRedirectExternal(): bool
+    {
+        return $this->redirectIsExternal;
     }
 
     /** @api */

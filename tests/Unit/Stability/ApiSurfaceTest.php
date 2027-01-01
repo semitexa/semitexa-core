@@ -68,6 +68,7 @@ final class ApiSurfaceTest extends TestCase
             'Semitexa\Core\Http\Response\ResourceResponse::getStatusCode()',
             'Semitexa\Core\Http\Response\ResourceResponse::setContent()',
             'Semitexa\Core\Http\Response\ResourceResponse::setContext()',
+            'Semitexa\Core\Http\Response\ResourceResponse::setExternalRedirect()',
             'Semitexa\Core\Http\Response\ResourceResponse::setHeader()',
             'Semitexa\Core\Http\Response\ResourceResponse::setRedirect()',
             'Semitexa\Core\Http\Response\ResourceResponse::setRenderHandle()',

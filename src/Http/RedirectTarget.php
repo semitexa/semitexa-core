@@ -88,6 +88,52 @@ final class RedirectTarget
     }
 
     /**
+     * $url when it is another site's address as a browser and PHP both read it: absolute, https
+     * (http only to a development host: this machine, or a name under .test, which no public name
+     * server knows), no credentials, no control character,
+     * space or backslash. Which site it is, is for the caller to know: see
+     * ResourceResponse::setExternalRedirect().
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function external(string $url): string
+    {
+        $parsed = preg_match('/[\x00-\x20\x7F\\\\]/', $url) === 1 ? false : parse_url($url);
+        $host = is_array($parsed) ? strtolower($parsed['host'] ?? '') : '';
+        $scheme = is_array($parsed) ? strtolower($parsed['scheme'] ?? '') : '';
+        // With its slashes: `https:/host` has no host for PHP, and one for a browser.
+        if ($host === '' || isset($parsed['user']) || isset($parsed['pass'])
+            || preg_match('~^https?://[^/?#]~i', $url) !== 1
+            || ($scheme !== 'https' && !self::isForDevelopment($host))
+            || !self::isHostName($host)) {
+            throw new \InvalidArgumentException('A redirect to another site needs an absolute https address without credentials, such as https://provider.example/authorize.');
+        }
+
+        return $url;
+    }
+
+    /**
+     * Names as DNS has them (another alphabet in punycode), IPv4, and IPv6 in its brackets: a browser goes nowhere
+     * with the rest. IPv4 as four decimal numbers only: of a host that ends in a number a browser makes an address
+     * whatever its spelling, and goes to this machine for 2130706433 and for 0x7f.1.
+     */
+    private static function isHostName(string $host): bool
+    {
+        if (preg_match('/(^|\.)([0-9]+|0x[0-9a-f]*)\.?$/D', $host) === 1) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+        }
+
+        return str_starts_with($host, '[')
+            ? filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false && str_ends_with($host, ']')
+            : preg_match('/^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*\.?$/D', $host) === 1;
+    }
+
+    private static function isForDevelopment(string $host): bool
+    {
+        return in_array($host, ['localhost', '127.0.0.1', '[::1]'], true) || str_ends_with($host, '.localhost') || str_ends_with($host, '.test');
+    }
+
+    /**
      * Does a browser resolve this host-less target on the current origin?
      *
      * parse_url() finding no host is not the browser finding none. Browsers
