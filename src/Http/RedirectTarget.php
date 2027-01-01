@@ -88,6 +88,34 @@ final class RedirectTarget
     }
 
     /**
+     * $url when it is another site's address as a browser and PHP both read it: absolute, https
+     * (http only to a host that never leaves the machine), no credentials, no control character,
+     * space or backslash. Which site it is, is for the caller to know: see
+     * ResourceResponse::setExternalRedirect().
+     *
+     * @throws \InvalidArgumentException
+     */
+    public static function external(string $url): string
+    {
+        $parsed = preg_match('/[\x00-\x20\x7F\\\\]/', $url) === 1 ? false : parse_url($url);
+        $host = is_array($parsed) ? strtolower($parsed['host'] ?? '') : '';
+        $scheme = is_array($parsed) ? strtolower($parsed['scheme'] ?? '') : '';
+        // With its slashes: `https:/host` has no host for PHP, and one for a browser.
+        if ($host === '' || isset($parsed['user']) || isset($parsed['pass'])
+            || preg_match('~^https?://[^/?#]~i', $url) !== 1
+            || ($scheme !== 'https' && !self::staysOnTheMachine($host))) {
+            throw new \InvalidArgumentException('A redirect to another site needs an absolute https address without credentials, such as https://provider.example/authorize.');
+        }
+
+        return $url;
+    }
+
+    private static function staysOnTheMachine(string $host): bool
+    {
+        return in_array($host, ['localhost', '127.0.0.1', '[::1]'], true) || str_ends_with($host, '.localhost') || str_ends_with($host, '.test');
+    }
+
+    /**
      * Does a browser resolve this host-less target on the current origin?
      *
      * parse_url() finding no host is not the browser finding none. Browsers

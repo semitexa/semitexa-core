@@ -88,9 +88,66 @@ final class RedirectTargetGuardTest extends TestCase
         self::assertSame($expected, $this->location($target));
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function otherSites(): iterable
+    {
+        yield 'a provider nobody here has heard of' => ['https://gitlab.example/oauth/authorize?state=a%2Fb&scope=openid%20email#x'];
+        yield 'with a port' => ['https://gitlab.example:8443/oauth/authorize'];
+        yield 'plain http that stays on the machine' => ['http://gitlab.localhost:3000/oauth/authorize'];
+    }
+
+    #[Test]
+    #[DataProvider('otherSites')]
+    public function another_site_the_code_names_is_reached_as_it_is(string $target): void
+    {
+        LocaleContextStore::setUrlPrefixEnabled(true);
+        LocaleContextStore::setDefaultLocale('en');
+        LocaleContextStore::setLocale('uk');
+
+        self::assertSame($target, $this->locationOf((new ResourceResponse())->setExternalRedirect($target)));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function noAddressOfAnotherSite(): iterable
+    {
+        yield from self::offSiteTargets();
+        yield 'a path' => ['/oauth/authorize'];
+        yield 'nothing' => [''];
+        yield 'scheme relative' => ['//gitlab.example/oauth/authorize'];
+        yield 'plain http to another machine' => ['http://gitlab.example/oauth/authorize'];
+        yield 'plain http to a host named like a local one' => ['http://localhost.evil.example/'];
+        yield 'credentials' => ['https://gitlab.example@evil.example/'];
+        yield 'a password' => ['https://a:b@evil.example/'];
+        yield 'three slashes, which a browser skips' => ['https:///evil.example/'];
+        yield 'a header after it' => ["https://gitlab.example/\r\nSet-Cookie: a=b"];
+    }
+
+    #[Test]
+    #[DataProvider('noAddressOfAnotherSite')]
+    public function what_is_no_address_of_another_site_is_refused_at_once(string $target): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        (new ResourceResponse())->setExternalRedirect($target);
+    }
+
+    /** The later call decides: what was said of one target is not true of the next. */
+    #[Test]
+    public function a_plain_redirect_after_an_external_one_is_guarded_again(): void
+    {
+        $resource = (new ResourceResponse())->setExternalRedirect('https://gitlab.example/')->setRedirect('https://evil.example/');
+
+        self::assertFalse($resource->isRedirectExternal());
+        self::assertSame('/', $this->locationOf($resource));
+    }
+
     private function location(string $target): string
     {
-        $resource = (new ResourceResponse())->setRedirect($target);
+        return $this->locationOf((new ResourceResponse())->setRedirect($target));
+    }
+
+    private function locationOf(ResourceResponse $resource): string
+    {
         $request = new Request(
             method: 'POST',
             uri: '/login',

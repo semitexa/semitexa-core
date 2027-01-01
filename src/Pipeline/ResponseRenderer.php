@@ -32,8 +32,11 @@ final class ResponseRenderer
         if (method_exists($resDto, 'getRedirectUrl') && $resDto->getRedirectUrl() !== null) {
             $redirectUrl = $resDto->getRedirectUrl();
             if (is_string($redirectUrl)) {
-                // Security: open redirects (VULN-006) — see RedirectTarget.
-                $redirectUrl = RedirectTarget::sanitize($redirectUrl, $request->getHost());
+                // Security: open redirects (VULN-006) — see RedirectTarget. One given to
+                // setExternalRedirect() was checked there, and names the other site on purpose.
+                $redirectUrl = method_exists($resDto, 'isRedirectExternal') && $resDto->isRedirectExternal() === true
+                    ? RedirectTarget::external($redirectUrl)
+                    : RedirectTarget::sanitize($redirectUrl, $request->getHost());
             } else {
                 $redirectUrl = '';
             }
