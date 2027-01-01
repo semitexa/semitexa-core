@@ -8,7 +8,7 @@ next release tag. This file is machine-read by `update:changelog` and the OS
 ## Unreleased
 
 ### Added
-- `ResourceResponse::setExternalRedirect()` sends a visitor to another site that your code or configuration names: the sign-in page of an outside provider, a payment page. `setRedirect()` goes on answering `/` for a host it does not know. The address has to be an absolute https one (http only to a host that never leaves the machine), and must never come from the request.
+- `ResourceResponse::setExternalRedirect()` sends a visitor to another site that your code or configuration names: the sign-in page of an outside provider, a payment page. `setRedirect()` goes on answering `/` for a host it does not know. The address has to be an absolute https one (http only to a development host: localhost, loopback, or a name under `.localhost` or `.test`), and must never come from the request.
 
 ## 2026.12.31.2212 — 2026-12-31
 

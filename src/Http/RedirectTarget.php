@@ -89,7 +89,8 @@ final class RedirectTarget
 
     /**
      * $url when it is another site's address as a browser and PHP both read it: absolute, https
-     * (http only to a host that never leaves the machine), no credentials, no control character,
+     * (http only to a development host: this machine, or a name under .test, which no public name
+     * server knows), no credentials, no control character,
      * space or backslash. Which site it is, is for the caller to know: see
      * ResourceResponse::setExternalRedirect().
      *
@@ -103,14 +104,23 @@ final class RedirectTarget
         // With its slashes: `https:/host` has no host for PHP, and one for a browser.
         if ($host === '' || isset($parsed['user']) || isset($parsed['pass'])
             || preg_match('~^https?://[^/?#]~i', $url) !== 1
-            || ($scheme !== 'https' && !self::staysOnTheMachine($host))) {
+            || ($scheme !== 'https' && !self::isForDevelopment($host))
+            || !self::isHostName($host)) {
             throw new \InvalidArgumentException('A redirect to another site needs an absolute https address without credentials, such as https://provider.example/authorize.');
         }
 
         return $url;
     }
 
-    private static function staysOnTheMachine(string $host): bool
+    /** Names as DNS has them (another alphabet in punycode), IPv4, and IPv6 in its brackets: a browser goes nowhere with the rest. */
+    private static function isHostName(string $host): bool
+    {
+        return str_starts_with($host, '[')
+            ? filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false && str_ends_with($host, ']')
+            : preg_match('/^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*\.?$/D', $host) === 1;
+    }
+
+    private static function isForDevelopment(string $host): bool
     {
         return in_array($host, ['localhost', '127.0.0.1', '[::1]'], true) || str_ends_with($host, '.localhost') || str_ends_with($host, '.test');
     }

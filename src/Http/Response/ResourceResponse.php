@@ -154,8 +154,8 @@ class ResourceResponse implements ResourceInterface, LayoutRenderableInterface
      *
      * The address must never come from the request, not in part either (the host above
      * all): your visitors would be sent wherever anyone likes, under your name. What is
-     * checked is its shape: an absolute https URL, or http to a host that never leaves the
-     * machine, with no credentials in it and nothing a browser reads apart from PHP.
+     * checked is its shape: an absolute https URL, or http to a development host (localhost,
+     * loopback, a name under .localhost or .test), with no credentials in it and nothing a browser reads apart from PHP.
      *
      * @return static
      *

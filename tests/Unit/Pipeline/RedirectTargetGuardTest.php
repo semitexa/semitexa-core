@@ -94,6 +94,9 @@ final class RedirectTargetGuardTest extends TestCase
         yield 'a provider nobody here has heard of' => ['https://gitlab.example/oauth/authorize?state=a%2Fb&scope=openid%20email#x'];
         yield 'with a port' => ['https://gitlab.example:8443/oauth/authorize'];
         yield 'plain http that stays on the machine' => ['http://gitlab.localhost:3000/oauth/authorize'];
+        yield 'plain http to a development name' => ['http://gitlab.test/oauth/authorize'];
+        yield 'a server known by its address' => ['https://[2001:db8::1]:8443/oauth/authorize'];
+        yield 'a name of another alphabet, as DNS has it' => ['https://xn--80ak6aa92e.example/'];
     }
 
     #[Test]
@@ -114,6 +117,11 @@ final class RedirectTargetGuardTest extends TestCase
         yield 'a path' => ['/oauth/authorize'];
         yield 'nothing' => [''];
         yield 'scheme relative' => ['//gitlab.example/oauth/authorize'];
+        yield 'brackets around what is no address' => ['https://[not-ipv6]/authorize'];
+        yield 'brackets that do not end' => ['https://[::1/authorize'];
+        yield 'a name that is none' => ['https://gitlab..example/authorize'];
+        yield 'a name with a percent' => ['https://gitlab%2eexample/authorize'];
+        yield 'a name with a hyphen at its end' => ['https://gitlab-.example/authorize'];
         yield 'plain http to another machine' => ['http://gitlab.example/oauth/authorize'];
         yield 'plain http to a host named like a local one' => ['http://localhost.evil.example/'];
         yield 'credentials' => ['https://gitlab.example@evil.example/'];
