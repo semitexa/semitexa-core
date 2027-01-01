@@ -112,9 +112,17 @@ final class RedirectTarget
         return $url;
     }
 
-    /** Names as DNS has them (another alphabet in punycode), IPv4, and IPv6 in its brackets: a browser goes nowhere with the rest. */
+    /**
+     * Names as DNS has them (another alphabet in punycode), IPv4, and IPv6 in its brackets: a browser goes nowhere
+     * with the rest. IPv4 as four decimal numbers only: of a host that ends in a number a browser makes an address
+     * whatever its spelling, and goes to this machine for 2130706433 and for 0x7f.1.
+     */
     private static function isHostName(string $host): bool
     {
+        if (preg_match('/(^|\.)([0-9]+|0x[0-9a-f]*)\.?$/D', $host) === 1) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
+        }
+
         return str_starts_with($host, '[')
             ? filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false && str_ends_with($host, ']')
             : preg_match('/^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*\.?$/D', $host) === 1;
